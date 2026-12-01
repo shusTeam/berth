@@ -1,0 +1,422 @@
+/* Berth 三层设计变量（Magpie Quiet Surface 取向）：Palette -> Semantic -> Material & Odd Scale */
+:root {
+  --user-accent: initial;
+  --user-accent-contrast: initial;
+  --ui-type-scale: 1;
+  --user-rail-width: initial;
+  --wallpaper-image: none;
+  --wallpaper-blur: 0;
+  --wallpaper-dim: 79%;
+
+  /* Layer 1: Palette（清透冷中性锌灰阶 / 深碳阳极灰阶：杜绝泛黄纸浆感与刺眼纯白死黑） */
+  --palette-canvas: #f4f5f7;
+  --palette-panel: #fcfcfd;
+  --palette-line: #e2e5ea;
+  --palette-ink: #181a1f;
+  --palette-ink-muted: #666b75;
+  --palette-accent: #2563eb;
+  --palette-on-accent: #fcfcfd;
+  --palette-ok: #1d8348;
+  --palette-ok-soft: rgba(29, 131, 72, 0.11);
+  --palette-warn: #d97706;
+  --palette-warn-soft: rgba(217, 119, 6, 0.10);
+  --palette-danger: #dc2626;
+  --palette-danger-soft: rgba(220, 38, 38, 0.10);
+  --palette-on-danger: #fcfcfd;
+  --palette-info: #4f46e5;
+  --palette-teal: #0d9488;
+  --palette-win-close: #c42b1c;
+  --palette-win-close-ink: #fcfcfd;
+  --palette-specular: rgba(255, 255, 255, 0.86);
+  --palette-specular-soft: rgba(255, 255, 255, 0.56);
+  --palette-hairline: rgba(18, 22, 31, 0.085);
+  --palette-hairline-hover: rgba(18, 22, 31, 0.16);
+  --palette-bezel-top: rgba(252, 252, 253, 0.98);
+  --palette-bezel-bottom: rgba(243, 245, 248, 0.98);
+  --palette-inset-shadow: rgba(18, 22, 31, 0.05);
+  --palette-scrim: rgba(15, 18, 26, 0.28);
+  --palette-shadow-1: rgba(18, 22, 31, 0.045);
+  --palette-shadow-2: rgba(18, 22, 31, 0.12);
+  --palette-glass: rgba(252, 252, 253, 0.86);
+
+  /* Layer 2: Semantic（只保留：底、面板、线、正文、弱化、强调及浅底、ok/warn/danger 及浅底） */
+  --color-canvas: var(--palette-canvas);
+  --color-panel: var(--palette-panel);
+  --color-border: var(--palette-line);
+  --color-text: var(--palette-ink);
+  --color-muted: var(--palette-ink-muted);
+  --color-accent: var(--user-accent, var(--palette-accent));
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 9%, transparent);
+  --color-ok: var(--palette-ok);
+  --color-ok-soft: var(--palette-ok-soft);
+  --color-warn: var(--palette-warn);
+  --color-warn-soft: var(--palette-warn-soft);
+  --color-danger: var(--palette-danger);
+  --color-danger-soft: var(--palette-danger-soft);
+
+  /* 图表色盘 */
+  --chart-blue: var(--palette-accent);
+  --chart-green: var(--palette-ok);
+  --chart-orange: var(--palette-warn);
+  --chart-red: var(--palette-danger);
+  --chart-indigo: var(--palette-info);
+  --chart-teal: var(--palette-teal);
+  --chart-grid: rgba(24, 24, 34, 0.06);
+
+  /* Layer 3: Material & Odd-Number Scale */
+  --mat-scrim: var(--palette-scrim);
+  --mat-glass: var(--palette-glass);
+  --mat-specular: var(--palette-specular);
+  --mat-specular-soft: var(--palette-specular-soft);
+  --mat-border-hairline: var(--palette-hairline);
+  --mat-border-hover: var(--palette-hairline-hover);
+  --mat-on-accent: var(--user-accent-contrast, var(--palette-on-accent));
+  --mat-on-danger: var(--palette-on-danger);
+  --mat-thumb: #fefefd;
+  --mat-seg-thumb: #fefefd;
+  --mat-win-close: var(--palette-win-close);
+  --mat-win-close-ink: var(--palette-win-close-ink);
+  --mat-hover: color-mix(in srgb, var(--color-text) 4.5%, transparent);
+  --mat-surface-hover: color-mix(in srgb, var(--color-panel) 96%, var(--color-text) 4%);
+  --mat-sunken: color-mix(in srgb, var(--color-text) 4.5%, var(--color-canvas));
+  --mat-active: color-mix(in srgb, var(--color-text) 8.5%, transparent);
+  --mat-scrollbar: color-mix(in srgb, var(--color-text) 20%, transparent);
+  --mat-scrollbar-hover: color-mix(in srgb, var(--color-text) 36%, transparent);
+  --mat-focus-ring: color-mix(in srgb, var(--color-accent) 28%, transparent);
+  --mat-bezel-bg: linear-gradient(180deg, var(--palette-bezel-top) 0%, var(--palette-bezel-bottom) 100%);
+  --mat-bezel-primary-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 92%, var(--mat-thumb)) 0%, var(--color-accent) 100%);
+  --mat-strip-dark: var(--palette-ink);
+  --mat-strip-ink: var(--palette-panel);
+  --mat-strip-chip: color-mix(in srgb, var(--mat-strip-ink) 16%, transparent);
+  --mat-highlight-top: inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-inset: inset 0 1px 1px var(--palette-inset-shadow);
+  --mat-shadow-bezel: 0 1px 1px var(--palette-shadow-1), inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-primary: 0 1px 3px color-mix(in srgb, var(--color-accent) 28%, transparent), inset 0 1px 0 var(--mat-specular-soft);
+  --mat-shadow-panel: 0 1px 3px var(--palette-shadow-1), inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-seg: 0 1px 3px var(--palette-shadow-2), 0 0 1px var(--palette-hairline), inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-floating: 0 19px 49px var(--palette-shadow-2), 0 3px 9px var(--palette-shadow-1), inset 0 1px 0 var(--mat-specular);
+  --mat-blur-popover: 23px;
+  --mat-x-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11'%3E%3Cpath d='M2.5 2.5l6 6M8.5 2.5l-6 6' stroke='%23000' stroke-width='2.3' stroke-linecap='round'/%3E%3C/svg%3E");
+
+  --space-1: 3px;
+  --space-2: 5px;
+  --space-3: 7px;
+  --space-4: 11px;
+  --space-5: 15px;
+  --space-6: 19px;
+  --space-7: 23px;
+  --space-8: 29px;
+  --space-9: 37px;
+
+  /* 字号档位基准（对齐 macOS 13px 正文标准）；宽屏整档上移，保持奇数整数 px */
+  --font-body-step: 13px;
+  --font-heading-step: 15px;
+  --font-title-step: 17px;
+  --font-display-step: 25px;
+  --font-body-step-wide: 13px;
+  --font-heading-step-wide: 15px;
+  --font-title-step-wide: 17px;
+  --font-display-step-wide: 29px;
+
+  --radius-xs: 5px;
+  --radius-sm: 7px;
+  --radius-md: 9px;
+  --radius-lg: 11px;
+  --radius-xl: 15px;
+  --radius-pill: 999px;
+
+  --stroke-1: 1px;
+  --stroke-3: 3px;
+  --ctrl-2xs: 21px;
+  --ctrl-xs: 25px;
+  --ctrl-sm: 29px;
+  --ctrl-md: 33px;
+  --ctrl-lg: 45px;
+  --nav-item-h: 31px;
+  --nav-sub-h: 27px;
+  --icon-2xs: 11px;
+  --icon-xs: 13px;
+  --icon-sm: 15px;
+  --icon-box: 17px;
+  --brand-box: 23px;
+  --tile-app: 37px;
+  --dot-sm: 7px;
+  --dot-md: 9px;
+  --bar-thin: 5px;
+  --bar-storage: 23px;
+  --drive-col-w: 115px;
+  --drive-icon-w: 45px;
+  --drive-icon-h: 51px;
+  --storage-cat-icon: 29px;
+  --scrollbar-w: 9px;
+
+  --titlebar-h: 45px;
+  --titlebar-mac-min-w: 83px;
+  --compact-winbar-h: 35px;
+  --compact-winbar-tall-h: 43px;
+  --win-btn-w: 45px;
+  --mac-inset: 77px;
+  --rail-w: 175px;
+  --rail-collapsed-w: 57px;
+  --popover-menu-w: 211px;
+  --activity-left-w: 185px;
+  --zone-label-w: 53px;
+  --badge-min-w: 15px;
+  --meter-label-w: 61px;
+  --meter-val-w: 109px;
+  --table-port-w: 63px;
+  --table-num-w: 75px;
+  --table-row-h: 29px;
+  --table-row-compact-h: 25px;
+  --att-icon-box: 25px;
+  --wallpaper-panel-mix: 89%;
+  --mat-stripe-incomplete: repeating-linear-gradient(45deg, color-mix(in srgb, var(--color-text) 16%, transparent) 0px, color-mix(in srgb, var(--color-text) 16%, transparent) 3px, color-mix(in srgb, var(--color-text) 5%, transparent) 3px, color-mix(in srgb, var(--color-text) 5%, transparent) 7px);
+  --col-port: 79px;
+  --col-status: 105px;
+  --col-metric: 115px;
+  --col-actions: 145px;
+  --prose-max-w: 861px;
+  --sheet-wide-max-w: 1081px;
+  --sheet-workbench-max-w: 1521px;
+  --kpi-min-w: 191px;
+  --form-label-w: 245px;
+  --form-input-max-w: 421px;
+  --wide-side-w: 441px;
+  --wide-space-gutter: 41px;
+  --wide-space-gap: 21px;
+  --wide-space-gap-sm: 15px;
+  --drawer-w: 441px;
+  --dialog-w: 461px;
+  --dialog-wide-w: 741px;
+  --dialog-xl-w: 1081px;
+  --dialog-body-max-h: 541px;
+  --git-wb-side-w: 175px;
+  --git-wb-side-w-wide: 195px;
+  --git-wb-list-w: 315px;
+  --git-wb-list-w-wide: 365px;
+  --git-diff-max-h: 441px;
+  --db-side-w: 245px;
+  --log-split-w: 481px;
+  --diff-side-col-min: 281px;
+  --cmdk-w: 561px;
+  --cmdk-list-max-h: 395px;
+  --tray-w: 405px;
+  --menu-min-w: 175px;
+  --min-tile-w: 245px;
+  --min-app-card-w: 365px;
+  --min-runtime-card-w: 419px;
+  --activity-log-max-h: 431px;
+  --project-config-min-h: 129px;
+  --ssh-term-min-h: 365px;
+  --ssh-vault-card-h: 69px;
+  --ssh-vault-min-w: 305px;
+  --ssh-tile-min-h: 135px;
+  --telemetry-bar-w: 45px;
+  --telemetry-bar-h: 3px;
+  --plugin-tile-min-w: 275px;
+  --ssh-monitor-min-w: 345px;
+  --ssh-wb-side-w: 365px;
+  --ssh-wb-tab-h: 35px;
+  --ssh-wb-min-h: 561px;
+  --ssh-wb-max-h: 725px;
+  --ssh-sftp-pane-min-h: 465px;
+  --ssh-sftp-pane-max-h: 641px;
+  --ssh-sftp-side-max-h: 365px;
+  --ssh-ops-list-max-h: 245px;
+  --ssh-note-max-h: 175px;
+  --ssh-spark-h: 43px;
+  --ssh-ring-size: 95px;
+  --ssh-ring-card-min-w: 175px;
+  --ssh-net-chart-h: 109px;
+  --ssh-jump-pill-min-w: 109px;
+  --ssh-sys-col-min-w: 285px;
+  --table-scroll-max-h: 381px;
+  --table-scroll-tall-max-h: 541px;
+  --log-terminal-max-h: 335px;
+  --task-vital-min-w: 153px;
+  --task-vital-min-h: 53px;
+  --stage-col-min: 175px;
+  --search-top-w: 195px;
+  --spark-sm-w: 53px;
+  --spark-w: 95px;
+  --spark-h: 27px;
+  --skel-bar-sm: 11px;
+  --skel-bar-md: 15px;
+  --skel-pill-w: 69px;
+  --activity-track-w: 57px;
+  --slider-w: 155px;
+  --thumb-size: 15px;
+  --swatch-size: 21px;
+  --hex-input-w: 105px;
+  --plugin-frame-h: 521px;
+  --git-graph-row-h: 31px;
+  --diff-max-h: 421px;
+  --db-preview-max-h: 365px;
+  --chart-h-sm: 195px;
+  --chart-h-md: 275px;
+  --chart-h-lg: 335px;
+  --right-dock-w: 305px;
+  --right-dock-xl-w: 355px;
+  --right-dock-float-w: 325px;
+  --overview-card-w: 275px;
+  --overview-card-xl-w: 295px;
+  --right-pane-w: 521px;
+  --right-pane-xl-w: 641px;
+  --overview-target-w: var(--overview-card-w);
+  --wb-target-w: var(--right-pane-w);
+  --wb-inner-w: var(--wb-target-w);
+  --center-stage-lock-w: auto;
+  --main-protect-w: 641px;
+  --right-pane-min-w: 381px;
+  --pane-resizer-w: 7px;
+  --wb-tabbar-h: 37px;
+  --wb-tab-h: 29px;
+  --wb-tab-max-w: 185px;
+  --wb-launcher-max-w: 461px;
+  --dock-capsule-h: 25px;
+  --dock-capsule-min-w: 75px;
+  --dock-ring-size: 27px;
+  --dock-chevron-w: 25px;
+  --dock-count-min-w: 21px;
+  --dock-count-h: 17px;
+
+  --motion-exit: 135ms;
+  --motion-fast: 145ms;
+  --motion-pill: 185ms;
+  --motion-normal: 225ms;
+  --ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --motion-spin: 700ms;
+  --motion-pulse: 1500ms;
+  --motion-shimmer: 1350ms;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --opacity-disabled: 0.42;
+  --opacity-dim: 0.45;
+  --scale-press: 0.97;
+
+  --z-behind: -1;
+  --z-raised: 1;
+  --z-lifted: 8;
+  --z-sticky: 15;
+  --z-popover: 30;
+  --z-overlay: 40;
+  --z-toast: 45;
+  --z-menu: 80;
+  --z-tooltip: 95;
+
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "SF Mono", Consolas, "Microsoft YaHei UI", monospace;
+
+  color-scheme: light dark;
+}
+
+/* 字号三档 + 一档数字展示；宽屏只换 --font-*-step 档位，在每个工作区子节点上重算 */
+:root,
+.workspace-container > * {
+  --font-body: calc(var(--font-body-step) * var(--ui-type-scale, 1));
+  --font-heading: calc(var(--font-heading-step) * var(--ui-type-scale, 1));
+  --font-title: calc(var(--font-title-step) * var(--ui-type-scale, 1));
+  --font-display: calc(var(--font-display-step) * var(--ui-type-scale, 1));
+}
+
+
+:root[data-theme="light"] {
+  color-scheme: light only;
+}
+
+:root[data-theme="dark"] {
+  /* 暗色：对齐冷碳阳极灰阶（canvas #14161a → panel #1b1e24 → 控件面 #262a33） */
+  --palette-canvas: #14161a;
+  --palette-panel: #1b1e24;
+  --palette-line: rgba(255, 255, 255, 0.08);
+  --palette-ink: #eceef2;
+  --palette-ink-muted: #8b909c;
+  --palette-accent: #5b8def;
+  --palette-on-accent: #f4f5f8;
+  --palette-ok: #34c77b;
+  --palette-ok-soft: rgba(52, 199, 123, 0.12);
+  --palette-warn: #f59e0b;
+  --palette-warn-soft: rgba(245, 158, 11, 0.11);
+  --palette-danger: #f2645a;
+  --palette-danger-soft: rgba(242, 100, 90, 0.12);
+  --palette-on-danger: #f4f5f8;
+  --palette-info: #7c74f6;
+  --palette-teal: #22b8a6;
+  --palette-specular: rgba(255, 255, 255, 0.065);
+  --palette-specular-soft: rgba(255, 255, 255, 0.14);
+  --palette-hairline: rgba(255, 255, 255, 0.085);
+  --palette-hairline-hover: rgba(255, 255, 255, 0.16);
+  --palette-bezel-top: rgba(255, 255, 255, 0.065);
+  --palette-bezel-bottom: rgba(255, 255, 255, 0.025);
+  --palette-inset-shadow: rgba(0, 0, 0, 0.36);
+  --palette-scrim: rgba(8, 8, 12, 0.58);
+  --palette-shadow-1: rgba(0, 0, 0, 0.26);
+  --palette-shadow-2: rgba(0, 0, 0, 0.52);
+  --palette-glass: rgba(26, 28, 33, 0.84);
+  --chart-grid: rgba(255, 255, 255, 0.06);
+
+  /* 显式同步暗色语义层引用，确保主题切换时所有子控件立即重算无缓存滞后 */
+  --color-canvas: var(--palette-canvas);
+  --color-panel: var(--palette-panel);
+  --color-border: var(--palette-line);
+  --color-text: var(--palette-ink);
+  --color-muted: var(--palette-ink-muted);
+  --color-accent: var(--user-accent, var(--palette-accent));
+  --color-accent-soft: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  --color-ok: var(--palette-ok);
+  --color-ok-soft: var(--palette-ok-soft);
+  --color-warn: var(--palette-warn);
+  --color-warn-soft: var(--palette-warn-soft);
+  --color-danger: var(--palette-danger);
+  --color-danger-soft: var(--palette-danger-soft);
+  --mat-glass: var(--palette-glass);
+  --mat-specular: var(--palette-specular);
+  --mat-specular-soft: var(--palette-specular-soft);
+  --mat-border-hairline: var(--palette-hairline);
+  --mat-border-hover: var(--palette-hairline-hover);
+  --mat-on-accent: var(--user-accent-contrast, var(--palette-on-accent));
+  --mat-on-danger: var(--palette-on-danger);
+  --mat-thumb: #f2f2f5;
+  --mat-seg-thumb: #292c33;
+  --mat-hover: rgba(255, 255, 255, 0.05);
+  --mat-surface-hover: #262930;
+  --mat-sunken: #131417;
+  --mat-active: rgba(255, 255, 255, 0.09);
+  --mat-scrollbar: color-mix(in srgb, var(--color-text) 20%, transparent);
+  --mat-scrollbar-hover: color-mix(in srgb, var(--color-text) 36%, transparent);
+  --mat-bezel-bg: linear-gradient(180deg, var(--palette-bezel-top) 0%, var(--palette-bezel-bottom) 100%);
+  --mat-bezel-primary-bg: linear-gradient(180deg, color-mix(in srgb, var(--color-accent) 90%, var(--mat-thumb)) 0%, var(--color-accent) 100%);
+  --mat-strip-dark: #1a1a1e;
+  --mat-strip-ink: var(--palette-ink);
+  --mat-highlight-top: inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-inset: inset 0 1px 1px var(--palette-inset-shadow);
+  --mat-shadow-bezel: 0 1px 1px var(--palette-shadow-1), inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-primary: 0 1px 3px color-mix(in srgb, var(--color-accent) 34%, transparent), inset 0 1px 0 var(--mat-specular-soft);
+  --mat-shadow-panel: 0 1px 3px var(--palette-shadow-1), inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-seg: 0 1px 3px var(--palette-shadow-2), 0 0 1px var(--palette-hairline), inset 0 1px 0 var(--mat-specular);
+  --mat-shadow-floating: 0 19px 49px var(--palette-shadow-2), 0 3px 9px var(--palette-shadow-1), inset 0 1px 0 var(--mat-specular);
+  --mat-stripe-incomplete: repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.24) 0px, rgba(255, 255, 255, 0.24) 3px, rgba(255, 255, 255, 0.08) 3px, rgba(255, 255, 255, 0.08) 7px);
+
+  color-scheme: dark only;
+}
+
+:root[data-accent="indigo"] {
+  --color-accent: var(--user-accent, var(--palette-info));
+}
+
+:root[data-accent="teal"] {
+  --color-accent: var(--user-accent, var(--palette-teal));
+}
+
+:root[data-accent="orange"] {
+  --color-accent: var(--user-accent, var(--palette-warn));
+}
+
+:root[data-compact="true"] {
+  --ctrl-lg: 39px;
+  --space-5: 11px;
+  --space-6: 15px;
+}
