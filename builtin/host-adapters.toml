@@ -1,0 +1,153 @@
+schema = 1
+
+[[host_adapters]]
+id = "1panel"
+kind = "panel"
+label = "1Panel"
+detect_paths = ["/usr/local/bin/1pctl", "/opt/1panel"]
+service_units = ["1panel", "1panel-core", "1panel-agent"]
+stack_globs = ["{base_dir}/apps/*/*", "{base_dir}/docker/compose/*"]
+site_globs = ["{base_dir}/apps/openresty/*/conf/conf.d/*.conf"]
+cert_globs = ["{base_dir}/certs/*", "{base_dir}/apps/openresty/*/www/sites/*/ssl"]
+validate_cmd = "docker exec $(docker ps --filter name=openresty --format '{{.Names}}' | head -n1) openresty -t"
+reload_cmd = "docker exec $(docker ps --filter name=openresty --format '{{.Names}}' | head -n1) openresty -s reload"
+
+[[host_adapters]]
+id = "bt-panel"
+kind = "panel"
+label = "宝塔面板"
+detect_paths = ["/www/server/panel", "/etc/init.d/bt", "/usr/bin/bt"]
+service_units = ["bt"]
+stack_globs = ["/www/dk_project/dk_app/*", "/www/server/panel/data/compose/*"]
+site_globs = ["/www/server/panel/vhost/nginx/*.conf"]
+cert_globs = ["/www/server/panel/vhost/cert/*"]
+validate_cmd = "/www/server/nginx/sbin/nginx -t"
+reload_cmd = "/www/server/nginx/sbin/nginx -s reload"
+
+[[host_adapters]]
+id = "caddy"
+kind = "gateway"
+label = "Caddy"
+detect_paths = ["/etc/caddy/Caddyfile", "/usr/bin/caddy", "/usr/local/bin/caddy"]
+service_units = ["caddy"]
+site_globs = ["/etc/caddy/Caddyfile", "/etc/caddy/conf.d/*.caddy"]
+cert_globs = ["/var/lib/caddy/.local/share/caddy/certificates/*/*"]
+validate_cmd = "caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile"
+reload_cmd = "systemctl reload caddy || caddy reload --config /etc/caddy/Caddyfile"
+
+[[host_adapters]]
+id = "nginx"
+kind = "gateway"
+label = "Nginx"
+detect_paths = ["/etc/nginx/nginx.conf"]
+service_units = ["nginx"]
+site_globs = ["/etc/nginx/sites-enabled/*", "/etc/nginx/conf.d/*.conf"]
+cert_globs = ["/etc/letsencrypt/live/*", "/etc/nginx/ssl/*"]
+validate_cmd = "nginx -t"
+reload_cmd = "systemctl reload nginx || nginx -s reload"
+
+[[host_adapters]]
+id = "docker-compose"
+kind = "runtime"
+label = "Docker Compose"
+detect_paths = ["/var/run/docker.sock"]
+stack_globs = ["/opt/stacks/*", "/opt/*", "/srv/*"]
+
+[[db_dump_hooks]]
+id = "postgres-container"
+engine = "postgres"
+image_match = "postgres"
+dump_cmd = "docker exec {container} pg_dumpall -U {user}"
+restore_cmd = "docker exec -i {container} psql -U {user}"
+ext = ".sql"
+
+[[db_dump_hooks]]
+id = "mysql-container"
+engine = "mysql"
+image_match = "mysql|mariadb"
+dump_cmd = "docker exec -e MYSQL_PWD={password} {container} mysqldump --all-databases --single-transaction --quick -u {user}"
+restore_cmd = "docker exec -i -e MYSQL_PWD={password} {container} mysql -u {user}"
+ext = ".sql"
+
+[[db_dump_hooks]]
+id = "bt-mysql-local"
+engine = "mysql"
+detect_path = "/www/server/mysql/bin/mysqldump"
+dump_cmd = "/www/server/mysql/bin/mysqldump --all-databases --single-transaction --quick -u {user}"
+restore_cmd = "/www/server/mysql/bin/mysql -u {user}"
+ext = ".sql"
+
+[[db_dump_hooks]]
+id = "sqlite-file"
+engine = "sqlite"
+dump_cmd = "sqlite3 {path} \".backup '{dest}'\""
+ext = ".sqlite3"
+
+[[db_dump_hooks]]
+id = "redis-container"
+engine = "redis"
+image_match = "redis"
+dump_cmd = "docker exec {container} redis-cli SAVE"
+ext = ".rdb"
+
+[[stack_templates]]
+id = "postgres16"
+title = "PostgreSQL 16"
+summary = "带本地持久化数据卷与健康检查的轻量生产级 PostgreSQL 实例"
+default_dir = "/opt/stacks/postgres"
+compose_yaml = """services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_pw}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    volumes:
+      - ./data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+"""
+default_env = "POSTGRES_USER=postgres\nPOSTGRES_PASSWORD=change_me_strong_pw\nPOSTGRES_DB=app\n"
+
+[[stack_templates]]
+id = "redis7"
+title = "Redis 7 (AOF 持久化)"
+summary = "仅监听本机回环并开启 AOF 持久化的缓存与队列服务"
+default_dir = "/opt/stacks/redis"
+compose_yaml = """services:
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - ./data:/data
+"""
+default_env = ""
+
+[[stack_templates]]
+id = "sub2api-relay"
+title = "Web / API 网关业务栈骨架"
+summary = "标准应用容器 + 本机端口绑定（配合 Caddy 自动 HTTPS 反代对外服务）"
+default_dir = "/opt/stacks/app"
+compose_yaml = """services:
+  app:
+    image: ${APP_IMAGE:-nginx:alpine}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-3000}:${CONTAINER_PORT:-80}"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+"""
+default_env = "APP_IMAGE=nginx:alpine\nAPP_PORT=3000\nCONTAINER_PORT=80\n"

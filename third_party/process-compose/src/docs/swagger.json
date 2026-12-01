@@ -1,0 +1,2065 @@
+{
+    "components": {
+        "schemas": {
+            "api.ErrorResponse": {
+                "properties": {
+                    "error": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "api.LogsResponse": {
+                "properties": {
+                    "logs": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    }
+                },
+                "type": "object"
+            },
+            "api.NameResponse": {
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "api.ProjectNameResponse": {
+                "properties": {
+                    "projectName": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "api.SendKeysRequest": {
+                "properties": {
+                    "keys": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "api.StatusResponse": {
+                "properties": {
+                    "status": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "health.ExecProbe": {
+                "properties": {
+                    "command": {
+                        "type": "string"
+                    },
+                    "workingDir": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "health.HttpProbe": {
+                "properties": {
+                    "headers": {
+                        "additionalProperties": {
+                            "type": "string"
+                        },
+                        "type": "object"
+                    },
+                    "host": {
+                        "type": "string"
+                    },
+                    "numPort": {
+                        "type": "integer"
+                    },
+                    "path": {
+                        "type": "string"
+                    },
+                    "port": {
+                        "type": "string"
+                    },
+                    "scheme": {
+                        "type": "string"
+                    },
+                    "statusCode": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "health.Probe": {
+                "properties": {
+                    "exec": {
+                        "$ref": "#/components/schemas/health.ExecProbe"
+                    },
+                    "failureThreshold": {
+                        "type": "integer"
+                    },
+                    "httpGet": {
+                        "$ref": "#/components/schemas/health.HttpProbe"
+                    },
+                    "initialDelay": {
+                        "type": "integer"
+                    },
+                    "periodSeconds": {
+                        "type": "integer"
+                    },
+                    "successThreshold": {
+                        "type": "integer"
+                    },
+                    "timeoutSeconds": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "time.Duration": {
+                "enum": [
+                    -9223372036854776000,
+                    9223372036854776000,
+                    1,
+                    1000,
+                    1000000,
+                    1000000000,
+                    60000000000,
+                    3600000000000
+                ],
+                "type": "integer",
+                "x-enum-varnames": [
+                    "minDuration",
+                    "maxDuration",
+                    "Nanosecond",
+                    "Microsecond",
+                    "Millisecond",
+                    "Second",
+                    "Minute",
+                    "Hour"
+                ]
+            },
+            "types.DependencyGraph": {
+                "properties": {
+                    "nodes": {
+                        "additionalProperties": {
+                            "$ref": "#/components/schemas/types.DependencyNode"
+                        },
+                        "type": "object"
+                    }
+                },
+                "type": "object"
+            },
+            "types.DependencyNode": {
+                "properties": {
+                    "depends_on": {
+                        "type": "object"
+                    },
+                    "is_ready": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "process_status": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "types.DependsOnConfig": {
+                "additionalProperties": {
+                    "$ref": "#/components/schemas/types.ProcessDependency"
+                },
+                "type": "object"
+            },
+            "types.LogRotationConfig": {
+                "properties": {
+                    "compress": {
+                        "description": "Compress determines if the rotated log files should be compressed\nusing gzip. The default is not to perform compression.",
+                        "type": "boolean"
+                    },
+                    "directory": {
+                        "description": "Directory to log to when filelogging is enabled",
+                        "type": "string"
+                    },
+                    "filename": {
+                        "description": "Filename is the name of the logfile which will be placed inside the directory",
+                        "type": "string"
+                    },
+                    "maxAge": {
+                        "description": "MaxAge the max age in days to keep a logfile",
+                        "type": "integer"
+                    },
+                    "maxBackups": {
+                        "description": "MaxBackups the max number of rolled files to keep",
+                        "type": "integer"
+                    },
+                    "maxSize": {
+                        "description": "MaxSize the max size in MB of the logfile before it's rolled",
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "types.LoggerConfig": {
+                "properties": {
+                    "addTimestamp": {
+                        "description": "AddTimestamp adds timestamp to log",
+                        "type": "boolean"
+                    },
+                    "disableJSON": {
+                        "description": "DisableJSON disables log JSON formatting",
+                        "type": "boolean"
+                    },
+                    "fieldsOrder": {
+                        "description": "FieldsOrder is the order in which fields are logged",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "flushEachLine": {
+                        "description": "FlushEachLine flushes the logger on each line",
+                        "type": "boolean"
+                    },
+                    "noColor": {
+                        "description": "NoColor disables coloring",
+                        "type": "boolean"
+                    },
+                    "noMetadata": {
+                        "description": "NoMetadata disables log metadata (process, replica)",
+                        "type": "boolean"
+                    },
+                    "rotation": {
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/types.LogRotationConfig"
+                            }
+                        ],
+                        "description": "Rotation is the configuration for logging rotation"
+                    },
+                    "timestampFormat": {
+                        "description": "TimestampFormat is the format of the timestamp",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "types.MCPArgument": {
+                "properties": {
+                    "default": {
+                        "type": "string"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "required": {
+                        "type": "boolean"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/types.MCPArgumentType"
+                    }
+                },
+                "type": "object"
+            },
+            "types.MCPArgumentType": {
+                "enum": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "integer"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                    "MCPArgTypeString",
+                    "MCPArgTypeNumber",
+                    "MCPArgTypeBoolean",
+                    "MCPArgTypeInteger"
+                ]
+            },
+            "types.MCPProcessConfig": {
+                "properties": {
+                    "arguments": {
+                        "items": {
+                            "$ref": "#/components/schemas/types.MCPArgument"
+                        },
+                        "type": "array"
+                    },
+                    "timeout": {
+                        "description": "Optional: overrides global timeout",
+                        "type": "string"
+                    },
+                    "type": {
+                        "$ref": "#/components/schemas/types.MCPProcessType"
+                    }
+                },
+                "type": "object"
+            },
+            "types.MCPProcessType": {
+                "enum": [
+                    "tool",
+                    "resource"
+                ],
+                "type": "string",
+                "x-enum-varnames": [
+                    "MCPProcessTypeTool",
+                    "MCPProcessTypeResource"
+                ]
+            },
+            "types.MemoryState": {
+                "properties": {
+                    "allocated": {
+                        "type": "integer"
+                    },
+                    "gcCycles": {
+                        "type": "integer"
+                    },
+                    "systemMemory": {
+                        "type": "integer"
+                    },
+                    "totalAllocated": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "types.MonitorFor": {
+                "enum": [
+                    0,
+                    1,
+                    2
+                ],
+                "type": "integer",
+                "x-enum-comments": {
+                    "MonitorForActivity": "notify on new output while unfocused",
+                    "MonitorForNone": "default - no monitoring",
+                    "MonitorForSilence": "notify on no output while unfocused"
+                },
+                "x-enum-varnames": [
+                    "MonitorForNone",
+                    "MonitorForActivity",
+                    "MonitorForSilence"
+                ]
+            },
+            "types.ProcessCondition": {
+                "enum": [
+                    0,
+                    1,
+                    2,
+                    3,
+                    4
+                ],
+                "type": "integer",
+                "x-enum-varnames": [
+                    "ProcessConditionCompleted",
+                    "ProcessConditionCompletedSuccessfully",
+                    "ProcessConditionHealthy",
+                    "ProcessConditionStarted",
+                    "ProcessConditionLogReady"
+                ]
+            },
+            "types.ProcessConfig": {
+                "properties": {
+                    "args": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "command": {
+                        "type": "string"
+                    },
+                    "dependsOn": {
+                        "$ref": "#/components/schemas/types.DependsOnConfig"
+                    },
+                    "description": {
+                        "type": "string"
+                    },
+                    "disableAnsiColors": {
+                        "type": "boolean"
+                    },
+                    "disableCommandRendering": {
+                        "type": "boolean"
+                    },
+                    "disableDotEnv": {
+                        "type": "boolean"
+                    },
+                    "disabled": {
+                        "type": "boolean"
+                    },
+                    "entrypoint": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "envFile": {
+                        "type": "string"
+                    },
+                    "environment": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "executable": {
+                        "type": "string"
+                    },
+                    "extends": {
+                        "type": "string"
+                    },
+                    "extensions": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    },
+                    "isDaemon": {
+                        "type": "boolean"
+                    },
+                    "isDisabled": {
+                        "type": "string"
+                    },
+                    "isElevated": {
+                        "type": "boolean"
+                    },
+                    "isForeground": {
+                        "type": "boolean"
+                    },
+                    "isInteractive": {
+                        "type": "boolean"
+                    },
+                    "isTty": {
+                        "type": "boolean"
+                    },
+                    "launchTimeout": {
+                        "type": "integer"
+                    },
+                    "livenessProbe": {
+                        "$ref": "#/components/schemas/health.Probe"
+                    },
+                    "logLocation": {
+                        "type": "string"
+                    },
+                    "loggerConfig": {
+                        "$ref": "#/components/schemas/types.LoggerConfig"
+                    },
+                    "mcp": {
+                        "$ref": "#/components/schemas/types.MCPProcessConfig"
+                    },
+                    "monitorFor": {
+                        "$ref": "#/components/schemas/types.MonitorFor"
+                    },
+                    "monitorSilenceThreshold": {
+                        "$ref": "#/components/schemas/time.Duration"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "namespace": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "originalConfig": {
+                        "type": "string"
+                    },
+                    "readinessProbe": {
+                        "$ref": "#/components/schemas/health.Probe"
+                    },
+                    "readyLogLine": {
+                        "type": "string"
+                    },
+                    "replicaName": {
+                        "type": "string"
+                    },
+                    "replicaNum": {
+                        "type": "integer"
+                    },
+                    "replicas": {
+                        "type": "integer"
+                    },
+                    "restartPolicy": {
+                        "$ref": "#/components/schemas/types.RestartPolicyConfig"
+                    },
+                    "schedule": {
+                        "$ref": "#/components/schemas/types.ScheduleConfig"
+                    },
+                    "shutDownParams": {
+                        "$ref": "#/components/schemas/types.ShutDownParams"
+                    },
+                    "successExitCodes": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "type": "array"
+                    },
+                    "truncateLog": {
+                        "type": "boolean"
+                    },
+                    "vars": {
+                        "$ref": "#/components/schemas/types.Vars"
+                    },
+                    "watch": {
+                        "$ref": "#/components/schemas/types.WatchConfig"
+                    },
+                    "workingDir": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ProcessDependency": {
+                "properties": {
+                    "condition": {
+                        "$ref": "#/components/schemas/types.ProcessCondition"
+                    },
+                    "extensions": {
+                        "additionalProperties": {},
+                        "type": "object"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ProcessPorts": {
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "tcp_ports": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "type": "array"
+                    },
+                    "udp_ports": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "type": "array"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ProcessState": {
+                "properties": {
+                    "age": {
+                        "type": "integer"
+                    },
+                    "cpu": {
+                        "type": "number"
+                    },
+                    "exit_code": {
+                        "type": "integer"
+                    },
+                    "has_ready_probe": {
+                        "type": "boolean"
+                    },
+                    "is_elevated": {
+                        "type": "boolean"
+                    },
+                    "is_ready": {
+                        "type": "string"
+                    },
+                    "is_running": {
+                        "type": "boolean"
+                    },
+                    "is_watched": {
+                        "description": "IsWatched reports whether an active file watcher is armed for this\nprocess. It is the `watch` counterpart of NextRunTime and, like it, must\nstay in the JSON payload - the remote client deserializes this struct, so\nattached sessions would otherwise never see the Watching state.",
+                        "type": "boolean"
+                    },
+                    "last_activity_time": {
+                        "type": "string"
+                    },
+                    "mem": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "namespace": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "next_run_time": {
+                        "type": "string"
+                    },
+                    "password_provided": {
+                        "type": "boolean"
+                    },
+                    "pid": {
+                        "type": "integer"
+                    },
+                    "process_end_time": {
+                        "description": "ProcessEndTime is the wall-clock time the process ended (completed,\nerrored, terminated, or was skipped).",
+                        "type": "string"
+                    },
+                    "process_ready_time": {
+                        "description": "ProcessReadyTime is the wall-clock time the process became ready. For\nprocesses with a readiness probe or a `ready_log_line`, this is set when\nthe probe succeeds / the line is observed. For processes without any\nreadiness probe, it equals ProcessStartTime.",
+                        "type": "string"
+                    },
+                    "process_start_time": {
+                        "description": "ProcessStartTime is the wall-clock time the process (first) entered a\nrunning/launched state. Used by `process-compose analyze critical-chain`.",
+                        "type": "string"
+                    },
+                    "restarts": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "success_exit_codes": {
+                        "items": {
+                            "type": "integer"
+                        },
+                        "type": "array"
+                    },
+                    "system_time": {
+                        "type": "string"
+                    },
+                    "watch_trigger_path": {
+                        "description": "WatchTriggerPath and WatchTriggerTime describe the file change that last\nrestarted this process. They travel in the state, rather than through a\nlocal callback, so that an attached (remote) TUI can report them too.",
+                        "type": "string"
+                    },
+                    "watch_trigger_time": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ProcessesState": {
+                "properties": {
+                    "data": {
+                        "items": {
+                            "$ref": "#/components/schemas/types.ProcessState"
+                        },
+                        "type": "array"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ProjectState": {
+                "properties": {
+                    "fileNames": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "memoryState": {
+                        "$ref": "#/components/schemas/types.MemoryState"
+                    },
+                    "processNum": {
+                        "type": "integer"
+                    },
+                    "projectName": {
+                        "type": "string"
+                    },
+                    "runningProcessNum": {
+                        "type": "integer"
+                    },
+                    "startTime": {
+                        "type": "string"
+                    },
+                    "upTime": {
+                        "type": "integer"
+                    },
+                    "userName": {
+                        "type": "string"
+                    },
+                    "version": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "types.RestartPolicy": {
+                "enum": [
+                    0,
+                    1,
+                    2,
+                    3
+                ],
+                "type": "integer",
+                "x-enum-varnames": [
+                    "RestartPolicyNo",
+                    "RestartPolicyAlways",
+                    "RestartPolicyOnFailure",
+                    "RestartPolicyExitOnFailure"
+                ]
+            },
+            "types.RestartPolicyConfig": {
+                "properties": {
+                    "backoffSeconds": {
+                        "type": "integer"
+                    },
+                    "exitOnEnd": {
+                        "type": "boolean"
+                    },
+                    "exitOnSkipped": {
+                        "type": "boolean"
+                    },
+                    "maxRestarts": {
+                        "type": "integer"
+                    },
+                    "restart": {
+                        "$ref": "#/components/schemas/types.RestartPolicy"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ScheduleConfig": {
+                "properties": {
+                    "cron": {
+                        "description": "Cron expression for cron-based scheduling (e.g., \"0 2 * * *\")",
+                        "type": "string"
+                    },
+                    "interval": {
+                        "description": "Interval for interval-based scheduling (e.g., \"30m\", \"1h\", \"5s\")",
+                        "type": "string"
+                    },
+                    "max_concurrent": {
+                        "description": "MaxConcurrent limits concurrent executions (default: 1)",
+                        "type": "integer"
+                    },
+                    "run_on_start": {
+                        "description": "RunOnStart determines whether to run immediately when process-compose starts",
+                        "type": "boolean"
+                    },
+                    "timezone": {
+                        "description": "Timezone for cron expression (e.g., \"UTC\", \"America/New_York\")",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "types.ShutDownParams": {
+                "properties": {
+                    "parentOnly": {
+                        "type": "boolean"
+                    },
+                    "sendKeys": {
+                        "type": "string"
+                    },
+                    "shutDownCommand": {
+                        "type": "string"
+                    },
+                    "shutDownTimeout": {
+                        "type": "integer"
+                    },
+                    "signal": {
+                        "type": "integer"
+                    }
+                },
+                "type": "object"
+            },
+            "types.Vars": {
+                "additionalProperties": {},
+                "type": "object"
+            },
+            "types.WatchConfig": {
+                "properties": {
+                    "buffer_size": {
+                        "description": "BufferSize overrides DefaultWatchBufferSize. Windows only.",
+                        "type": "integer"
+                    },
+                    "cascade": {
+                        "description": "Cascade also restarts the transitive dependents of this process, in\ndependency order. Restarts never propagate to dependencies.",
+                        "type": "boolean"
+                    },
+                    "debounce": {
+                        "description": "Debounce is how long to wait for changes to settle before restarting,\ne.g. \"300ms\" or \"1s\". Defaults to DefaultWatchDebounce.\n\nThis is a string rather than a time.Duration so that it survives the JSON\nround trip used by the REST API and by OriginalConfig (which ScaleProcess\nreplays to build replicas), and so that the generated JSON schema types it\nas a string. ScheduleConfig.Interval is a string for the same reasons.",
+                        "type": "string"
+                    },
+                    "disable_default_excludes": {
+                        "description": "DisableDefaultExcludes turns off the built-in ignore list (.git,\nnode_modules, build output directories, log files and editor swap files).",
+                        "type": "boolean"
+                    },
+                    "max_entries": {
+                        "description": "MaxEntries overrides DefaultWatchMaxEntries for this process.",
+                        "type": "integer"
+                    },
+                    "paths": {
+                        "description": "Paths to watch. A config with no paths watches nothing.",
+                        "items": {
+                            "$ref": "#/components/schemas/types.WatchPath"
+                        },
+                        "type": "array"
+                    }
+                },
+                "type": "object"
+            },
+            "types.WatchPath": {
+                "properties": {
+                    "exclude": {
+                        "description": "Exclude drops matching files and prunes matching directories during the\nwalk. Applied on top of the default ignores.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "include": {
+                        "description": "Include, when non-empty, restricts triggering to matching files.\nA pattern containing '/' matches the root-relative path; a pattern\nwithout one matches the base name.",
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array"
+                    },
+                    "path": {
+                        "description": "Path is the directory to watch, resolved against the process working_dir.\nThe whole subtree is watched; Exclude prunes it.",
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            }
+        }
+    },
+    "externalDocs": {
+        "url": "https://f1bonacc1.github.io/process-compose/"
+    },
+    "info": {
+        "contact": {
+            "name": "Process Compose Discord Channel",
+            "url": "https://discord.gg/S4xgmRSHdC"
+        },
+        "description": "This is a sample Process Compose server.",
+        "license": {
+            "name": "Apache 2.0",
+            "url": "http://www.apache.org/licenses/LICENSE-2.0.html"
+        },
+        "title": "Process Compose API",
+        "version": "1.0"
+    },
+    "openapi": "3.0.3",
+    "paths": {
+        "/graph": {
+            "get": {
+                "description": "Returns the process dependency graph with current status",
+                "operationId": "GetDependencyGraph",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.DependencyGraph"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get dependency graph",
+                "tags": [
+                    "Graph"
+                ]
+            }
+        },
+        "/live": {
+            "get": {
+                "description": "Check if server is responding",
+                "operationId": "IsAlive",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.StatusResponse"
+                                }
+                            }
+                        },
+                        "description": "Alive Status"
+                    }
+                },
+                "summary": "Liveness Check",
+                "tags": [
+                    "Liveness"
+                ]
+            }
+        },
+        "/namespace/restart/{name}": {
+            "post": {
+                "description": "Restarts the namespace",
+                "operationId": "RestartNamespace",
+                "parameters": [
+                    {
+                        "description": "Namespace Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Restarted Namespace Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Restart a namespace",
+                "tags": [
+                    "Namespace"
+                ]
+            }
+        },
+        "/namespace/start/{name}": {
+            "post": {
+                "description": "Starts the namespace",
+                "operationId": "StartNamespace",
+                "parameters": [
+                    {
+                        "description": "Namespace Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Started Namespace Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Start a namespace",
+                "tags": [
+                    "Namespace"
+                ]
+            }
+        },
+        "/namespace/stop/{name}": {
+            "post": {
+                "description": "Stops the namespace",
+                "operationId": "StopNamespace",
+                "parameters": [
+                    {
+                        "description": "Namespace Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Stopped Namespace Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Stop a namespace",
+                "tags": [
+                    "Namespace"
+                ]
+            }
+        },
+        "/namespaces": {
+            "get": {
+                "description": "Retrieves all unique namespaces",
+                "operationId": "GetNamespaces",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "type": "string"
+                                    },
+                                    "type": "array"
+                                }
+                            }
+                        },
+                        "description": "Namespaces List"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get all namespaces",
+                "tags": [
+                    "Namespace"
+                ]
+            }
+        },
+        "/process": {
+            "post": {
+                "description": "Update process",
+                "operationId": "UpdateProcess",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/types.ProcessConfig"
+                            }
+                        }
+                    },
+                    "description": "Process configuration to update",
+                    "required": true,
+                    "x-originalParamName": "process"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.ProcessConfig"
+                                }
+                            }
+                        },
+                        "description": "Updated Process Config"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Updates process configuration",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/info/{name}": {
+            "get": {
+                "description": "Retrieves the given process and its config",
+                "operationId": "GetProcessInfo",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.ProcessConfig"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get process config",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/logs/ws": {
+            "get": {
+                "description": "Upgrades HTTP to WebSocket and streams JSON log messages. Each message is api.LogMessage.",
+                "operationId": "LogsStream",
+                "parameters": [
+                    {
+                        "description": "Comma-separated process names to stream",
+                        "in": "query",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Offset from the end of the log",
+                        "in": "query",
+                        "name": "offset",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "If true, continue streaming new lines",
+                        "in": "query",
+                        "name": "follow",
+                        "schema": {
+                            "type": "boolean"
+                        }
+                    }
+                ],
+                "responses": {
+                    "101": {
+                        "description": "Switching Protocols"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Stream process logs over WebSocket",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/logs/{name}": {
+            "delete": {
+                "description": "Truncates the process logs",
+                "operationId": "TruncateProcessLogs",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Truncated Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Truncate process logs",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/logs/{name}/{endOffset}/{limit}": {
+            "get": {
+                "description": "Retrieves the process logs",
+                "operationId": "GetProcessLogs",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Offset from the end of the log",
+                        "in": "path",
+                        "name": "endOffset",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "description": "Limit of lines to get (0 will get all the lines till the end)",
+                        "in": "path",
+                        "name": "limit",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.LogsResponse"
+                                }
+                            }
+                        },
+                        "description": "Process Logs"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get process logs",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/ports/{name}": {
+            "get": {
+                "description": "Retrieves process open ports",
+                "operationId": "GetProcessPorts",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.ProcessPorts"
+                                }
+                            }
+                        },
+                        "description": "Process Ports"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get process ports",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/restart/{name}": {
+            "post": {
+                "description": "Restarts the process",
+                "operationId": "RestartProcess",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Restarted Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Restart a process",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/scale/{name}/{scale}": {
+            "patch": {
+                "description": "Scale a process",
+                "operationId": "ScaleProcess",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "New amount of process replicas",
+                        "in": "path",
+                        "name": "scale",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Scaled Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Scale a process to a given replicas count",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/send-keys/{name}": {
+            "post": {
+                "description": "Sends keystroke(s) to an interactive process's stdin",
+                "operationId": "SendProcessKeys",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/api.SendKeysRequest"
+                            }
+                        }
+                    },
+                    "description": "Keys to send",
+                    "required": true,
+                    "x-originalParamName": "keys"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Send keys to an interactive process",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/signal/{name}/{signal}": {
+            "patch": {
+                "description": "Sends a POSIX signal to the process",
+                "operationId": "SendSignal",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    {
+                        "description": "Signal Number",
+                        "in": "path",
+                        "name": "signal",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Signaled Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Signal a process",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/start/{name}": {
+            "post": {
+                "description": "Starts the process if the state is not 'running' or 'pending'",
+                "operationId": "StartProcess",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Started Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Start a process",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/states/ws": {
+            "get": {
+                "description": "Upgrades HTTP to WebSocket and streams JSON events. On connect, an event with snapshot=true is sent for every (filtered) process; subsequently, every Status or Health transition (and final exit info) produces one event.",
+                "operationId": "StatesStream",
+                "parameters": [
+                    {
+                        "description": "Comma-separated process names to subscribe to. If omitted, subscribes to all processes.",
+                        "in": "query",
+                        "name": "name",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "101": {
+                        "description": "Switching Protocols"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Stream process state changes over WebSocket",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/stop/{name}": {
+            "patch": {
+                "description": "Sends kill signal to the process",
+                "operationId": "StopProcess",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.NameResponse"
+                                }
+                            }
+                        },
+                        "description": "Stopped Process Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Stop a process",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/process/{name}": {
+            "get": {
+                "description": "Retrieves the given process and its status",
+                "operationId": "GetProcess",
+                "parameters": [
+                    {
+                        "description": "Process Name",
+                        "in": "path",
+                        "name": "name",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.ProcessState"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get process state",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/processes": {
+            "get": {
+                "description": "Retrieves all the configured processes and their status",
+                "operationId": "GetProcesses",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.ProcessesState"
+                                }
+                            }
+                        },
+                        "description": "Processes Status"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get all processes",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/processes/stop": {
+            "patch": {
+                "description": "Sends kill signal to the processes list",
+                "operationId": "StopProcesses",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "items": {
+                                    "type": "string"
+                                },
+                                "type": "array"
+                            }
+                        }
+                    },
+                    "description": "Processes Names",
+                    "required": true,
+                    "x-originalParamName": "[]string"
+                },
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Stopped Processes Names"
+                    },
+                    "207": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Stopped Processes Names"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Stop processes",
+                "tags": [
+                    "Process"
+                ]
+            }
+        },
+        "/project": {
+            "post": {
+                "description": "Update running project",
+                "operationId": "UpdateProject",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Update Project Status"
+                    },
+                    "207": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Update Project Status"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Updates running processes",
+                "tags": [
+                    "Project"
+                ]
+            }
+        },
+        "/project/configuration": {
+            "post": {
+                "description": "Reload project state from config",
+                "operationId": "ReloadProject",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Update Project Status"
+                    },
+                    "207": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Update Project Status"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Reload project",
+                "tags": [
+                    "Project"
+                ]
+            }
+        },
+        "/project/name": {
+            "get": {
+                "description": "Get process compose project name",
+                "operationId": "GetProjectName",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.ProjectNameResponse"
+                                }
+                            }
+                        },
+                        "description": "Project Name"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    }
+                },
+                "summary": "Get Project Name",
+                "tags": [
+                    "ProjectName"
+                ]
+            }
+        },
+        "/project/state": {
+            "get": {
+                "description": "Retrieves project state information",
+                "operationId": "GetProjectState",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/types.ProjectState"
+                                }
+                            }
+                        },
+                        "description": "Project State"
+                    },
+                    "500": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "additionalProperties": {
+                                        "type": "string"
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        },
+                        "description": "Internal Server Error"
+                    }
+                },
+                "summary": "Get project state",
+                "tags": [
+                    "Project"
+                ]
+            }
+        },
+        "/project/stop": {
+            "post": {
+                "description": "Shuts down the server",
+                "operationId": "ShutDownProject",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/api.StatusResponse"
+                                }
+                            }
+                        },
+                        "description": "Stopped Server"
+                    }
+                },
+                "summary": "Stops all the processes and the server",
+                "tags": [
+                    "Project"
+                ]
+            }
+        }
+    },
+    "servers": [
+        {
+            "url": "https://localhost:8080/"
+        }
+    ]
+}

@@ -1,0 +1,406 @@
+schema = 1
+
+[workspace]
+scan_roots_windows = ["C:\\develop"]
+scan_roots_darwin = ["~/develop", "~/ghq"]
+hot_root_windows = "%LOCALAPPDATA%\\dev-cache"
+hot_root_darwin = "~/Library/Caches/dev-cache"
+runtime_relocate_root_windows = "C:\\devtools"
+min_free_gb = 200.0
+max_target_gb = 40.0
+grace_seconds = 8
+
+[[port_bands]]
+id = "web"
+label = "前端与预览"
+start = 3000
+end = 5999
+
+[[port_bands]]
+id = "api"
+label = "后端与网关"
+start = 8000
+end = 9999
+
+[[port_bands]]
+id = "infra"
+label = "数据库与中间件"
+start = 5400
+end = 7999
+
+[[port_bands]]
+id = "observability"
+label = "追踪与调试"
+start = 16000
+end = 19999
+
+[[port_bands]]
+id = "preview"
+label = "自定义预览与夹具"
+start = 20000
+end = 39999
+
+[[detectors]]
+id = "wails-go"
+label = "Wails 桌面应用"
+markers = ["go.mod", "frontend/package.json"]
+kind = "desktop"
+
+[[detectors]]
+id = "go-service"
+label = "Go 服务/工具"
+markers = ["go.mod"]
+kind = "go"
+
+[[detectors]]
+id = "node-workspace"
+label = "Node / TypeScript"
+markers = ["package.json"]
+kind = "node"
+
+[[detectors]]
+id = "python-uv"
+label = "Python (uv / pyproject)"
+markers = ["pyproject.toml"]
+kind = "python"
+
+[[detectors]]
+id = "rust-cargo"
+label = "Rust (Cargo)"
+markers = ["Cargo.toml"]
+kind = "rust"
+
+[[cache_items]]
+id = "temp"
+label = "临时目录"
+platforms = ["windows"]
+env_vars = ["TEMP", "TMP"]
+default_subdir = "../Temp"
+note = ""
+
+[[cache_items]]
+id = "go-build"
+label = "Go 构建缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["GOCACHE"]
+default_subdir = "go-build"
+clean_tool = "go"
+note = ""
+
+[[cache_items]]
+id = "go-mod"
+label = "Go 模块缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["GOMODCACHE"]
+default_subdir = "go-mod"
+note = "切换后会重新下载模块和 Go 工具链"
+
+[[cache_items]]
+id = "uv"
+label = "uv 缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["UV_CACHE_DIR"]
+default_subdir = "uv"
+clean_tool = "uv"
+note = ""
+
+[[cache_items]]
+id = "pip"
+label = "pip 缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["PIP_CACHE_DIR"]
+default_subdir = "pip"
+clean_tool = "pip"
+note = ""
+
+[[cache_items]]
+id = "npm"
+label = "npm 缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["npm_config_cache"]
+default_subdir = "npm"
+clean_tool = "npm"
+note = ""
+
+[[cache_items]]
+id = "pnpm"
+label = "pnpm 存储"
+platforms = ["windows", "darwin"]
+env_vars = ["pnpm_config_store_dir"]
+pnpm_rc_key = "store-dir"
+default_subdir = "pnpm-store"
+clean_tool = "pnpm"
+note = "与项目同盘时 pnpm 才能用硬链接"
+
+[[cache_items]]
+id = "yarn"
+label = "yarn 缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["YARN_CACHE_FOLDER"]
+default_subdir = "yarn"
+clean_tool = "yarn"
+note = ""
+
+[[cache_items]]
+id = "bun"
+label = "bun 缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["BUN_INSTALL_CACHE_DIR"]
+default_subdir = "bun"
+clean_tool = "bun"
+note = ""
+
+[[cache_items]]
+id = "nuget"
+label = "NuGet 包缓存"
+platforms = ["windows", "darwin"]
+env_vars = ["NUGET_PACKAGES"]
+default_subdir = "nuget"
+clean_tool = "nuget"
+note = ""
+
+[[cache_items]]
+id = "gradle"
+label = "Gradle 用户目录"
+platforms = ["windows", "darwin"]
+env_vars = ["GRADLE_USER_HOME"]
+default_subdir = "gradle"
+clean_tool = "gradle"
+note = "含 gradle.properties 等配置时需人工迁移"
+
+[[clean_rules]]
+id = "cargo-target"
+label = "Cargo target"
+markers = ["Cargo.toml"]
+artifact_dirs = ["target"]
+
+[[clean_rules]]
+id = "node-build"
+label = "Node 依赖与构建目录"
+markers = ["package.json"]
+artifact_dirs = ["node_modules", ".next", ".turbo", "dist", ".vite"]
+
+[[clean_rules]]
+id = "python-cache"
+label = "Python 缓存与测试目录"
+markers = ["pyproject.toml", "requirements.txt", "setup.py"]
+artifact_dirs = ["__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "build"]
+
+[[clean_rules]]
+id = "gradle-build"
+label = "Gradle / Maven 构建目录"
+markers = ["build.gradle", "build.gradle.kts", "pom.xml"]
+artifact_dirs = ["build", ".gradle"]
+
+[[clean_rules]]
+id = "dotnet-obj"
+label = ".NET bin/obj"
+markers = ["*.csproj", "*.sln"]
+artifact_dirs = ["bin", "obj"]
+
+[monitor]
+cpu_warn_pct = 85.0
+cpu_danger_pct = 95.0
+mem_warn_pct = 85.0
+mem_danger_pct = 93.0
+temp_warn_c = 80.0
+temp_danger_c = 90.0
+gpu_warn_pct = 95.0
+self_cpu_max_pct = 3.0
+
+[process_policy]
+dev_names = ["node", "bun", "deno", "python", "python3", "pythonw", "go", "uv", "uvx", "cargo", "rustc", "java", "dotnet", "php", "ruby", "esbuild", "pytest"]
+protected_names = ["explorer", "winlogon", "csrss", "services", "lsass", "svchost", "launchd", "WindowServer", "Finder", "berth"]
+ignored_patterns = []
+
+[activity]
+close_behavior = "tray"
+pin_tool_windows = true
+remember_geometry = true
+middle_click_new_window = true
+[activity.popup_by_kind]
+agent_run = "merged"
+release = "separate"
+clean = "merged"
+relocate = "separate"
+deep_scan = "record"
+remote = "merged"
+sync = "record"
+service_log = "separate"
+
+[openers_default.defaults]
+editor = "zed"
+terminal = "wt"
+ssh = "berth-ssh"
+database = "dbview"
+browser = "system"
+
+[[openers]]
+id = "zed"
+label = "Zed"
+kind = "editor"
+platforms = ["windows", "darwin"]
+args_template = ["{target}"]
+[openers.candidates]
+windows = ["zed.exe", "zed", "%LOCALAPPDATA%\\Programs\\Zed\\bin\\zed.exe", "%LOCALAPPDATA%\\Programs\\Zed\\Zed.exe"]
+darwin = ["zed", "/Applications/Zed.app/Contents/MacOS/cli", "/usr/local/bin/zed"]
+
+[[openers]]
+id = "vscode"
+label = "VS Code"
+kind = "editor"
+platforms = ["windows", "darwin"]
+args_template = ["-g", "{target}"]
+[openers.candidates]
+windows = ["code.cmd", "code", "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\bin\\code.cmd"]
+darwin = ["code", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"]
+
+[[openers]]
+id = "cursor"
+label = "Cursor"
+kind = "editor"
+platforms = ["windows", "darwin"]
+args_template = ["-g", "{target}"]
+[openers.candidates]
+windows = ["cursor.cmd", "cursor", "%LOCALAPPDATA%\\Programs\\cursor\\resources\\app\\bin\\cursor.cmd"]
+darwin = ["cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor"]
+
+[[openers]]
+id = "winc"
+label = "Winc"
+kind = "editor"
+platforms = ["windows", "darwin"]
+args_template = ["{target}"]
+[openers.candidates]
+windows = ["winc.exe", "winc", "%LOCALAPPDATA%\\Programs\\Winc\\winc.exe"]
+darwin = ["winc", "/Applications/Winc.app/Contents/MacOS/winc"]
+
+[[openers]]
+id = "wt"
+label = "Windows Terminal"
+kind = "terminal"
+platforms = ["windows"]
+args_template = ["-d", "{dir}"]
+[openers.candidates]
+windows = ["wt.exe", "%LOCALAPPDATA%\\Microsoft\\WindowsApps\\wt.exe"]
+
+[[openers]]
+id = "wezterm"
+label = "WezTerm"
+kind = "terminal"
+platforms = ["windows", "darwin"]
+args_template = ["start", "--cwd", "{dir}"]
+[openers.candidates]
+windows = ["wezterm-gui.exe", "wezterm.exe"]
+darwin = ["wezterm", "/Applications/WezTerm.app/Contents/MacOS/wezterm"]
+
+[[openers]]
+id = "mac-terminal"
+label = "系统终端"
+kind = "terminal"
+platforms = ["darwin"]
+args_template = ["{dir}"]
+[openers.candidates]
+darwin = ["open"]
+
+[[openers]]
+id = "berth-ssh"
+label = "Berth 内置终端"
+kind = "ssh"
+platforms = ["windows", "darwin"]
+args_template = ["{host}"]
+
+[[openers]]
+id = "dbview"
+label = "Berth 内嵌（数据库速览）"
+kind = "database"
+platforms = ["windows", "darwin"]
+args_template = ["{dir}"]
+
+[[openers]]
+id = "system"
+label = "系统默认浏览器"
+kind = "browser"
+platforms = ["windows", "darwin"]
+args_template = ["{url}"]
+
+[[remote_recipes]]
+id = "install-docker"
+title = "安装 Docker"
+summary = "通过官方安装脚本安装 Docker 引擎并加入当前用户组"
+capabilities = []
+command = "curl -fsSL https://get.docker.com | sh && sudo usermod -aG docker $USER"
+rollback_command = ""
+backup_paths = []
+
+[[remote_recipes]]
+id = "deploy-ssh-key"
+title = "校验公钥并关闭密码登录"
+summary = "先检查 ~/.ssh/authorized_keys 非空，再备份 sshd_config、关闭 PasswordAuthentication 并校验重载（如需生成并写入公钥请先执行「生成并部署托管私钥」）"
+capabilities = ["systemd"]
+command = "test -s ~/.ssh/authorized_keys && sudo cp -p /etc/ssh/sshd_config /etc/ssh/sshd_config.berth-bak && sudo sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config && sudo sshd -t && (sudo systemctl reload sshd || sudo systemctl reload ssh)"
+rollback_command = "sudo cp /etc/ssh/sshd_config.berth-bak /etc/ssh/sshd_config && sudo sshd -t && (sudo systemctl reload sshd || sudo systemctl reload ssh)"
+backup_paths = ["/etc/ssh/sshd_config"]
+
+[[remote_recipes]]
+id = "add-swap-2g"
+title = "添加 2 GB Swap"
+summary = "内存较小时创建并挂载 /swapfile"
+capabilities = []
+command = "sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile"
+rollback_command = "sudo swapoff /swapfile && sudo rm -f /swapfile"
+backup_paths = ["/etc/fstab"]
+
+[[remote_recipes]]
+id = "ufw-allow-port"
+title = "开放防火墙端口"
+summary = "在 UFW 放行指定 TCP 端口"
+capabilities = ["ufw"]
+command = "sudo ufw allow {{port}}/tcp"
+rollback_command = "sudo ufw delete allow {{port}}/tcp"
+backup_paths = []
+[remote_recipes.parameters.port]
+choices = ["80", "443", "8080", "5432", "6379"]
+default = "443"
+
+[[remote_recipes]]
+id = "nginx-reload"
+title = "检查并重载 Nginx"
+summary = "先执行 nginx -t 校验语法，通过后平滑 reload"
+capabilities = ["nginx", "systemd"]
+command = "sudo nginx -t && sudo systemctl reload nginx"
+rollback_command = ""
+backup_paths = ["/etc/nginx/nginx.conf"]
+
+[[remote_recipes]]
+id = "system-upgrade"
+title = "安全更新系统包"
+summary = "更新软件源索引并升级可安全更新的包"
+capabilities = []
+command = "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y"
+rollback_command = ""
+backup_paths = []
+
+[[software_stop]]
+id = "docker-desktop"
+label = "Docker Desktop"
+platforms = ["windows", "darwin"]
+action = "docker-stop"
+names = ["Docker Desktop", "Docker", "com.docker.backend", "com.docker.build", "com.docker.dev-envs", "vpnkit"]
+default_checked = false
+
+[[software_stop]]
+id = "wsl-all"
+label = "WSL（全部发行版）"
+platforms = ["windows"]
+action = "wsl-shutdown"
+names = []
+default_checked = false
+
+[[software_stop]]
+id = "wechat"
+label = "微信"
+platforms = ["windows", "darwin"]
+action = "process-stop"
+names = ["Weixin", "WeChat", "WeChatAppEx"]
+default_checked = false

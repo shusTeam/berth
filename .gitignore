@@ -1,0 +1,15 @@
+bin/
+dist/
+coverage/
+frontend/node_modules/
+frontend/dist/
+cmd/berth-gui/assets/dist/*
+!cmd/berth-gui/assets/dist/keep.txt
+cmd/berth-gui/assets/appicon.ico
+cmd/berth-gui/berth_windows_*.syso
+*.exe
+*.com
+*.test
+*.out
+.DS_Store
+Thumbs.db

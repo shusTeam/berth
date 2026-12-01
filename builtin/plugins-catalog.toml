@@ -1,0 +1,275 @@
+schema = 1
+
+[[plugins]]
+id = "winc"
+name = "Winc 极速编辑器"
+publisher = "DEEIX-AI"
+summary = "Rust 光栅化桌面编辑器，支持打开工作区、TOML 诊断行直跳与日志检视。"
+category = "editor"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "gui"
+license = "Apache-2.0"
+homepage = "https://winc.si"
+repo = "DEEIX-AI/Winc"
+version = "0.1.857+"
+platforms = ["windows", "darwin"]
+permissions = ["projects:open-path", "diagnostics:jump-line", "logs:open-file"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["winc.exe", "winc", "%LOCALAPPDATA%\\Programs\\Winc\\winc.exe", "%LOCALAPPDATA%\\Winc\\winc.exe"]
+darwin = ["winc", "/Applications/Winc.app/Contents/MacOS/winc", "~/Applications/Winc.app/Contents/MacOS/winc"]
+[plugins.release_asset]
+windows = "windows-x64-portable.zip"
+[plugins.exe_name]
+windows = "winc.exe"
+darwin = "winc"
+[[plugins.actions]]
+id = "open-project"
+menu = "project"
+title = "用 Winc 打开目录"
+icon = "code"
+[[plugins.actions]]
+id = "open-diagnostic"
+menu = "diagnostic"
+title = "用 Winc 跳至出错行"
+icon = "external"
+[[plugins.actions]]
+id = "open-log"
+menu = "log"
+title = "在 Winc 查看日志"
+icon = "logs"
+[[plugins.tools]]
+name = "open"
+description = "在 Winc 编辑器中打开本地目录或 file:line:col 位置"
+args = ["{{target}}"]
+
+[[plugins]]
+id = "zed"
+name = "Zed 协作编辑器"
+publisher = "zed-industries"
+summary = "GPU 加速原生代码编辑器，独立进程外调用，为项目卡片提供快速打开入口。"
+category = "editor"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "gui"
+license = "GPL-3.0 / Apache-2.0 (进程外独立运行)"
+homepage = "https://zed.dev"
+repo = "zed-industries/zed"
+version = "1.2.0"
+platforms = ["windows", "darwin"]
+permissions = ["projects:open-path", "diagnostics:jump-line", "process:launch-external"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["zed.exe", "zed", "%LOCALAPPDATA%\\Programs\\Zed\\bin\\zed.exe", "%LOCALAPPDATA%\\Programs\\Zed\\Zed.exe"]
+darwin = ["zed", "/Applications/Zed.app/Contents/MacOS/cli", "/usr/local/bin/zed"]
+[[plugins.actions]]
+id = "open-project"
+menu = "project"
+title = "用 Zed 打开目录"
+icon = "code"
+[[plugins.actions]]
+id = "open-diagnostic"
+menu = "diagnostic"
+title = "用 Zed 跳至出错行"
+icon = "external"
+
+[[plugins]]
+id = "vscode"
+name = "VS Code"
+publisher = "Microsoft"
+summary = "打开项目目录、文件与出错行号。"
+category = "editor"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "gui"
+license = "MIT"
+homepage = "https://code.visualstudio.com"
+version = "1.95+"
+platforms = ["windows", "darwin"]
+permissions = ["projects:open-path", "diagnostics:jump-line", "process:launch-external"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["code.cmd", "code", "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\bin\\code.cmd", "%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe"]
+darwin = ["code", "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"]
+[[plugins.actions]]
+id = "open-project"
+menu = "project"
+title = "用 VS Code 打开目录"
+icon = "code"
+
+[[plugins]]
+id = "delta"
+name = "Delta 差异检视器"
+publisher = "dandavison"
+summary = "Rust 语法高亮与并排差异分页器，支持词级变更定位。"
+category = "git"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "tui"
+license = "MIT"
+homepage = "https://dandavison.github.io/delta/"
+repo = "dandavison/delta"
+platforms = ["windows", "darwin"]
+permissions = ["git:diff-readonly", "process:launch-terminal"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["delta.exe", "delta", "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\delta.exe", "%USERPROFILE%\\scoop\\shims\\delta.exe"]
+darwin = ["delta", "/opt/homebrew/bin/delta", "/usr/local/bin/delta"]
+[plugins.release_asset]
+windows = "x86_64-pc-windows-msvc.zip"
+darwin = "aarch64-apple-darwin.tar.gz"
+[plugins.exe_name]
+windows = "delta.exe"
+darwin = "delta"
+[[plugins.actions]]
+id = "diff-git"
+menu = "git"
+title = "Delta 语法对比"
+icon = "code"
+
+[[plugins]]
+id = "github-desktop"
+name = "GitHub Desktop"
+publisher = "GitHub"
+summary = "图形化分支比对、PR 检出与多文件提交客户端。"
+category = "git"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "gui"
+license = "MIT"
+homepage = "https://desktop.github.com"
+repo = "desktop/desktop"
+platforms = ["windows", "darwin"]
+permissions = ["projects:open-path", "process:launch-external"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["github", "%LOCALAPPDATA%\\GitHubDesktop\\GitHubDesktop.exe", "%LOCALAPPDATA%\\GitHubDesktop\\bin\\github.bat"]
+darwin = ["github", "/Applications/GitHub Desktop.app/Contents/Resources/app/static/github.sh", "/Applications/GitHub Desktop.app/Contents/MacOS/GitHub Desktop"]
+[[plugins.actions]]
+id = "open-git"
+menu = "git"
+title = "GitHub Desktop"
+icon = "external"
+
+[[plugins]]
+id = "lazydocker"
+name = "Lazydocker 容器看板"
+publisher = "jesseduffield"
+summary = "单屏观测容器实时状态、日志流与 Compose 编排的终端 TUI。"
+category = "docker"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "tui"
+license = "MIT"
+homepage = "https://github.com/jesseduffield/lazydocker"
+repo = "jesseduffield/lazydocker"
+platforms = ["windows", "darwin"]
+permissions = ["docker:inspect-readonly", "process:launch-terminal"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["lazydocker.exe", "lazydocker", "%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\lazydocker.exe", "%USERPROFILE%\\scoop\\shims\\lazydocker.exe"]
+darwin = ["lazydocker", "/opt/homebrew/bin/lazydocker", "/usr/local/bin/lazydocker"]
+[plugins.release_asset]
+windows = "Windows_x86_64.zip"
+darwin = "Darwin_arm64.tar.gz"
+[plugins.exe_name]
+windows = "lazydocker.exe"
+darwin = "lazydocker"
+[[plugins.actions]]
+id = "open-container"
+menu = "container"
+title = "Lazydocker 看板"
+icon = "container"
+
+[[plugins]]
+id = "dbeaver"
+name = "DBeaver 数据库客户端"
+publisher = "dbeaver"
+summary = "支持 PostgreSQL、MySQL、SQLite、ClickHouse 与 Redis 的开源数据库 GUI。"
+category = "database"
+ui = "external"
+slots = ["menu_action"]
+launch_mode = "gui"
+license = "Apache-2.0"
+homepage = "https://dbeaver.io"
+repo = "dbeaver/dbeaver"
+platforms = ["windows", "darwin"]
+permissions = ["process:launch-external"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["dbeaver.exe", "%LOCALAPPDATA%\\DBeaver\\dbeaver.exe", "C:\\Program Files\\DBeaver\\dbeaver.exe"]
+darwin = ["dbeaver", "/Applications/DBeaver.app/Contents/MacOS/dbeaver", "~/Applications/DBeaver.app/Contents/MacOS/dbeaver"]
+[[plugins.actions]]
+id = "open-database"
+menu = "database"
+title = "打开 DBeaver"
+icon = "database"
+
+[[plugins]]
+id = "dbview"
+name = "数据库速览"
+publisher = "Berth 官方"
+summary = "读取项目 .env 数据库连接，在项目卡片页签与插件菜单提供只读表行数与结构速览。"
+category = "database"
+ui = "embedded"
+slots = ["project_tab", "plugin_page"]
+license = "MIT"
+version = "0.5.0"
+platforms = ["windows", "darwin"]
+permissions = ["projects:read-env", "database:readonly"]
+official_seed = true
+
+[[plugins]]
+id = "gitgraph"
+name = "提交图谱"
+publisher = "Berth 官方"
+summary = "在项目卡片 Git 页签内嵌展示分支拓扑与近期提交图谱。"
+category = "git"
+ui = "embedded"
+slots = ["project_tab"]
+license = "MIT"
+version = "0.4.0"
+platforms = ["windows", "darwin"]
+permissions = ["git:log-readonly"]
+official_seed = true
+
+[[plugins]]
+id = "goz"
+name = "goz NTFS 文件索引"
+publisher = "mustafaahci"
+summary = "NTFS MFT + USN Journal 搜索引擎，为 Windows 项目扫描提速。"
+category = "search"
+ui = "external"
+slots = ["machine_panel"]
+launch_mode = "gui"
+license = "MIT"
+homepage = "https://github.com/mustafaahci/goz"
+repo = "mustafaahci/goz"
+platforms = ["windows"]
+permissions = ["scanner:git-index"]
+official_seed = true
+[plugins.bin_candidates]
+windows = ["goz.exe", "goz"]
+[plugins.release_asset]
+windows = "x86_64-pc-windows-msvc.zip"
+[plugins.exe_name]
+windows = "goz.exe"
+
+[[plugins]]
+id = "cardinal"
+name = "Cardinal 极速文件检索"
+publisher = "cardisoft"
+summary = "macOS FSEvents 高性能文件索引伴侣。"
+category = "search"
+ui = "external"
+slots = ["machine_panel"]
+launch_mode = "gui"
+license = "MIT"
+homepage = "https://github.com/cardisoft/Cardinal"
+repo = "cardisoft/Cardinal"
+platforms = ["darwin"]
+permissions = ["scanner:git-index"]
+official_seed = true
+[plugins.bin_candidates]
+darwin = ["cardinal", "/Applications/Cardinal.app/Contents/MacOS/Cardinal"]

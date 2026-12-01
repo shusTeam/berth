@@ -1,0 +1,75 @@
+version: "3"
+
+env:
+  GOTOOLCHAIN: auto
+
+tasks:
+  frontend:install:
+    dir: frontend
+    cmds:
+      - pnpm install
+
+  frontend:build:
+    dir: frontend
+    cmds:
+      - pnpm build
+
+  frontend:check:
+    dir: frontend
+    cmds:
+      - pnpm lint
+      - pnpm test
+      - pnpm build
+
+  frontend:sync-assets:
+    cmds:
+      - go run ./scripts/sync_assets.go
+
+  build:windows-resources:
+    dir: cmd/berth-gui
+    vars:
+      ARCH:
+        sh: go env GOARCH
+      WAILS: go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+    cmds:
+      - '{{.WAILS}} generate icons -input assets/appicon.png -windowsfilename assets/appicon.ico -macfilename= -sizes 256,128,64,48,32,24,16'
+      - '{{.WAILS}} generate syso -arch {{.ARCH}} -icon assets/appicon.ico -manifest assets/berth.exe.manifest -out berth_windows_{{.ARCH}}.syso'
+
+  build:windows:
+    deps: [frontend:build]
+    cmds:
+      - go run ./scripts/sync_assets.go
+      - task: build:windows-resources
+      - go build -ldflags "-H=windowsgui" -o bin/berth.exe ./cmd/berth-gui
+      - go build -o bin/berth.com ./cmd/berth-cli
+
+  build:darwin:
+    deps: [frontend:build]
+    cmds:
+      - go run ./scripts/sync_assets.go
+      - go build -o bin/berth ./cmd/berth-gui
+
+  build:sandbox:
+    deps: [frontend:build]
+    cmds:
+      - go run ./scripts/sync_assets.go
+      - task: build:windows-resources
+      - go build -tags "berth_devtools berth_sandbox" -ldflags "-H=windowsgui" -o bin/berth-sandbox.exe ./cmd/berth-gui
+      - go build -tags berth_sandbox -o bin/berth-sandbox.com ./cmd/berth-cli
+
+  test:
+    cmds:
+      - go test ./...
+      - task: frontend:check
+
+  verify:windows:vm:
+    desc: 管理 Berth 的隔离 Windows 桌面验收虚拟机
+    platforms: [windows]
+    cmds:
+      - python scripts/windows-vm/run.py {{.CLI_ARGS}}
+
+  build:sensors-lhm:
+    desc: 构建 sensors-lhm 插件用的传感器组件（需要 .NET 8 SDK），输出到 bin/
+    platforms: [windows]
+    cmds:
+      - dotnet publish native/sensors-lhm -c Release -r win-x64 --self-contained false -o bin
