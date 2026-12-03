@@ -291,6 +291,10 @@ func (m *Manager) pushPreviewed(ctx context.Context, head, ref, remote string, c
 	if err != nil {
 		return SyncStatus{}, err
 	}
+	canonicalRoot, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return SyncStatus{}, err
+	}
 	paths := []string{}
 	steps := []safety.TxStep{}
 	for _, change := range changes {
@@ -301,8 +305,9 @@ func (m *Manager) pushPreviewed(ctx context.Context, head, ref, remote string, c
 		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 			return SyncStatus{}, err
 		}
+		expectedDir := filepath.Dir(filepath.Join(canonicalRoot, filepath.FromSlash(change.Path)))
 		canonical, err := filepath.EvalSymlinks(filepath.Dir(target))
-		if err != nil || !strings.EqualFold(canonical, filepath.Dir(target)) {
+		if err != nil || !strings.EqualFold(canonical, expectedDir) {
 			return SyncStatus{}, safety.NewInvalidError("同步文件目录包含链接")
 		}
 		backup := syncFileBackup{Path: target}

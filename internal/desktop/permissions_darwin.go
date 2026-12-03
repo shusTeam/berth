@@ -33,7 +33,7 @@ func probeDarwinFullDiskAccess(home string) bool {
 func (s *Service) inspectMacPermissions() MacPermissionsSnapshot {
 	home, _ := os.UserHomeDir()
 	fda := probeDarwinFullDiskAccess(home)
-	loginEnabled, _ := s.GetAutostart()
+	loginEnabled := s.GetAutostart()
 	pf := updaterext.Preflight(s.sandbox)
 
 	fdaStatus := "missing"
