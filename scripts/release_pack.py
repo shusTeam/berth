@@ -398,8 +398,9 @@ def pack_manifest(args: argparse.Namespace) -> None:
         raise SystemExit(f"no update .zip payloads found in {target_dir}")
 
     manifest_path = target_dir / "manifest.json"
+    wails_cmd = ["go", "run", "-tags", "purego", WAILS_PKG] if sys.platform.startswith("linux") else ["go", "run", WAILS_PKG]
     cmd = [
-        "go", "run", WAILS_PKG, "updater", "manifest",
+        *wails_cmd, "updater", "manifest",
         "-version", version,
         "-channel", channel,
         "-name", f"Berth {version}",
@@ -411,10 +412,10 @@ def pack_manifest(args: argparse.Namespace) -> None:
     if key_path:
         cmd.extend(["-key", key_path])
     cmd.extend(update_zips)
-    run(cmd)
+    run(cmd, env={"CGO_ENABLED": "0"})
 
     verify_cmd = [
-        "go", "run", WAILS_PKG, "updater", "verify",
+        *wails_cmd, "updater", "verify",
         "-manifest", str(manifest_path),
         "-dir", str(target_dir),
     ]
@@ -423,7 +424,7 @@ def pack_manifest(args: argparse.Namespace) -> None:
         pub_key = key_path + ".pub"
     if pub_key:
         verify_cmd.extend(["-publickey", pub_key])
-    run(verify_cmd)
+    run(verify_cmd, env={"CGO_ENABLED": "0"})
     print(f"verified Wails 3 updater manifest: {manifest_path}")
 
 
