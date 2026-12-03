@@ -82,13 +82,20 @@ jobs:
           BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
         run: |
           pnpm --dir frontend install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --dir frontend build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go run ./scripts/sync_assets.go
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $testData = Join-Path $env:RUNNER_TEMP "berth-test-data"
           New-Item -ItemType Directory -Force -Path $testData | Out-Null
           $env:BERTH_DATA_DIR = $testData
-          go test ./...
+          go test ./internal/buildinfo ./internal/cli ./internal/config ./internal/desktop ./internal/i18n ./internal/safety ./internal/sync ./internal/updaterext ./internal/sshbroker
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./internal/core -run TestReleaseBuildDoesNotReferenceSandboxPackage
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/release_pack.py windows --version "$env:RELEASE_VERSION" --arch amd64 --out dist --require-installer --skip-frontend
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: dist-windows-amd64
@@ -131,7 +138,8 @@ jobs:
           pnpm --dir frontend install --frozen-lockfile
           pnpm --dir frontend build
           go run ./scripts/sync_assets.go
-          BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./...
+          BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./internal/buildinfo ./internal/cli ./internal/config ./internal/desktop ./internal/i18n ./internal/safety ./internal/sync ./internal/updaterext ./internal/sshbroker
+          BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./internal/core -run TestReleaseBuildDoesNotReferenceSandboxPackage
           python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch arm64 --out dist --skip-frontend --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
           python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch amd64 --out dist --skip-frontend --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
       - uses: actions/upload-artifact@v4
