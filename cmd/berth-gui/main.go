@@ -20,15 +20,16 @@ import (
 	"berth/internal/cli"
 	"berth/internal/core"
 	"berth/internal/desktop"
+	"berth/internal/i18n"
 	"berth/internal/ipc"
 	"berth/internal/pluginrt"
+	"berth/internal/updaterext"
 	_ "berth/plugins/all"
 
 	"github.com/shirou/gopsutil/v4/process"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/updater"
-	ghprovider "github.com/wailsapp/wails/v3/pkg/updater/providers/github"
 )
 
 //go:embed all:assets/dist
@@ -123,12 +124,27 @@ func retireLegacyPredecessor(selfExe string) {
 	}
 }
 
+func filterDarwinLaunchArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if strings.HasPrefix(a, "-psn_") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 func main() {
+	// Must run BEFORE single-instance handoff so Wails update helper does not exit on SHA-256 match.
+	updater.HandleHelperMode()
+	syncBundledCLI()
+
 	if err := sandboxSetup(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	args := os.Args[1:]
+	args := filterDarwinLaunchArgs(os.Args[1:])
 	trayOnly := false
 	headlessDaemon := false
 	for _, a := range args {
@@ -194,7 +210,7 @@ func main() {
 
 	app := application.New(application.Options{
 		Name:        "Berth",
-		Description: "本机开发环境统一治理控制台",
+		Description: i18n.T("app.description"),
 		Icon:        appIcon,
 		Windows:     windowsAppOptions(engine.DataDir),
 		SingleInstance: &application.SingleInstanceOptions{
@@ -219,14 +235,12 @@ func main() {
 		},
 	})
 
-	if ghProv, pErr := ghprovider.New(ghprovider.Config{
-		Repository:    "shusfun/berth",
-		ChecksumAsset: "SHA256SUMS.txt",
-	}); pErr == nil && app.Updater != nil {
-		_ = app.Updater.Init(updater.Config{
-			CurrentVersion: buildinfo.Version,
-			Providers:      []updater.Provider{ghProv},
-		})
+	if ghProv, pErr := updaterext.NewGitHubManifestProvider(updaterext.Config{
+		Repository:  buildinfo.ReleaseRepo,
+		ChannelFunc: svc.EffectiveUpdaterChannel,
+		TokenFunc:   func(ctx context.Context) string { return engine.Sync.GitHubToken(ctx) },
+	}); pErr == nil {
+		_ = svc.AttachUpdater(app, ghProv, isSandboxBuild)
 	}
 
 	app.RegisterService(application.NewService(svc))
@@ -250,7 +264,7 @@ func main() {
 	}
 	popOpts := application.WebviewWindowOptions{
 		Name:               "popover",
-		Title:              "Berth 设备监视",
+		Title:              i18n.T("win.popover"),
 		URL:                "/?view=tray",
 		Width:              405,
 		Height:             345,
@@ -290,29 +304,41 @@ func main() {
 		tray.OnClick(func() { svc.ToggleCard(nil) })
 		tray.OnDoubleClick(svc.ShowMainWindow)
 
-		trayMenu := app.NewMenu()
-		trayMenu.Add("打开 Berth 主控制台").OnClick(func(*application.Context) {
-			svc.ShowMainWindow()
-		})
-		trayMenu.Add("立即重扫本机状态").OnClick(func(*application.Context) {
-			engine.Sampler.Invalidate("all")
-			go func() {
-				_, _ = engine.Sampler.GetRuntime(context.Background(), true)
-			}()
-		})
-		if runtime.GOOS == "windows" {
-			trayMenu.AddSeparator()
-			for index, label := range []string{"设备监视显示在任务栏", "设备监视显示为桌面悬浮", "不显示设备监视"} {
-				trayMenu.Add(label).OnClick(func(*application.Context) { svc.SetStripPlace(index) })
+		buildTrayMenu := func() *application.Menu {
+			m := app.NewMenu()
+			m.Add(i18n.T("tray.open_console")).OnClick(func(*application.Context) {
+				svc.ShowMainWindow()
+			})
+			m.Add(i18n.T("tray.rescan")).OnClick(func(*application.Context) {
+				engine.Sampler.Invalidate("all")
+				go func() {
+					_, _ = engine.Sampler.GetRuntime(context.Background(), true)
+				}()
+			})
+			m.Add(i18n.T("tray.check_update")).OnClick(func(*application.Context) {
+				svc.OpenUpdaterAndCheck()
+			})
+			if runtime.GOOS == "windows" {
+				m.AddSeparator()
+				for index, key := range []string{"tray.strip_taskbar", "tray.strip_float", "tray.strip_hidden"} {
+					idx := index
+					m.Add(i18n.T(key)).OnClick(func(*application.Context) { svc.SetStripPlace(idx) })
+				}
 			}
+			m.AddSeparator()
+			m.Add(i18n.T("tray.quit")).OnClick(func(*application.Context) {
+				svc.RequestQuit()
+			})
+			return m
 		}
-		trayMenu.AddSeparator()
-		trayMenu.Add("退出 Berth（停止受管服务）").OnClick(func(*application.Context) {
-			svc.RequestQuit()
+		tray.SetMenu(buildTrayMenu())
+		svc.SetOnLocaleChange(func() {
+			application.InvokeSync(func() {
+				tray.SetMenu(buildTrayMenu())
+			})
 		})
-		tray.SetMenu(trayMenu)
 		engine.Sampler.SetTrayUpdater(func(primary, secondary, combined string, visible bool) {
-			tray.SetTooltip("Berth · " + combined)
+			tray.SetTooltip(i18n.T("tray.tooltip", combined))
 		})
 	}
 

@@ -1,7 +1,11 @@
+import { getEffectiveLocale, t, type EffectiveLocale, type LocalePref } from "../i18n";
 import type {
   PluginState,
   MonitorView,
-  AppUpdate,
+  UpdaterPrefs,
+  UpdaterSnapshot,
+  MacCLISymlinkStatus,
+  MacPermissionsSnapshot,
   Appearance,
   StripStatus,
   RelocationPlan,
@@ -87,39 +91,39 @@ export interface StructuredUIError {
   detail?: string;
 }
 
-const CJK = /[一-鿿]/;
+const CJK = /[一-鿿]/; /* i18n-ignore */
 
-// 常见的系统、网络英文底层错误：按类别换成中文说明和下一步。顺序即优先级。
+// 常见的系统、网络英文底层错误：按类别换成可读说明和下一步。顺序即优先级。
 const LOW_LEVEL_ERRORS: Array<{ pattern: RegExp; kind: UIErrorKind; hint: (m: RegExpExecArray) => string }> = [
   {
     pattern: /exec: "?([^":]+)"?: executable file not found|'([^']+)' is not recognized as an internal or external command/i,
     kind: "business",
-    hint: (m) => `找不到 ${m[1] ?? m[2]} 命令，请先安装并确认已加入 PATH`,
+    hint: (m) => t("err.cmdMissing", { cmd: m[1] ?? m[2] ?? "" }),
   },
   {
     pattern: /connection refused|actively refused/i,
     kind: "network",
-    hint: () => "目标拒绝连接，请确认服务或主机已启动、端口正确",
+    hint: () => t("err.connRefused"),
   },
   {
     pattern: /i\/o timeout|deadline exceeded|timed? ?out/i,
     kind: "network",
-    hint: () => "操作超时，请检查网络或主机状态后重试",
+    hint: () => t("err.timeout"),
   },
   {
     pattern: /no such host|network is unreachable|no route to host|connection reset|broken pipe|EOF$/i,
     kind: "network",
-    hint: () => "网络连接中断或主机不可达，请检查网络后重试",
+    hint: () => t("err.networkUnreachable"),
   },
   {
     pattern: /access is denied|permission denied|operation not permitted/i,
     kind: "blocked",
-    hint: () => "权限不足，请确认当前用户有权访问该文件或资源",
+    hint: () => t("err.permissionDenied"),
   },
   {
     pattern: /context canceled/i,
     kind: "info",
-    hint: () => "操作已取消",
+    hint: () => t("err.canceled"),
   },
 ];
 
@@ -129,10 +133,10 @@ function translateLowLevel(raw: string): StructuredUIError | null {
     if (!m) continue;
     // 保留后端加的中文前缀（如“测连失败”），只替换后面的英文原因。
     const prefix = raw.slice(0, m.index);
-    const lastCJK = Math.max(...Array.from(prefix.matchAll(/[一-鿿]/g), (c) => c.index ?? -1), -1);
+    const lastCJK = Math.max(...Array.from(prefix.matchAll(/[一-鿿]/g), (c) => c.index ?? -1), -1); /* i18n-ignore */
     const lead = lastCJK >= 0 ? prefix.slice(0, lastCJK + 1).trim() : "";
     const hint = rule.hint(m);
-    return { kind: rule.kind, message: lead ? `${lead}：${hint}` : hint, detail: raw };
+    return { kind: rule.kind, message: lead ? t("err.withLead", { lead, hint }) : hint, detail: raw };
   }
   return null;
 }
@@ -192,7 +196,7 @@ if (
 }
 
 export function classifyError(err: Error | string | object | null | undefined): StructuredUIError {
-  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err ?? "未知错误");
+  const raw = err instanceof Error ? err.message : typeof err === "string" ? err : JSON.stringify(err ?? t("err.unknown"));
   const gh = GH_ERROR_CODE.exec(raw);
   if (gh) {
     const code = gh[1];
@@ -207,18 +211,21 @@ export function classifyError(err: Error | string | object | null | undefined): 
     return { kind, message: raw.replace(gh[0], ""), code };
   }
   if (/SyntaxError|JSON/i.test(raw)) {
-    return { kind: "parse", message: "响应数据解析失败，请重试；仍失败时请更新 Berth", detail: raw };
+    return { kind: "parse", message: t("err.jsonParse"), detail: raw };
   }
   const lowLevel = translateLowLevel(raw);
   if (lowLevel) return lowLevel;
-  if (/无法连接|IPC|runtime|not available/i.test(raw)) {
-    return { kind: "network", message: `本机守护进程连接异常：${raw}` };
+  if (/无法连接|IPC|runtime|not available/i.test(raw)) { /* i18n-ignore */
+    return { kind: "network", message: t("err.daemonConn", { raw }) };
   }
-  if (/拦截|拒绝|需要.*确认|正在使用|未提交|未推送|冲突|复用|门禁/.test(raw)) {
+  if (/拦截|拒绝|需要.*确认|正在使用|未提交|未推送|冲突|复用|门禁/.test(raw)) { /* i18n-ignore */
     return { kind: "blocked", message: raw };
   }
+  if (getEffectiveLocale() === "en-US") {
+    return { kind: "business", message: raw.slice(0, 160), detail: raw.length > 160 ? raw : undefined };
+  }
   // 没有中文说明的未知错误：给出中文结论，原文留作排错详情。
-  if (!CJK.test(raw)) return { kind: "business", message: `操作失败：${raw.slice(0, 120)}`, detail: raw };
+  if (!CJK.test(raw)) return { kind: "business", message: t("err.actionFailed", { raw: raw.slice(0, 120) }), detail: raw };
   return { kind: "business", message: raw };
 }
 
@@ -234,7 +241,7 @@ async function callDesktop<T>(
     | ((m: string, ...a: Array<string | number | boolean | object | null>) => Promise<T>)
     | undefined;
   if (!fn) {
-    throw new Error("当前不在 Berth 桌面容器内，无法连接本机守护服务");
+    throw new Error(t("err.noDesktopContainer"));
   }
   return fn(SERVICE_PREFIX + method, ...args);
 }
@@ -443,8 +450,22 @@ export const berthApi = {
   miseInstall: (spec: string) => callDesktop<string>("MiseInstall", spec),
   getAutostart: () => callDesktop<boolean>("GetAutostart"),
   saveAutostart: (enabled: boolean) => callDesktop<void>("SaveAutostart", enabled, true),
-  checkAppUpdate: () => callDesktop<AppUpdate>("CheckForAppUpdate"),
-  installAppUpdate: (version: string) => callDesktop<void>("InstallAppUpdate", version, true),
+  getUpdaterSnapshot: () => callDesktop<UpdaterSnapshot>("GetUpdaterSnapshot"),
+  setUpdaterPrefs: (prefs: UpdaterPrefs) => callDesktop<UpdaterSnapshot>("SetUpdaterPrefs", prefs),
+  checkAppUpdate: (openWindow = false) => callDesktop<UpdaterSnapshot>("CheckForAppUpdate", openWindow),
+  downloadAppUpdate: (expectedVersion: string, confirmed = true) =>
+    callDesktop<void>("DownloadAppUpdate", expectedVersion, confirmed),
+  cancelAppUpdateDownload: () => callDesktop<void>("CancelAppUpdateDownload"),
+  skipAppUpdateVersion: (version: string) => callDesktop<UpdaterSnapshot>("SkipAppUpdateVersion", version),
+  clearSkippedUpdateVersion: () => callDesktop<UpdaterSnapshot>("ClearSkippedUpdateVersion"),
+  restartToApplyUpdate: (confirmed = true) => callDesktop<void>("RestartToApplyUpdate", confirmed),
+  openUpdaterWindow: () => callDesktop<void>("OpenUpdaterWindow"),
+  resizeUpdaterWindow: (width: number, height: number) => callDesktop<void>("ResizeUpdaterWindow", width, height),
+  installMacCLISymlink: () => callDesktop<MacCLISymlinkStatus>("InstallMacCLISymlink", true),
+  getMacPermissions: () => callDesktop<MacPermissionsSnapshot>("GetMacPermissions"),
+  openMacSystemSettings: (pane: string) => callDesktop<void>("OpenMacSystemSettings", pane),
+  getLocale: () => callDesktop<{ pref: LocalePref; effective: EffectiveLocale }>("GetLocale"),
+  setLocale: (pref: LocalePref) => callDesktop<void>("SetLocale", pref),
   getAppearance: () => callDesktop<Appearance>("GetAppearance"),
   saveAppearance: (appearance: Appearance) => callDesktop<void>("SaveAppearance", { ...appearance, wallpaper: "" }),
   setWallpaper: (base64: string) => callDesktop<string>("SetWallpaper", base64),
@@ -1170,7 +1191,7 @@ export const berthApi = {
     const qs = new URLSearchParams({ view: "project", id: pid, title: label });
     if (tab.trim()) qs.set("tab", tab.trim());
     const key = `project-${pid.replace(/[^a-zA-Z0-9_-]/g, "_") || "default"}`;
-    return callDesktop<void>("OpenToolWindow", key, `/?${qs.toString()}`, `项目 · ${label}`, 1181, 781, true);
+    return callDesktop<void>("OpenToolWindow", key, `/?${qs.toString()}`, t("common.win.project", { name: label }), 1181, 781, true);
   },
   openGitWorkbenchWindow: (projectID: string, projectDir: string, branch = "", title = "") => {
     const label = title.trim() || projectID.trim() || projectDir;
@@ -1178,14 +1199,14 @@ export const berthApi = {
     if (projectID.trim()) qs.set("id", projectID.trim());
     if (branch.trim()) qs.set("branch", branch.trim());
     const keySource = (projectID.trim() || projectDir.trim()).replace(/[^a-zA-Z0-9_-]/g, "_").slice(-36) || "default";
-    return callDesktop<void>("OpenToolWindow", `git-wb-${keySource}`, `/?${qs.toString()}`, `Git 工作台 · ${label}`, 1281, 821, true);
+    return callDesktop<void>("OpenToolWindow", `git-wb-${keySource}`, `/?${qs.toString()}`, t("common.win.gitWorkbench", { name: label }), 1281, 821, true);
   },
   openProjectDBWindow: (projectID: string, projectDir: string, title = "") => {
     const label = title.trim() || projectID.trim() || projectDir;
     const qs = new URLSearchParams({ view: "project-db", dir: projectDir.trim(), title: label });
     if (projectID.trim()) qs.set("id", projectID.trim());
     const keySource = (projectID.trim() || projectDir.trim()).replace(/[^a-zA-Z0-9_-]/g, "_").slice(-36) || "default";
-    return callDesktop<void>("OpenToolWindow", `project-db-${keySource}`, `/?${qs.toString()}`, `数据库 · ${label}`, 1121, 741, true);
+    return callDesktop<void>("OpenToolWindow", `project-db-${keySource}`, `/?${qs.toString()}`, t("common.win.projectDb", { name: label }), 1121, 741, true);
   },
   syncMainWindowRightPane: (open: boolean, paneWidth: number) =>
     callDesktop<void>("SyncMainWindowRightPane", open, paneWidth),
@@ -1195,26 +1216,26 @@ export const berthApi = {
     const qs = new URLSearchParams({ view: "host", id: hid, title: label });
     if (tab.trim()) qs.set("tab", tab.trim());
     const key = `host-${hid.replace(/[^a-zA-Z0-9_-]/g, "_") || "default"}`;
-    return callDesktop<void>("OpenToolWindow", key, `/?${qs.toString()}`, `远程主机 · ${label}`, 1241, 821, true);
+    return callDesktop<void>("OpenToolWindow", key, `/?${qs.toString()}`, t("common.win.host", { name: label }), 1241, 821, true);
   },
   openSSHBackupWindow: (hostID = "") => {
     const qs = new URLSearchParams({ view: "ssh-backup" });
     if (hostID.trim()) qs.set("host", hostID.trim());
-    return callDesktop<void>("OpenToolWindow", "ssh-backup", `/?${qs.toString()}`, "备份与零停机迁移", 1181, 781, true);
+    return callDesktop<void>("OpenToolWindow", "ssh-backup", `/?${qs.toString()}`, t("common.win.sshBackup"), 1181, 781, true);
   },
   openSSHNetworkWindow: (hostID = "") => {
     const qs = new URLSearchParams({ view: "ssh-network" });
     if (hostID.trim()) qs.set("host", hostID.trim());
-    return callDesktop<void>("OpenToolWindow", "ssh-network", `/?${qs.toString()}`, "SSH 密钥与端口隧道", 1081, 741, true);
+    return callDesktop<void>("OpenToolWindow", "ssh-network", `/?${qs.toString()}`, t("common.win.sshNetwork"), 1081, 741, true);
   },
   openSpaceWindow: (tab: "volumes" | "recycle" = "volumes") => {
     const qs = new URLSearchParams({ view: "space", tab });
-    return callDesktop<void>("OpenToolWindow", "space-explorer", `/?${qs.toString()}`, "空间与安全回收探索", 1181, 781, true);
+    return callDesktop<void>("OpenToolWindow", "space-explorer", `/?${qs.toString()}`, t("common.win.space"), 1181, 781, true);
   },
   openPortsWindow: () =>
-    callDesktop<void>("OpenToolWindow", "machine-ports", "/?view=ports", "本机监听端口", 1041, 721, true),
+    callDesktop<void>("OpenToolWindow", "machine-ports", "/?view=ports", t("common.win.ports"), 1041, 721, true),
   openDockerWindow: () =>
-    callDesktop<void>("OpenToolWindow", "machine-docker", "/?view=docker", "本机 Docker 引擎", 1121, 761, true),
+    callDesktop<void>("OpenToolWindow", "machine-docker", "/?view=docker", t("common.win.docker"), 1121, 761, true),
   inspectProjectDatabase: async (projectDir: string): Promise<DBOverview> => {
     const raw = await callDesktop<Partial<DBOverview>>("InspectProjectDatabase", projectDir);
     return {

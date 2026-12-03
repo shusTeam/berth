@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../../api/client";
 import type { SSHHostView, SSHRemoteProcessItem } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useBerthStore } from "../../state/BerthStore";
 import { SearchField } from "../../ui/controls";
 import {
@@ -14,6 +15,7 @@ import {
 } from "../../ui/primitives";
 
 export function HostProcessesTab({ host }: { host: SSHHostView }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [sortBy, setSortBy] = useState<"cpu" | "mem">("cpu");
   const [query, setQuery] = useState("");
@@ -57,26 +59,26 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
       <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
 
       <div className="toolbar-row">
-        <strong>远端实时 Top 进程治理</strong>
+        <strong>{t("ssh.processes.heading")}</strong>
         <SegmentedPicker
           size="sm"
-          ariaLabel="进程排序依据"
+          ariaLabel={t("ssh.processes.sortAria")}
           value={sortBy}
           onChange={(next) => setSortBy(next)}
           options={[
-            { value: "cpu", label: "按 CPU% 排序" },
-            { value: "mem", label: "按内存% 排序" },
+            { value: "cpu", label: t("ssh.processes.sortCpu") },
+            { value: "mem", label: t("ssh.processes.sortMem") },
           ]}
         />
         <span className="toolbar-spacer" />
         <SearchField
           value={query}
           onChange={setQuery}
-          label="筛选远端进程"
-          placeholder="搜索 PID、进程名或命令行…"
+          label={t("ssh.processes.searchAria")}
+          placeholder={t("ssh.processes.searchPlaceholder")}
         />
         <ActionButton size="sm" variant="ghost" busy={loading} onClick={() => void loadProcs(sortBy)}>
-          刷新进程
+          {t("ssh.processes.refreshBtn")}
         </ActionButton>
       </div>
 
@@ -84,8 +86,8 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
         <SkeletonRows rows={4} />
       ) : filtered.length === 0 ? (
         <EmptyState
-          summary={query ? `未匹配「${query}」` : "未采集到远端进程"}
-          actionLabel="重新采样"
+          summary={query ? t("ssh.processes.noMatch", { query }) : t("ssh.processes.empty")}
+          actionLabel={t("ssh.processes.resampleBtn")}
           onAction={() => void loadProcs(sortBy)}
         />
       ) : (
@@ -95,12 +97,12 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
               <thead>
                 <tr>
                   <th className="col-num">PID</th>
-                  <th>进程 / 命令行</th>
-                  <th>用户</th>
+                  <th>{t("ssh.processes.colCommand")}</th>
+                  <th>{t("ssh.processes.colUser")}</th>
                   <th className="col-num">CPU%</th>
-                  <th className="col-num">内存 (RSS)</th>
-                  <th>运行时长</th>
-                  <th className="col-actions">操作</th>
+                  <th className="col-num">{t("ssh.processes.colMemRss")}</th>
+                  <th>{t("ssh.processes.colElapsed")}</th>
+                  <th className="col-actions">{t("ssh.common.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -110,7 +112,7 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
                     <td>
                       <div className="toolbar-row">
                         <strong>{proc.name}</strong>
-                        {proc.protected ? <StatusBadge tone="info" label="系统关键保护" /> : null}
+                        {proc.protected ? <StatusBadge tone="info" label={t("ssh.processes.protectedBadge")} /> : null}
                       </div>
                       <div className="collection-note" title={proc.command}>
                         {proc.command.length > 68 ? `${proc.command.slice(0, 68)}…` : proc.command}
@@ -126,7 +128,7 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
                     </td>
                     <td className="col-actions">
                       {proc.protected ? (
-                        <span className="collection-note">禁止结束</span>
+                        <span className="collection-note">{t("ssh.processes.killForbidden")}</span>
                       ) : (
                         <span className="table-row-actions">
                           <ActionButton
@@ -134,14 +136,14 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
                             variant="ghost"
                             onClick={() => setKillTarget({ proc, signal: "TERM" })}
                           >
-                            优雅结束
+                            {t("ssh.processes.sigtermBtn")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
                             variant="ghost"
                             onClick={() => setKillTarget({ proc, signal: "KILL" })}
                           >
-                            强制结束
+                            {t("ssh.processes.sigkillBtn")}
                           </ActionButton>
                         </span>
                       )}
@@ -157,14 +159,14 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
       <ConfirmDialog
         open={Boolean(killTarget)}
         danger
-        title={killTarget?.signal === "KILL" ? "强制杀死远端进程 (SIGKILL)" : "优雅结束远端进程 (SIGTERM)"}
+        title={killTarget?.signal === "KILL" ? t("ssh.processes.killTitleSigkill") : t("ssh.processes.killTitleSigterm")}
         items={
           killTarget
             ? [`PID ${killTarget.proc.pid} · ${killTarget.proc.name} (${killTarget.proc.command})`]
             : []
         }
-        consequence="核心守护进程（PID ≤ 2、systemd、sshd）已受硬门禁拦截；结束业务进程可能导致未保存状态中断。"
-        confirmLabel={killTarget?.signal === "KILL" ? "发送 SIGKILL" : "发送 SIGTERM"}
+        consequence={t("ssh.processes.killConsequence")}
+        confirmLabel={killTarget?.signal === "KILL" ? t("ssh.processes.sendSigkill") : t("ssh.processes.sendSigterm")}
         busy={Boolean(killTarget) && busyKey === `kill:${killTarget?.proc.pid}`}
         onCancel={() => setKillTarget(null)}
         onConfirm={() => {
@@ -175,7 +177,7 @@ export function HostProcessesTab({ host }: { host: SSHHostView }) {
             .killSSHRemoteProcess(host.id, target.proc.pid, target.signal, true)
             .then(() => {
               setKillTarget(null);
-              store.showToast(`已向 PID ${target.proc.pid} 发送 SIG${target.signal}`);
+              store.showToast(t("ssh.processes.toastSentSignal", { pid: target.proc.pid, signal: target.signal }));
               return loadProcs(sortBy);
             })
             .catch((err) => setLocalError(classifyError(err as Error)))

@@ -6,6 +6,7 @@ import type {
   SSHTunnelView,
 } from "../api/types";
 import { shortenMiddlePath } from "../api/viewModels";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { CopyPill } from "../ui/CopyPill";
 import { Select, TextField } from "../ui/controls";
@@ -18,9 +19,10 @@ import {
   StatusBadge,
   SurfacePanel,
 } from "../ui/primitives";
-import { formatRemoteBytes } from "./sshFormatting";
+import { formatRemoteBytes, splitInlineCode } from "./sshFormatting";
 
 export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [keys, setKeys] = useState<SSHManagedKeyInfo[] | null>(null);
   const [knownHosts, setKnownHosts] = useState<SSHKnownHostEntryView[] | null>(null);
@@ -51,7 +53,7 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
 
   return (
     <SurfacePanel
-      title="SSH 钥匙串与受信任主机指纹 (known_hosts)"
+      title={t("ssh.vaultExtras.keysPanelTitle")}
       actions={
         <>
           <ActionButton
@@ -61,7 +63,7 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
               try {
                 const imported = await berthApi.pickAndImportSSHKey("");
                 if (imported) {
-                  store.showToast(`已导入托管密钥 ${imported.file_name}`);
+                  store.showToast(t("ssh.vaultExtras.importedKeyToast", { name: imported.file_name }));
                   await loadAll();
                 }
               } catch (e) {
@@ -69,14 +71,14 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
               }
             }}
           >
-            导入私钥文件
+            {t("ssh.vaultExtras.importKeyBtn")}
           </ActionButton>
           <ActionButton size="sm" variant="ghost" busy={busy} onClick={() => void loadAll()}>
-            刷新
+            {t("ssh.common.refresh")}
           </ActionButton>
           {onClose ? (
             <ActionButton size="sm" variant="ghost" onClick={onClose}>
-              收起
+              {t("ssh.common.collapse")}
             </ActionButton>
           ) : null}
         </>
@@ -85,26 +87,26 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
       <div className="workspace-stack">
         <FeedbackBanner error={err} onDismiss={() => setErr(null)} />
         {busy && !keys ? (
-          <InlineActivity label="正在读取本机 SSH 密钥与 known_hosts 指纹…" />
+          <InlineActivity label={t("ssh.vaultExtras.loadingKeys")} />
         ) : (
           <>
             <div>
-              <strong>本机密钥清单 ({keys?.length ?? 0})</strong>
+              <strong>{t("ssh.vaultExtras.localKeysHeading", { count: keys?.length ?? 0 })}</strong>
               <span className="collection-note" style={{ marginLeft: "var(--space-2)" }}>
-                仅展示公钥指纹与路径，绝不暴露私钥原文
+                {t("ssh.vaultExtras.localKeysNote")}
               </span>
             </div>
             {!keys || keys.length === 0 ? (
-              <EmptyState summary="未发现托管私钥或 ~/.ssh 公钥对" />
+              <EmptyState summary={t("ssh.vaultExtras.keysEmpty")} />
             ) : (
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>密钥名称</th>
-                      <th>算法与指纹</th>
-                      <th>关联主机</th>
-                      <th style={{ textAlign: "right" }}>公钥复制</th>
+                      <th>{t("ssh.vaultExtras.colKeyName")}</th>
+                      <th>{t("ssh.vaultExtras.colAlgoFp")}</th>
+                      <th>{t("ssh.vaultExtras.colBoundHosts")}</th>
+                      <th style={{ textAlign: "right" }}>{t("ssh.vaultExtras.colCopyPub")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -113,19 +115,19 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
                         <td>
                           <div className="toolbar-row">
                             <strong>{k.name}</strong>
-                            <StatusBadge tone={k.managed ? "ok" : "neutral"} label={k.managed ? "Berth 托管" : "~/.ssh"} />
+                            <StatusBadge tone={k.managed ? "ok" : "neutral"} label={k.managed ? t("ssh.vaultExtras.managedBadge") : "~/.ssh"} />
                           </div>
                           <div className="collection-note">{shortenMiddlePath(k.path, 42)}</div>
                         </td>
                         <td>
                           <code className="collection-note">{k.key_type || "SSH Key"}</code>
-                          <div className="collection-note tabular-nums">{k.fingerprint || "加密私钥（需口令解锁）"}</div>
+                          <div className="collection-note tabular-nums">{k.fingerprint || t("ssh.vaultExtras.encryptedKey")}</div>
                         </td>
                         <td>
-                          {k.used_by.length > 0 ? k.used_by.join("、") : <span className="collection-note">未绑定</span>}
+                          {k.used_by.length > 0 ? k.used_by.join("、") : <span className="collection-note">{t("ssh.vaultExtras.unbound")}</span>}
                         </td>
                         <td style={{ textAlign: "right" }}>
-                          {k.public_key ? <CopyPill label="复制公钥" value={k.public_key} /> : <span className="collection-note">—</span>}
+                          {k.public_key ? <CopyPill label={t("ssh.vaultExtras.copyPubBtn")} value={k.public_key} /> : <span className="collection-note">—</span>}
                         </td>
                       </tr>
                     ))}
@@ -135,19 +137,19 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
             )}
 
             <div>
-              <strong>已记录主机指纹 known_hosts ({knownHosts?.length ?? 0})</strong>
+              <strong>{t("ssh.vaultExtras.knownHostsHeading", { count: knownHosts?.length ?? 0 })}</strong>
             </div>
             {!knownHosts || knownHosts.length === 0 ? (
-              <EmptyState summary="known_hosts 暂无记录" />
+              <EmptyState summary={t("ssh.vaultExtras.knownHostsEmpty")} />
             ) : (
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>主机记录</th>
-                      <th>密钥类型</th>
-                      <th>SHA256 指纹</th>
-                      <th style={{ textAlign: "right" }}>操作</th>
+                      <th>{t("ssh.vaultExtras.colHostRecord")}</th>
+                      <th>{t("ssh.vaultExtras.colKeyType")}</th>
+                      <th>{t("ssh.vaultExtras.colFingerprint")}</th>
+                      <th style={{ textAlign: "right" }}>{t("ssh.common.colActions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -163,7 +165,7 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
                         <td><code className="collection-note tabular-nums">{kh.fingerprint}</code></td>
                         <td style={{ textAlign: "right" }}>
                           <ActionButton size="sm" variant="ghost" onClick={() => setRemoveTarget(kh)}>
-                            移除指纹
+                            {t("ssh.vaultExtras.removeFpBtn")}
                           </ActionButton>
                         </td>
                       </tr>
@@ -178,19 +180,19 @@ export function SSHVaultKeychainPanel({ onClose }: { onClose?: () => void }) {
 
       <ConfirmDialog
         open={Boolean(removeTarget)}
-        title="移除 known_hosts 主机指纹"
+        title={t("ssh.vaultExtras.removeFpTitle")}
         items={removeTarget ? [`${removeTarget.hosts} (${removeTarget.fingerprint})`] : []}
-        consequence="移除前将写入预写式 Journal 备份；下次连接该主机时会重新提示核验主机指纹。"
-        confirmLabel="确认移除"
+        consequence={t("ssh.vaultExtras.removeFpConsequence")}
+        confirmLabel={t("ssh.common.confirmRemove")}
         onCancel={() => setRemoveTarget(null)}
         onConfirm={() => {
-          const t = removeTarget;
+          const target = removeTarget;
           setRemoveTarget(null);
-          if (!t) return;
+          if (!target) return;
           void berthApi
-            .removeSSHKnownHost(t.line_number, t.fingerprint, true)
+            .removeSSHKnownHost(target.line_number, target.fingerprint, true)
             .then(() => {
-              store.showToast("已移除主机指纹记录");
+              store.showToast(t("ssh.vaultExtras.removedFpToast"));
               void loadAll();
             })
             .catch((e) => setErr(classifyError(e as Error)));
@@ -207,6 +209,7 @@ export function SSHVaultTunnelsPanel({
   onClose?: () => void;
   initialHostId?: string;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = store.sshHosts ?? [];
   const [tunnels, setTunnels] = useState<SSHTunnelView[]>([]);
@@ -236,15 +239,15 @@ export function SSHVaultTunnelsPanel({
 
   return (
     <SurfacePanel
-      title="SSH 本地安全端口转发 (仅绑定 127.0.0.1)"
+      title={t("ssh.vaultExtras.tunnelsPanelTitle")}
       actions={
         <>
           <ActionButton size="sm" variant="ghost" onClick={() => void loadTunnels()}>
-            刷新
+            {t("ssh.common.refresh")}
           </ActionButton>
           {onClose ? (
             <ActionButton size="sm" variant="ghost" onClick={onClose}>
-              收起
+              {t("ssh.common.collapse")}
             </ActionButton>
           ) : null}
         </>
@@ -253,43 +256,45 @@ export function SSHVaultTunnelsPanel({
       <div className="workspace-stack">
         <FeedbackBanner error={err} onDismiss={() => setErr(null)} />
         <span className="collection-note">
-          通过常驻 SSH 连接池将远端内网数据库、Redis 或管理面板映射至本机 <code>127.0.0.1</code> 回环地址，绝不向局域网暴露监听端口。
+          {splitInlineCode(t("ssh.vaultExtras.tunnelsDesc")).map((seg, idx) =>
+            seg.code ? <code key={idx}>{seg.text}</code> : seg.text,
+          )}
         </span>
 
         {hosts.length > 0 ? (
           <div className="toolbar-row">
             <Select
-              label="选择跳板或目标主机"
+              label={t("ssh.vaultExtras.selectHostLabel")}
               value={hostId}
               options={hosts.map((h) => ({ value: h.id, label: h.name }))}
               onChange={setHostId}
             />
             <TextField
-              aria-label="隧道远端目标地址"
-              placeholder="远端内网地址 (默认 127.0.0.1)"
+              aria-label={t("ssh.vaultExtras.remoteHostAria")}
+              placeholder={t("ssh.vaultExtras.remoteHostPlaceholder")}
               style={{ width: "var(--col-actions)" }}
               value={remoteHost}
               onChange={(e) => setRemoteHost(e.target.value)}
             />
             <TextField
               type="number"
-              aria-label="隧道远端目标端口"
-              placeholder="远端端口 如 6379"
+              aria-label={t("ssh.vaultExtras.remotePortAria")}
+              placeholder={t("ssh.vaultExtras.remotePortPlaceholder")}
               style={{ width: "var(--col-metric)" }}
               value={remotePort}
               onChange={(e) => setRemotePort(e.target.value)}
             />
             <TextField
               type="number"
-              aria-label="隧道本机回环端口"
-              placeholder="本地端口 (留空自动分配)"
+              aria-label={t("ssh.vaultExtras.localPortAria")}
+              placeholder={t("ssh.vaultExtras.localPortPlaceholder")}
               style={{ width: "var(--col-actions)" }}
               value={localPort}
               onChange={(e) => setLocalPort(e.target.value)}
             />
             <TextField
-              aria-label="隧道备注标签"
-              placeholder="可选标签"
+              aria-label={t("ssh.vaultExtras.labelAria")}
+              placeholder={t("ssh.vaultExtras.labelPlaceholder")}
               style={{ width: "var(--col-metric)" }}
               value={label}
               onChange={(e) => setLabel(e.target.value)}
@@ -302,7 +307,7 @@ export function SSHVaultTunnelsPanel({
                 const rp = Number.parseInt(remotePort.trim(), 10);
                 const lp = Number.parseInt(localPort.trim(), 10) || 0;
                 if (!hostId || !Number.isFinite(rp) || rp <= 0) {
-                  setErr({ kind: "business", message: "请选择远程主机并输入有效的远端端口（1–65535）" });
+                  setErr({ kind: "business", message: t("ssh.vaultExtras.errInvalidPort") });
                   return;
                 }
                 setBusy(true);
@@ -321,7 +326,9 @@ export function SSHVaultTunnelsPanel({
                   setRemotePort("");
                   setLocalPort("");
                   setLabel("");
-                  store.showToast(`隧道已就绪：${created.local_addr} → ${created.remote_addr}`);
+                  store.showToast(
+                    t("ssh.vaultExtras.tunnelReadyToast", { local: created.local_addr, remote: created.remote_addr }),
+                  );
                   await loadTunnels();
                 } catch (e) {
                   setErr(classifyError(e as Error));
@@ -330,55 +337,58 @@ export function SSHVaultTunnelsPanel({
                 }
               }}
             >
-              开启本地转发
+              {t("ssh.vaultExtras.startTunnelBtn")}
             </ActionButton>
           </div>
         ) : null}
 
         {tunnels.length === 0 ? (
-          <EmptyState summary="当前没有活跃的 SSH 本地端口转发隧道" />
+          <EmptyState summary={t("ssh.vaultExtras.tunnelsEmpty")} />
         ) : (
           <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>主机 / 标签</th>
-                  <th>本机回环地址</th>
-                  <th>远端目标</th>
-                  <th style={{ textAlign: "right" }}>连接 / 流量</th>
-                  <th style={{ textAlign: "right" }}>操作</th>
+                  <th>{t("ssh.vaultExtras.colHostLabel")}</th>
+                  <th>{t("ssh.vaultExtras.colLocalAddr")}</th>
+                  <th>{t("ssh.vaultExtras.colRemoteTarget")}</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.vaultExtras.colConnsTraffic")}</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.common.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
-                {tunnels.map((t) => (
-                  <tr key={t.id}>
+                {tunnels.map((tun) => (
+                  <tr key={tun.id}>
                     <td>
-                      <strong>{t.host_name}</strong>
-                      {t.label ? <div className="collection-note">{t.label}</div> : null}
+                      <strong>{tun.host_name}</strong>
+                      {tun.label ? <div className="collection-note">{tun.label}</div> : null}
                     </td>
-                    <td><CopyPill value={t.local_addr} /></td>
-                    <td><code className="tabular-nums">{t.remote_addr}</code></td>
+                    <td><CopyPill value={tun.local_addr} /></td>
+                    <td><code className="tabular-nums">{tun.remote_addr}</code></td>
                     <td className="tabular-nums" style={{ textAlign: "right" }}>
-                      {t.active_conns} 活跃 · {formatRemoteBytes(t.bytes_transferred)}
+                      {t("ssh.vaultExtras.activeConns", {
+                        count: tun.active_conns,
+                        bytes: formatRemoteBytes(tun.bytes_transferred),
+                      })}
                     </td>
                     <td style={{ textAlign: "right" }}>
                       <div className="toolbar-row" style={{ justifyContent: "flex-end" }}>
                         <ActionButton
                           size="sm"
                           variant="ghost"
-                          onClick={() => void berthApi.openLocalURL(t.local_port).catch((e) => setErr(classifyError(e as Error)))}
+                          onClick={() => void berthApi.openLocalURL(tun.local_port).catch((e) => setErr(classifyError(e as Error)))}
                         >
-                          浏览器打开
+                          {t("ssh.vaultExtras.openInBrowser")}
                         </ActionButton>
                         <ActionButton
                           size="sm"
                           variant="ghost"
                           onClick={async () => {
-                            await berthApi.stopSSHTunnel(t.id);
+                            await berthApi.stopSSHTunnel(tun.id);
                             await loadTunnels();
                           }}
                         >
-                          停止
+                          {t("ssh.common.stop")}
                         </ActionButton>
                       </div>
                     </td>

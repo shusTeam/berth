@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../api/client";
 import type { SandboxedPageBundle } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { EmptyState, FeedbackBanner, SkeletonRows } from "./primitives";
 
@@ -26,6 +27,7 @@ export function PluginSandboxHost({
   pluginId: string;
   detached?: boolean;
 }) {
+  useI18n();
   const store = useBerthStore();
   const storeRef = useRef(store);
   storeRef.current = store;
@@ -107,7 +109,7 @@ export function PluginSandboxHost({
           return;
         case "projects":
           if (!perms.has("projects:read") && !perms.has("projects:read-env")) {
-            reply({ error: `权限不足或不支持的读取范围: ${scope}` });
+            reply({ error: t("common.pluginSandbox.scopeDenied", { scope }) });
             return;
           }
           reply({
@@ -124,21 +126,21 @@ export function PluginSandboxHost({
           return;
         case "runtime":
           if (!perms.has("runtime:read")) {
-            reply({ error: `权限不足或不支持的读取范围: ${scope}` });
+            reply({ error: t("common.pluginSandbox.scopeDenied", { scope }) });
             return;
           }
           reply({ result: cur.runtime });
           return;
         case "storage":
           if (!perms.has("storage:read")) {
-            reply({ error: `权限不足或不支持的读取范围: ${scope}` });
+            reply({ error: t("common.pluginSandbox.scopeDenied", { scope }) });
             return;
           }
           reply({ result: cur.volumes ?? [] });
           return;
         case "hosts":
           if (!perms.has("ssh:read")) {
-            reply({ error: `权限不足或不支持的读取范围: ${scope}` });
+            reply({ error: t("common.pluginSandbox.scopeDenied", { scope }) });
             return;
           }
           reply({
@@ -153,7 +155,7 @@ export function PluginSandboxHost({
           });
           return;
         default:
-          reply({ error: `权限不足或不支持的读取范围: ${scope}` });
+          reply({ error: t("common.pluginSandbox.scopeDenied", { scope }) });
       }
     };
 
@@ -162,7 +164,7 @@ export function PluginSandboxHost({
   }, [bundle]);
 
   if (!pluginId) {
-    return <EmptyState summary="未指定插件页面标识" />;
+    return <EmptyState summary={t("common.pluginSandbox.missingId")} />;
   }
 
   return (

@@ -8,6 +8,7 @@ import type {
   SSHHostView,
   SSHStacksOverview,
 } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useBerthStore } from "../../state/BerthStore";
 import { CopyPill } from "../../ui/CopyPill";
 import { Checkbox, InlineCollapse, SearchField, Select, TextAreaField, TextField } from "../../ui/controls";
@@ -43,6 +44,7 @@ export function HostDockerStacksTab({
   onTriggerUnitAction,
   onViewUnitLog,
 }: HostDockerStacksTabProps) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [subView, setSubView] = useState<"stacks" | "containers">("stacks");
   const [overview, setOverview] = useState<SSHStacksOverview | null>(null);
@@ -88,7 +90,7 @@ export function HostDockerStacksTab({
 
   const applyTemplate = (nextTplId: string) => {
     setTplId(nextTplId);
-    const tpl = overview?.templates.find((t) => t.id === nextTplId);
+    const tpl = overview?.templates.find((tplItem) => tplItem.id === nextTplId);
     if (!tpl) return;
     const baseName = tpl.id.replace(/[^a-zA-Z0-9_-]/g, "-");
     setNewStackName(baseName);
@@ -104,7 +106,7 @@ export function HostDockerStacksTab({
     try {
       const res = await berthApi.controlSSHComposeStack(host.id, st.dir, action, true);
       setLastOutput({ title: `Compose ${action} · ${st.name}`, result: res });
-      store.showToast(`${st.name} 执行 ${action} 完成`);
+      store.showToast(t("ssh.docker.stackActionDone", { name: st.name, action }));
       await Promise.all([loadStacks(), Promise.resolve(onRefreshOps())]);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -143,9 +145,9 @@ export function HostDockerStacksTab({
         editingStack.envDraft,
         true,
       );
-      setLastOutput({ title: `语法校验并保存 · ${editingStack.stack_dir}`, result: res });
+      setLastOutput({ title: t("ssh.docker.editSavedTitle", { dir: editingStack.stack_dir }), result: res });
       setEditingStack(null);
-      store.showToast("Compose 配置校验通过并已备份旧版为 .berth-bak");
+      store.showToast(t("ssh.docker.editSavedToast"));
       await loadStacks();
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -167,9 +169,9 @@ export function HostDockerStacksTab({
         startImmediately,
         true,
       );
-      setLastOutput({ title: `新建业务栈 · ${newStackName}`, result: res });
+      setLastOutput({ title: t("ssh.docker.createTitle", { name: newStackName }), result: res });
       setCreateOpen(false);
-      store.showToast(`业务栈 ${newStackName} 已创建`);
+      store.showToast(t("ssh.docker.createToast", { name: newStackName }));
       await Promise.all([loadStacks(), Promise.resolve(onRefreshOps())]);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -189,7 +191,7 @@ export function HostDockerStacksTab({
         {},
         true,
       );
-      store.showToast(`已派发 Docker 安装任务：${run.title}`);
+      store.showToast(t("ssh.docker.installToast", { title: run.title }));
       await store.refreshActivityData();
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -203,8 +205,8 @@ export function HostDockerStacksTab({
     setLocalError(null);
     try {
       const res = await berthApi.pruneSSHDocker(host.id, "images", true);
-      setLastOutput({ title: "清理悬空 Docker 镜像", result: res });
-      store.showToast("已清理未引用悬空镜像");
+      setLastOutput({ title: t("ssh.docker.pruneTitle"), result: res });
+      store.showToast(t("ssh.docker.pruneToast"));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -232,12 +234,12 @@ export function HostDockerStacksTab({
       <div className="toolbar-row">
         <SegmentedPicker
           size="sm"
-          ariaLabel={`${host.name} Docker 视图`}
+          ariaLabel={t("ssh.docker.viewPickerAria", { name: host.name })}
           value={subView}
           onChange={setSubView}
           options={[
-            { value: "stacks", label: `Compose 业务栈 ${overview?.stacks.length ?? 0}` },
-            { value: "containers", label: `容器实例 ${containers.length}` },
+            { value: "stacks", label: t("ssh.docker.tabStacks", { count: overview?.stacks.length ?? 0 }) },
+            { value: "containers", label: t("ssh.docker.tabContainers", { count: containers.length }) },
           ]}
         />
         <span className="toolbar-spacer" />
@@ -245,12 +247,12 @@ export function HostDockerStacksTab({
           <SearchField
             value={containerQuery}
             onChange={setContainerQuery}
-            label="筛选容器"
-            placeholder="搜索容器、镜像或端口…"
+            label={t("ssh.docker.searchAria")}
+            placeholder={t("ssh.docker.searchPlaceholder")}
           />
         ) : null}
         <ActionButton size="sm" variant="ghost" busy={busyKey === "pruneImages"} onClick={() => void handlePruneImages()}>
-          清理悬空镜像
+          {t("ssh.docker.pruneBtn")}
         </ActionButton>
         <ActionButton
           size="sm"
@@ -261,7 +263,7 @@ export function HostDockerStacksTab({
             onRefreshOps();
           }}
         >
-          刷新
+          {t("ssh.common.refresh")}
         </ActionButton>
         <ActionButton
           size="sm"
@@ -273,33 +275,33 @@ export function HostDockerStacksTab({
             setCreateOpen((v) => !v);
           }}
         >
-          {createOpen ? "收起新建" : "+ 新建 Compose 栈"}
+          {createOpen ? t("ssh.docker.collapseCreate") : t("ssh.docker.newStackBtn")}
         </ActionButton>
       </div>
 
       <InlineCollapse open={createOpen}>
-        <SurfacePanel title="新建 Docker Compose 业务栈">
+        <SurfacePanel title={t("ssh.docker.newStackPanelTitle")}>
           <div className="workspace-stack">
             <div className="host-form-grid">
               {(overview?.templates.length ?? 0) > 0 ? (
                 <div className="host-form-field">
-                  <span className="host-form-label">预置模板</span>
+                  <span className="host-form-label">{t("ssh.docker.presetTplLabel")}</span>
                   <Select
-                    label="选择业务栈模板"
+                    label={t("ssh.docker.selectTplAria")}
                     value={tplId}
                     onChange={applyTemplate}
                     options={[
-                      { value: "", label: "空白自定义编排" },
-                      ...(overview?.templates ?? []).map((t) => ({ value: t.id, label: `${t.title}` })),
+                      { value: "", label: t("ssh.docker.blankTpl") },
+                      ...(overview?.templates ?? []).map((tplItem) => ({ value: tplItem.id, label: `${tplItem.title}` })),
                     ]}
                   />
                 </div>
               ) : null}
               <label className="host-form-field">
-                <span className="host-form-label">业务栈标识</span>
+                <span className="host-form-label">{t("ssh.docker.stackNameLabel")}</span>
                 <TextField
-                  aria-label="业务栈名称"
-                  placeholder="如 sub2api 或 postgres16"
+                  aria-label={t("ssh.docker.stackNameAria")}
+                  placeholder={t("ssh.docker.stackNamePlaceholder")}
                   value={newStackName}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -311,10 +313,10 @@ export function HostDockerStacksTab({
                 />
               </label>
               <label className="host-form-field host-form-span">
-                <span className="host-form-label">远端部署目录</span>
+                <span className="host-form-label">{t("ssh.docker.stackDirLabel")}</span>
                 <TextField
                   className="tabular-nums"
-                  aria-label="远端部署目录"
+                  aria-label={t("ssh.docker.stackDirLabel")}
                   placeholder="/opt/stacks/app"
                   value={newStackDir}
                   onChange={(e) => setNewStackDir(e.target.value)}
@@ -325,18 +327,18 @@ export function HostDockerStacksTab({
                 <TextAreaField
                   rows={8}
                   className="project-config-editor tabular-nums"
-                  aria-label="Compose YAML 内容"
+                  aria-label={t("ssh.docker.stackYamlAria")}
                   value={newComposeYAML}
                   onChange={(e) => setNewComposeYAML(e.target.value)}
                   spellCheck={false}
                 />
               </label>
               <label className="host-form-field host-form-span">
-                <span className="host-form-label">.env 环境变量（可选，落盘权限 0600）</span>
+                <span className="host-form-label">{t("ssh.docker.envFileLabel")}</span>
                 <TextAreaField
                   rows={3}
                   className="project-config-editor tabular-nums"
-                  aria-label="环境变量内容"
+                  aria-label={t("ssh.docker.envFileAria")}
                   placeholder="KEY=VALUE"
                   value={newEnvContent}
                   onChange={(e) => setNewEnvContent(e.target.value)}
@@ -348,11 +350,11 @@ export function HostDockerStacksTab({
               <Checkbox
                 checked={startImmediately}
                 onChange={setStartImmediately}
-                label="写入并通过语法校验后立即执行 docker compose up -d"
+                label={t("ssh.docker.startAfterSave")}
               />
               <span className="toolbar-spacer" />
               <ActionButton size="sm" variant="ghost" onClick={() => setCreateOpen(false)}>
-                取消
+                {t("ssh.common.cancel")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -361,7 +363,7 @@ export function HostDockerStacksTab({
                 disabled={!newStackName.trim() || !newComposeYAML.trim()}
                 onClick={() => void handleCreateStack()}
               >
-                校验并创建业务栈
+                {t("ssh.docker.validateCreateBtn")}
               </ActionButton>
             </div>
           </div>
@@ -371,12 +373,12 @@ export function HostDockerStacksTab({
       <InlineCollapse open={Boolean(editingStack)}>
         {editingStack ? (
           <SurfacePanel
-            title={`编辑编排配置 · ${editingStack.stack_dir}`}
-            meta="保存前自动运行 docker compose config -q 校验，失败自动回滚 .berth-bak"
+            title={t("ssh.docker.editPanelTitle", { dir: editingStack.stack_dir })}
+            meta={t("ssh.docker.editPanelMeta")}
             actions={
               <>
                 <ActionButton size="sm" variant="ghost" onClick={() => setEditingStack(null)}>
-                  关闭
+                  {t("ssh.common.close")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -384,7 +386,7 @@ export function HostDockerStacksTab({
                   busy={busyKey === "saveStackFiles"}
                   onClick={() => void saveStackEditor()}
                 >
-                  校验并保存
+                  {t("ssh.docker.validateSaveBtn")}
                 </ActionButton>
               </>
             }
@@ -395,18 +397,18 @@ export function HostDockerStacksTab({
                 <TextAreaField
                   rows={10}
                   className="project-config-editor tabular-nums"
-                  aria-label="编辑 docker-compose.yml"
+                  aria-label={t("ssh.docker.editYamlAria")}
                   value={editingStack.yamlDraft}
                   onChange={(e) => setEditingStack((cur) => (cur ? { ...cur, yamlDraft: e.target.value } : null))}
                   spellCheck={false}
                 />
               </label>
               <label className="host-form-field">
-                <span className="host-form-label">{editingStack.env_path}（权限 0600）</span>
+                <span className="host-form-label">{t("ssh.docker.envPathMode", { path: editingStack.env_path })}</span>
                 <TextAreaField
                   rows={4}
                   className="project-config-editor tabular-nums"
-                  aria-label="编辑 .env"
+                  aria-label={t("ssh.docker.editEnvAria")}
                   value={editingStack.envDraft}
                   onChange={(e) => setEditingStack((cur) => (cur ? { ...cur, envDraft: e.target.value } : null))}
                   spellCheck={false}
@@ -422,14 +424,14 @@ export function HostDockerStacksTab({
           <SkeletonRows rows={3} />
         ) : overview && !overview.docker_installed ? (
           <EmptyState
-            summary="当前服务器尚未安装 Docker Engine，无需装面板即可由 Berth 一键初始化容器底座"
-            actionLabel="一键安装 Docker Engine + Compose"
+            summary={t("ssh.docker.notInstalledSummary")}
+            actionLabel={t("ssh.docker.installBtn")}
             onAction={() => void handleInstallDocker()}
           />
         ) : !overview || overview.stacks.length === 0 ? (
           <EmptyState
-            summary="暂未在标准目录或历史面板目录（1Panel / 宝塔）下发现 Compose 业务栈"
-            actionLabel="+ 新建第一个 Compose 栈"
+            summary={t("ssh.docker.stacksEmpty")}
+            actionLabel={t("ssh.docker.stacksEmptyAction")}
             onAction={() => setCreateOpen(true)}
           />
         ) : (
@@ -438,11 +440,11 @@ export function HostDockerStacksTab({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>业务栈</th>
-                    <th className="col-center">来源</th>
-                    <th className="col-center">状态</th>
-                    <th>目录与端口</th>
-                    <th className="col-actions">操作</th>
+                    <th>{t("ssh.docker.colStack")}</th>
+                    <th className="col-center">{t("ssh.docker.colSource")}</th>
+                    <th className="col-center">{t("ssh.common.colStatus")}</th>
+                    <th>{t("ssh.docker.colDirPorts")}</th>
+                    <th className="col-actions">{t("ssh.common.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -459,10 +461,10 @@ export function HostDockerStacksTab({
                           tone={st.source === "1panel" || st.source === "bt-panel" ? "info" : "neutral"}
                           label={
                             st.source === "1panel"
-                              ? "1Panel 接管"
+                              ? t("ssh.docker.source1Panel")
                               : st.source === "bt-panel"
-                                ? "宝塔接管"
-                                : "原生"
+                                ? t("ssh.docker.sourceBt")
+                                : t("ssh.docker.sourceNative")
                           }
                         />
                       </td>
@@ -471,10 +473,10 @@ export function HostDockerStacksTab({
                           tone={st.status === "running" ? "ok" : st.status === "partial" ? "warn" : "neutral"}
                           label={
                             st.total_count > 0
-                              ? `${st.running_count}/${st.total_count} 运行`
+                              ? t("ssh.docker.statusCount", { running: st.running_count, total: st.total_count })
                               : st.status === "running"
-                                ? "运行中"
-                                : "已停止"
+                                ? t("ssh.docker.statusRunning")
+                                : t("ssh.docker.statusStopped")
                           }
                         />
                       </td>
@@ -492,7 +494,7 @@ export function HostDockerStacksTab({
                             busy={busyKey === `stack:${st.dir}:up`}
                             onClick={() => void handleStackControl(st, "up")}
                           >
-                            启动
+                            {t("ssh.common.start")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
@@ -500,7 +502,7 @@ export function HostDockerStacksTab({
                             busy={busyKey === `stack:${st.dir}:restart`}
                             onClick={() => void handleStackControl(st, "restart")}
                           >
-                            重启
+                            {t("ssh.common.restart")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
@@ -508,7 +510,7 @@ export function HostDockerStacksTab({
                             busy={busyKey === `stack:${st.dir}:pull_up`}
                             onClick={() => void handleStackControl(st, "pull_up")}
                           >
-                            拉新重建
+                            {t("ssh.docker.pullUp")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
@@ -516,7 +518,7 @@ export function HostDockerStacksTab({
                             busy={busyKey === `stack:${st.dir}:stop`}
                             onClick={() => void handleStackControl(st, "stop")}
                           >
-                            停止
+                            {t("ssh.common.stop")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
@@ -524,7 +526,7 @@ export function HostDockerStacksTab({
                             busy={busyKey === `edit:${st.dir}`}
                             onClick={() => void openStackEditor(st)}
                           >
-                            编排配置
+                            {t("ssh.docker.editConfigBtn")}
                           </ActionButton>
                         </span>
                       </td>
@@ -539,8 +541,12 @@ export function HostDockerStacksTab({
         <SkeletonRows rows={3} />
       ) : filteredContainers.length === 0 ? (
         <EmptyState
-          summary={containerQuery ? `没有匹配「${containerQuery}」的容器` : "未检测到运行或停止的容器"}
-          actionLabel="刷新容器列表"
+          summary={
+            containerQuery
+              ? t("ssh.docker.containersNoMatch", { query: containerQuery })
+              : t("ssh.docker.containersEmpty")
+          }
+          actionLabel={t("ssh.docker.refreshContainers")}
           onAction={onRefreshOps}
         />
       ) : (
@@ -549,12 +555,12 @@ export function HostDockerStacksTab({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>容器名称</th>
-                  <th>镜像 / 归属栈</th>
-                  <th className="col-center">状态</th>
-                  <th className="col-num">CPU / 内存</th>
-                  <th>端口</th>
-                  <th className="col-actions">操作</th>
+                  <th>{t("ssh.docker.colContainer")}</th>
+                  <th>{t("ssh.docker.colImageStack")}</th>
+                  <th className="col-center">{t("ssh.common.colStatus")}</th>
+                  <th className="col-num">{t("ssh.docker.colCpuMem")}</th>
+                  <th>{t("ssh.docker.colPorts")}</th>
+                  <th className="col-actions">{t("ssh.common.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -590,7 +596,7 @@ export function HostDockerStacksTab({
                               variant="secondary"
                               onClick={() => store.openContainerWorkbench(host.id, target)}
                             >
-                              进终端
+                              {t("ssh.docker.execShell")}
                             </ActionButton>
                           ) : (
                             <ActionButton
@@ -598,7 +604,7 @@ export function HostDockerStacksTab({
                               variant="ghost"
                               onClick={() => onTriggerUnitAction("docker", "start", target)}
                             >
-                              启动
+                              {t("ssh.common.start")}
                             </ActionButton>
                           )}
                           <ActionButton
@@ -606,21 +612,21 @@ export function HostDockerStacksTab({
                             variant="ghost"
                             onClick={() => onTriggerUnitAction("docker", "restart", target)}
                           >
-                            重启
+                            {t("ssh.common.restart")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
                             variant="ghost"
                             onClick={() => onTriggerUnitAction("docker", "stop", target)}
                           >
-                            停止
+                            {t("ssh.common.stop")}
                           </ActionButton>
                           <ActionButton size="sm" variant="ghost" onClick={() => onViewUnitLog("docker", target)}>
-                            日志
+                            {t("ssh.docker.logs")}
                           </ActionButton>
                           {c.state !== "running" ? (
                             <ActionButton size="sm" variant="ghost" onClick={() => setRemoveTarget(target)}>
-                              移除
+                              {t("ssh.common.remove")}
                             </ActionButton>
                           ) : null}
                         </span>
@@ -641,14 +647,14 @@ export function HostDockerStacksTab({
               <strong>{lastOutput.title}</strong>
               <StatusBadge
                 tone={lastOutput.result.exit_code === 0 ? "ok" : "danger"}
-                label={`退出码 ${lastOutput.result.exit_code}`}
+                label={t("ssh.common.exitCode", { code: lastOutput.result.exit_code })}
               />
               <span className="toolbar-spacer" />
               <ActionButton size="sm" variant="ghost" onClick={() => setLastOutput(null)}>
-                收起
+                {t("ssh.common.collapse")}
               </ActionButton>
             </div>
-            <pre className="log-terminal">{lastOutput.result.output || "(无输出)"}</pre>
+            <pre className="log-terminal">{lastOutput.result.output || t("ssh.common.noOutput")}</pre>
           </div>
         </div>
       ) : null}
@@ -656,10 +662,10 @@ export function HostDockerStacksTab({
       <ConfirmDialog
         open={Boolean(removeTarget)}
         danger
-        title="移除已停止容器"
+        title={t("ssh.docker.rmTitle")}
         items={removeTarget ? [`${host.name} · docker rm ${removeTarget}`] : []}
-        consequence="仅移除已停止容器的可写层，不会加 -v 删除持久化数据卷。"
-        confirmLabel="确认移除"
+        consequence={t("ssh.docker.rmConsequence")}
+        confirmLabel={t("ssh.common.confirmRemove")}
         busy={busyKey === `rm:${removeTarget}`}
         onCancel={() => setRemoveTarget(null)}
         onConfirm={() => {
@@ -670,7 +676,7 @@ export function HostDockerStacksTab({
             .controlSSHHostUnit(host.id, "docker", "rm", target, true)
             .then(() => {
               setRemoveTarget(null);
-              store.showToast(`已移除容器 ${target}`);
+              store.showToast(t("ssh.docker.rmToast", { target }));
               onRefreshOps();
             })
             .catch((err) => setLocalError(classifyError(err as Error)))

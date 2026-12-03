@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { StructuredUIError } from "../api/client";
 import type { GitFileDiffResult } from "../api/types";
+import { useI18n } from "../i18n";
 import { PluginActionSlot } from "./PluginActionSlot";
 import { ActionButton, EmptyState, SegmentedPicker, SkeletonPanel, StatusBadge } from "./primitives";
 import { VirtualList } from "./VirtualList";
@@ -102,6 +103,7 @@ export function GitDiffView({
   actions?: ReactNode;
   onError?: (err: StructuredUIError) => void;
 }) {
+  const { t } = useI18n();
   const [viewMode, setViewMode] = useState<"unified" | "split">(() => (detached ? "split" : "unified"));
 
   const lines = useMemo(
@@ -116,7 +118,7 @@ export function GitDiffView({
   if (!diff) {
     return (
       <div className="git-diff-pane" data-detached={detached ? "true" : undefined}>
-        <EmptyState summary="选择左侧任意改动文件查看实时 Diff" />
+        <EmptyState summary={t("common.gitDiff.selectFile")} />
       </div>
     );
   }
@@ -127,17 +129,17 @@ export function GitDiffView({
         <strong className="git-diff-path">{diff.path}</strong>
         <StatusBadge
           tone={diff.staged ? "ok" : diff.untracked ? "info" : "warn"}
-          label={diff.staged ? "已暂存" : diff.untracked ? "未跟踪新文件" : "未暂存"}
+          label={diff.staged ? t("common.gitDiff.staged") : diff.untracked ? t("common.gitDiff.untracked") : t("common.gitDiff.unstaged")}
         />
         <span className="toolbar-spacer" />
         {!diff.binary && lines.length > 0 ? (
           <SegmentedPicker
-            ariaLabel="Diff 对比视图"
+            ariaLabel={t("common.gitDiff.modeAria")}
             value={viewMode}
             onChange={setViewMode}
             options={[
-              { value: "unified", label: "统一" },
-              { value: "split", label: "并排" },
+              { value: "unified", label: t("common.gitDiff.modeUnified") },
+              { value: "split", label: t("common.gitDiff.modeSplit") },
             ]}
           />
         ) : null}
@@ -150,15 +152,15 @@ export function GitDiffView({
       </div>
 
       {diff.binary ? (
-        <EmptyState summary="二进制文件，暂不展示文本 Diff" />
+        <EmptyState summary={t("common.gitDiff.binary")} />
       ) : lines.length === 0 ? (
-        <EmptyState summary="当前无文本差异" />
+        <EmptyState summary={t("common.gitDiff.empty")} />
       ) : viewMode === "split" ? (
         splitRows.length > 150 ? (
           <VirtualList
             className="git-diff-scroll"
             role="region"
-            ariaLabel={`${diff.path} 并排 Diff`}
+            ariaLabel={t("common.gitDiff.splitAria", { path: diff.path })}
             items={splitRows}
             itemHeight={22}
             getKey={(_, idx) => idx}
@@ -183,7 +185,7 @@ export function GitDiffView({
             }
           />
         ) : (
-          <div className="git-diff-scroll" role="region" aria-label={`${diff.path} 并排 Diff`}>
+          <div className="git-diff-scroll" role="region" aria-label={t("common.gitDiff.splitAria", { path: diff.path })}>
             {splitRows.map((row, idx) =>
               row.kind === "hunk" || row.kind === "meta" ? (
                 <div key={idx} className="git-diff-line" data-kind={row.kind}>
@@ -247,9 +249,9 @@ export function GitDiffView({
 
       {diff.truncated ? (
         <div className="git-diff-foot">
-          <span className="collection-note">Diff 内容较长，已截断展示。</span>
+          <span className="collection-note">{t("common.gitDiff.truncated")}</span>
           <ActionButton size="sm" variant="ghost" onClick={() => undefined} disabled>
-            已限流保护
+            {t("common.gitDiff.rateLimited")}
           </ActionButton>
         </div>
       ) : null}

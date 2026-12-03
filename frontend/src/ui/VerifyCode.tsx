@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
+import { useI18n } from "../i18n";
 import { IconButton } from "./primitives";
-import { COPY_FAILED_TEXT, useCopy } from "./useCopy";
+import { getCopyFailedText, useCopy } from "./useCopy";
 
 /**
  * 可核对代码块：等宽、可整段选中、带复制按钮。
@@ -18,6 +19,7 @@ export function VerifyCode({
   label?: string;
   autoCopy?: boolean;
 }) {
+  const { t } = useI18n();
   const { copied, failed, copy } = useCopy();
   const autoCopied = useRef("");
 
@@ -33,13 +35,13 @@ export function VerifyCode({
         <code className="verify-code-text tabular-nums">{value}</code>
         <IconButton
           icon={copied ? "check" : "copy"}
-          label={copied ? "已复制" : failed ? "重试复制" : label ? `复制${label}` : "复制"}
+          label={copied ? t("common.copied") : failed ? t("common.retryCopy") : label ? t("common.copyWithLabel", { label }) : t("common.copy")}
           onClick={() => void copy(value)}
         />
       </div>
       {failed ? (
         <span className="verify-code-fail" role="alert">
-          {COPY_FAILED_TEXT}
+          {getCopyFailedText()}
         </span>
       ) : null}
     </div>

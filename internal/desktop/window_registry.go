@@ -188,7 +188,8 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 
 	var saved windowGeometry
 	hasSaved := false
-	if snap == nil || snap.Activity.RememberGeometry {
+	isUpdater := key == "updater"
+	if !isUpdater && (snap == nil || snap.Activity.RememberGeometry) {
 		saved, hasSaved = s.readToolGeometries()[key]
 	}
 	screen := app.Screen.GetPrimary()
@@ -200,6 +201,11 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 		width, height = clampToolWindowSize(width, height, 0, 0)
 	}
 
+	minW, minH := 361, 281
+	if isUpdater {
+		minW, minH = 349, 161
+	}
+
 	session := strconv.FormatUint(toolSessionSequence.Add(1), 10)
 	query.Set("toolSession", session)
 	location.RawQuery = query.Encode()
@@ -209,8 +215,8 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 		URL:                location.String(),
 		Width:              width,
 		Height:             height,
-		MinWidth:           361,
-		MinHeight:          281,
+		MinWidth:           minW,
+		MinHeight:          minH,
 		Hidden:             true,
 		Frameless:          runtime.GOOS != "darwin",
 		AlwaysOnTop:        pinTop,
@@ -229,6 +235,9 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 	tool := &toolWindow{window: win, key: key, session: session, pinned: pinTop}
 	if hasSaved && (saved.X != 0 || saved.Y != 0) {
 		win.SetPosition(saved.X, saved.Y)
+	} else if isUpdater && screen != nil {
+		work := screen.WorkArea
+		win.SetPosition(work.X+max(0, (work.Width-width)/2), work.Y+max(0, (work.Height-height)/2))
 	}
 	win.RegisterHook(events.Common.WindowClosing, func(*application.WindowEvent) {
 		s.onToolWindowClosing(tool)
@@ -285,7 +294,7 @@ func (s *Service) onToolWindowClosing(tool *toolWindow) {
 		s.SetTaskManagerVisible(owner, false)
 		x, y := tool.window.Position()
 		w, h := tool.window.Size()
-		if w > 0 && h > 0 {
+		if w > 0 && h > 0 && tool.key != "updater" {
 			s.saveToolGeometry(tool.key, windowGeometry{X: x, Y: y, Width: w, Height: h})
 		}
 		return source

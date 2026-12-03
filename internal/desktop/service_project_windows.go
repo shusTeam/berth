@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"berth/internal/i18n"
 	"berth/internal/safety"
 )
 
@@ -83,7 +84,7 @@ func (s *Service) OpenProjectWindow(projectID, title, tab string) error {
 	return s.OpenToolWindow(
 		"project-"+sanitizeToolKeyPart(pid),
 		buildProjectWindowURL(pid, tab, winTitle),
-		"项目 · "+winTitle,
+		i18n.T("win.project", winTitle),
 		1181,
 		781,
 		true,
@@ -107,7 +108,7 @@ func (s *Service) OpenGitWorkbenchWindow(projectID, projectDir, branch, title st
 	return s.OpenToolWindow(
 		"git-wb-"+sanitizeToolKeyPart(keySource),
 		buildGitWorkbenchWindowURL(projectID, dir, branch, winTitle),
-		"Git 工作台 · "+winTitle,
+		i18n.T("win.git_wb", winTitle),
 		1261,
 		821,
 		true,
@@ -134,7 +135,7 @@ func (s *Service) OpenProjectDBWindow(projectID, projectDir, title string) error
 	return s.OpenToolWindow(
 		"project-db-"+sanitizeToolKeyPart(keySource),
 		buildProjectDBWindowURL(projectID, dir, winTitle),
-		"数据库 · "+winTitle,
+		i18n.T("win.project_db", winTitle),
 		1121,
 		741,
 		true,
@@ -194,7 +195,7 @@ func (s *Service) OpenSSHHostWindow(hostID, title, tab string) error {
 	return s.OpenToolWindow(
 		"host-"+sanitizeToolKeyPart(id),
 		buildHostWindowURL(id, tab, winTitle),
-		"远程主机 · "+winTitle,
+		i18n.T("win.host", winTitle),
 		1241,
 		821,
 		true,
@@ -206,7 +207,7 @@ func (s *Service) OpenSSHBackupWindow(hostID string) error {
 	return s.OpenToolWindow(
 		"ssh-backup",
 		buildSSHBackupWindowURL(hostID),
-		"备份与零停机迁移",
+		i18n.T("win.ssh_backup"),
 		1181,
 		781,
 		true,
@@ -218,7 +219,7 @@ func (s *Service) OpenSSHNetworkWindow(hostID string) error {
 	return s.OpenToolWindow(
 		"ssh-network",
 		buildSSHNetworkWindowURL(hostID),
-		"SSH 密钥与端口隧道",
+		i18n.T("win.ssh_network"),
 		1081,
 		741,
 		true,
@@ -230,7 +231,7 @@ func (s *Service) OpenSpaceWindow(tab string) error {
 	return s.OpenToolWindow(
 		"space-explorer",
 		buildSpaceWindowURL(tab),
-		"空间与安全回收探索",
+		i18n.T("win.space"),
 		1181,
 		781,
 		true,
@@ -242,7 +243,7 @@ func (s *Service) OpenPortsWindow() error {
 	return s.OpenToolWindow(
 		"machine-ports",
 		"/?view=ports",
-		"本机监听端口",
+		i18n.T("win.ports"),
 		1041,
 		721,
 		true,
@@ -254,7 +255,7 @@ func (s *Service) OpenDockerWindow() error {
 	return s.OpenToolWindow(
 		"machine-docker",
 		"/?view=docker",
-		"本机 Docker 引擎",
+		i18n.T("win.docker"),
 		1121,
 		761,
 		true,

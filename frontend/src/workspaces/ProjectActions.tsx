@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import { actionApi, berthApi, classifyError, onDesktopEvent, type StructuredUIError } from "../api/client";
 import type { ActionPreview, ActionRequest, ActionRun, ProjectBackup, ProjectExtensionKind, ProjectExtensions, Worktree } from "../api/actions";
+import { t, useI18n } from "../i18n";
 import { Disclosure, Select, TextField, TextAreaField } from "../ui/controls";
 import { ActionButton, ConfirmDialog, EmptyState, FeedbackBanner, PathChip, SkeletonPanel, StatusBadge } from "../ui/primitives";
 import { useBerthStore } from "../state/BerthStore";
 
-const extensionLabels = { action: "项目动作", attribution: "归属规则", backups: "备份来源" } as const;
+function getExtensionLabels(): Record<ProjectExtensionKind, string> {
+  return {
+    action: t("projects.actions.extAction"),
+    attribution: t("projects.actions.extAttribution"),
+    backups: t("projects.actions.extBackups"),
+  };
+}
 
 export function ProjectActions({
   project,
@@ -20,6 +27,7 @@ export function ProjectActions({
   flat?: boolean;
   agents: { id: string; label: string }[];
 }) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
   const [data, setData] = useState<ProjectExtensions>();
   const [loadingExt, setLoadingExt] = useState(true);
@@ -67,7 +75,9 @@ export function ProjectActions({
     return () => { active = false; };
   }, [open, flat, project, tree]);
 
-  const actions = Object.entries(data?.actions ?? {}).sort(([, a], [, b]) => a.title.localeCompare(b.title, "zh"));
+  const actions = Object.entries(data?.actions ?? {}).sort(([, a], [, b]) =>
+    a.title.localeCompare(b.title, locale === "en-US" ? "en" : "zh"),
+  );
 
   const resolvedParams = (actionId: string): Record<string, string> => {
     const def = data?.actions[actionId];
@@ -111,10 +121,10 @@ export function ProjectActions({
           <table className="data-table">
             <thead>
               <tr>
-                <th>动作</th>
-                <th className="col-center">分类</th>
-                <th>参数</th>
-                <th className="col-actions">操作</th>
+                <th>{tr("projects.actions.colAction")}</th>
+                <th className="col-center">{tr("projects.actions.colCategory")}</th>
+                <th>{tr("projects.actions.colParams")}</th>
+                <th className="col-actions">{tr("projects.common.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -188,7 +198,7 @@ export function ProjectActions({
                             })
                           }
                         >
-                          预检
+                          {tr("projects.actions.previewBtn")}
                         </ActionButton>
                       ) : null}
                       <ActionButton
@@ -197,7 +207,7 @@ export function ProjectActions({
                         disabled={busy || (def.category === "release" && !preview)}
                         onClick={() => setConfirmActionId(actionId)}
                       >
-                        运行
+                        {tr("projects.actions.runBtn")}
                       </ActionButton>
                     </td>
                   </tr>
@@ -207,15 +217,15 @@ export function ProjectActions({
           </table>
         </div>
       ) : (
-        <EmptyState summary="尚未在 .berth/actions/ 中声明自定义项目动作" />
+        <EmptyState summary={tr("projects.actions.emptyActions")} />
       )}
 
       {Object.entries(previews).map(([actionId, preview]) =>
         preview.result ? (
           <div key={actionId} className="sunken-groove">
             <div className="groove-row">
-              <strong>预检结果 · {data?.actions[actionId]?.title ?? actionId}</strong>
-              <span className="collection-note tabular-nums">摘要 {preview.plan.digest.slice(0, 12)}</span>
+              <strong>{tr("projects.actions.previewResultTitle", { title: data?.actions[actionId]?.title ?? actionId })}</strong>
+              <span className="collection-note tabular-nums">{tr("projects.actions.digestPrefix", { digest: preview.plan.digest.slice(0, 12) })}</span>
             </div>
             <pre className="activity-output">{JSON.stringify(preview.result, null, 2)}</pre>
           </div>
@@ -225,22 +235,22 @@ export function ProjectActions({
       {trees.length > 0 ? (
         <div className="workspace-stack">
           <div className="toolbar-row">
-            <strong className="panel-title">工作树 ({trees.filter((t) => !t.prunable).length})</strong>
+            <strong className="panel-title">{tr("projects.actions.worktreesTitle", { count: trees.filter((t) => !t.prunable).length })}</strong>
             <span className="toolbar-spacer" />
             <Select
-              label="动作执行工作树"
+              label={tr("projects.actions.selectWorktree")}
               value={tree || "default"}
               onChange={(next) => {
                 setTree(next === "default" ? "" : next);
                 setPreviews({});
               }}
               options={[
-                { value: "default", label: "使用主目录" },
+                { value: "default", label: tr("projects.actions.useMainDir") },
                 ...trees
                   .filter((entry) => !entry.prunable)
                   .map((entry) => ({
                     value: entry.id,
-                    label: `${entry.branch || entry.head?.slice(0, 8) || "工作树"} · ${entry.path}`,
+                    label: `${entry.branch || entry.head?.slice(0, 8) || tr("projects.actions.worktreeFallback")} · ${entry.path}`,
                   })),
               ]}
             />
@@ -249,18 +259,18 @@ export function ProjectActions({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>分支 / 提交</th>
-                  <th>目录</th>
-                  <th className="col-center">状态</th>
-                  <th className="col-actions">操作</th>
+                  <th>{tr("projects.actions.colBranchCommit")}</th>
+                  <th>{tr("projects.actions.colDirectory")}</th>
+                  <th className="col-center">{tr("projects.common.status")}</th>
+                  <th className="col-actions">{tr("projects.common.actions")}</th>
                 </tr>
               </thead>
               <tbody>
                 {trees.filter((t) => !t.prunable).map((entry) => (
                   <tr key={entry.id}>
                     <td>
-                      <strong>{entry.branch || entry.head?.slice(0, 8) || "工作树"}</strong>
-                      {entry.main ? <span className="slot-role-pill"> 主工作树</span> : null}
+                      <strong>{entry.branch || entry.head?.slice(0, 8) || tr("projects.actions.worktreeFallback")}</strong>
+                      {entry.main ? <span className="slot-role-pill">{tr("projects.actions.mainWorktreeTag")}</span> : null}
                     </td>
                     <td>
                       <PathChip path={entry.path} maxChars={34} />
@@ -269,10 +279,16 @@ export function ProjectActions({
                       {entry.status_known ? (
                         <StatusBadge
                           tone={entry.dirty || entry.unpushed > 0 ? "warn" : "ok"}
-                          label={entry.dirty ? "有改动" : entry.unpushed > 0 ? `${entry.unpushed} 未推送` : "干净"}
+                          label={
+                            entry.dirty
+                              ? tr("projects.actions.badgeDirty")
+                              : entry.unpushed > 0
+                                ? tr("projects.actions.badgeUnpushed", { count: entry.unpushed })
+                                : tr("projects.actions.badgeClean")
+                          }
                         />
                       ) : (
-                        <span className="collection-note">未知</span>
+                        <span className="collection-note">{tr("projects.common.unknown")}</span>
                       )}
                     </td>
                     <td className="col-actions">
@@ -296,7 +312,7 @@ export function ProjectActions({
                           disabled={busy}
                           onClick={() => setTreeChange({ mode: "archive", targetTree: entry })}
                         >
-                          归档
+                          {tr("projects.common.archive")}
                         </ActionButton>
                       ) : null}
                     </td>
@@ -305,17 +321,17 @@ export function ProjectActions({
               </tbody>
             </table>
           </div>
-          <Disclosure title="+ 新建工作树">
+          <Disclosure title={tr("projects.actions.newWorktreeDisclosure")}>
             <div className="toolbar-row">
               <TextField
                 style={{ flex: 1 }}
-                aria-label="工作树绝对路径"
-                placeholder="工作树绝对路径"
+                aria-label={tr("projects.actions.worktreeAbsPath")}
+                placeholder={tr("projects.actions.worktreeAbsPath")}
                 value={treePath}
                 onChange={(event) => setTreePath(event.currentTarget.value)}
               />
               <TextField
-                aria-label="提交或分支"
+                aria-label={tr("projects.actions.commitOrBranch")}
                 placeholder="HEAD"
                 value={treeRef}
                 onChange={(event) => setTreeRef(event.currentTarget.value)}
@@ -326,7 +342,7 @@ export function ProjectActions({
                 disabled={busy || !treePath.trim()}
                 onClick={() => setTreeChange({ mode: "create" })}
               >
-                新建
+                {tr("projects.actions.createBtn")}
               </ActionButton>
             </div>
           </Disclosure>
@@ -338,9 +354,9 @@ export function ProjectActions({
           <table className="data-table">
             <thead>
               <tr>
-                <th>近期执行记录</th>
-                <th className="col-center">状态</th>
-                <th className="col-actions">操作</th>
+                <th>{tr("projects.actions.recentRunsCol")}</th>
+                <th className="col-center">{tr("projects.common.status")}</th>
+                <th className="col-actions">{tr("projects.common.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -355,7 +371,7 @@ export function ProjectActions({
                   </td>
                   <td className="col-actions">
                     <ActionButton size="sm" variant="ghost" onClick={() => void perform(() => actionApi.show(run.run_id))}>
-                      查看输出
+                      {tr("projects.common.viewOutput")}
                     </ActionButton>
                   </td>
                 </tr>
@@ -367,7 +383,7 @@ export function ProjectActions({
 
       {backups.length > 0 ? (
         <div className="toolbar-row">
-          <span className="collection-note">项目备份：</span>
+          <span className="collection-note">{tr("projects.actions.backupsLabel")}</span>
           {backups.map((backup) => (
             <ActionButton
               key={backup.id + backup.path}
@@ -382,12 +398,12 @@ export function ProjectActions({
         </div>
       ) : null}
 
-      <Disclosure title="编辑分文件配置 (.berth/)">
+      <Disclosure title={tr("projects.actions.editConfigDisclosure")}>
         <div className="workspace-stack">
           {agents.length ? (
             <div className="toolbar-row">
               <Select
-                label="选择 Agent"
+                label={tr("projects.actions.selectAgent")}
                 value={agent || agents[0].id}
                 options={agents.map(({ id, label }) => ({ value: id, label }))}
                 onChange={setAgent}
@@ -398,30 +414,30 @@ export function ProjectActions({
                 disabled={busy}
                 onClick={() =>
                   void perform(async () => {
-                    await berthApi.invokeAgent(agent || agents[0].id, path, "维护项目动作配置");
+                    await berthApi.invokeAgent(agent || agents[0].id, path, tr("projects.actions.agentReason"));
                     setData(await actionApi.extensions(project));
                     setBackups(await actionApi.backups(project, tree));
-                    store.showToast("已重新读取项目配置");
+                    store.showToast(tr("projects.actions.toastReloadedConfig"));
                   })
                 }
               >
-                交给 Agent 配置
+                {tr("projects.actions.askAgentConfig")}
               </ActionButton>
             </div>
           ) : null}
           <div className="toolbar-row">
             <Select
-              label="配置类型"
+              label={tr("projects.actions.configKind")}
               value={kind}
-              options={Object.entries(extensionLabels).map(([key, label]) => ({ value: key, label }))}
+              options={Object.entries(getExtensionLabels()).map(([key, label]) => ({ value: key, label }))}
               onChange={(key) => {
                 if (key === "action" || key === "attribution" || key === "backups") setKind(key);
               }}
             />
             {kind === "action" ? (
               <TextField
-                aria-label="动作 ID"
-                placeholder="动作 ID（如 build / release）"
+                aria-label={tr("projects.actions.actionIdAria")}
+                placeholder={tr("projects.actions.actionIdPlaceholder")}
                 value={editID}
                 onChange={(event) => setEditID(event.currentTarget.value)}
               />
@@ -437,7 +453,7 @@ export function ProjectActions({
                 })
               }
             >
-              读取配置
+              {tr("projects.actions.loadConfigBtn")}
             </ActionButton>
             {kind === "attribution" ? (
               <ActionButton
@@ -447,7 +463,7 @@ export function ProjectActions({
                 disabled={!toml.trim()}
                 onClick={() => void perform(async () => setMatches(await actionApi.attributionPreview(project, toml)))}
               >
-                预览命中
+                {tr("projects.attribution.previewHit")}
               </ActionButton>
             ) : null}
             <ActionButton
@@ -461,16 +477,16 @@ export function ProjectActions({
                   setData(await actionApi.extensions(project));
                   setBackups(await actionApi.backups(project, tree));
                   setPreviews({});
-                  store.showToast("项目配置已保存");
+                  store.showToast(tr("projects.actions.toastConfigSaved"));
                 })
               }
             >
-              保存 TOML
+              {tr("projects.actions.saveTomlBtn")}
             </ActionButton>
           </div>
           <TextAreaField
             className="project-config-editor"
-            aria-label="TOML 配置"
+            aria-label={tr("projects.actions.tomlConfigAria")}
             value={toml}
             onChange={(event) => {
               setMatches(undefined);
@@ -479,17 +495,17 @@ export function ProjectActions({
             spellCheck={false}
           />
           {matches ? (
-            <ul className="volume-sources" aria-label="归属预览">
+            <ul className="volume-sources" aria-label={tr("projects.attribution.previewAria")}>
               {matches.matches.map((match) => <li key={match}>{match}</li>)}
-              {matches.conflicts.map((match) => <li key={match}>{match} · 归属待确认</li>)}
-              {!matches.matches.length && !matches.conflicts.length ? <li>当前没有命中</li> : null}
+              {matches.conflicts.map((match) => <li key={match}>{tr("projects.attribution.conflictItem", { name: match })}</li>)}
+              {!matches.matches.length && !matches.conflicts.length ? <li>{tr("projects.attribution.noMatches")}</li> : null}
             </ul>
           ) : null}
           {kind === "attribution"
             ? Object.values(data?.attribution ?? {}).map((rule) => (
                 <div key={rule.id} className="groove-row" title={rule.source.file}>
                   {rule.label} · {rule.path}
-                  {rule.disabled ? " · 已停用" : ""}
+                  {rule.disabled ? tr("projects.actions.disabledSuffix") : ""}
                 </div>
               ))
             : null}
@@ -498,14 +514,14 @@ export function ProjectActions({
 
       <ConfirmDialog
         open={Boolean(treeChange)}
-        title={treeChange?.mode === "archive" ? "归档工作树" : "新建工作树"}
+        title={treeChange?.mode === "archive" ? tr("projects.actions.archiveWorktreeTitle") : tr("projects.actions.newWorktreeTitle")}
         items={[treeChange?.mode === "archive" ? treeChange.targetTree?.path ?? "" : treePath]}
         consequence={
           treeChange?.mode === "archive"
-            ? "将工作树移动到 Berth 的备份目录，保留文件和 Git 登记。"
-            : "在指定目录检出该提交。"
+            ? tr("projects.actions.archiveWorktreeConsequence")
+            : tr("projects.actions.newWorktreeConsequence")
         }
-        confirmLabel="确认"
+        confirmLabel={tr("projects.common.confirm")}
         onCancel={() => setTreeChange(undefined)}
         onConfirm={() => {
           const currentChange = treeChange;
@@ -524,10 +540,10 @@ export function ProjectActions({
 
       <ConfirmDialog
         open={Boolean(confirmActionId)}
-        title={confirmAction?.title ?? "执行项目动作"}
+        title={confirmAction?.title ?? tr("projects.actions.execActionFallbackTitle")}
         items={confirmActionId ? Object.entries(resolvedParams(confirmActionId)).map(([k, v]) => `${k}=${v}`) : []}
-        consequence="在选中的工作树中运行此项目动作。"
-        confirmLabel="执行"
+        consequence={tr("projects.actions.execActionConsequence")}
+        confirmLabel={tr("projects.actions.execBtn")}
         onCancel={() => setConfirmActionId(null)}
         onConfirm={() => {
           const actionId = confirmActionId;
@@ -556,7 +572,7 @@ export function ProjectActions({
   if (flat) return body;
 
   return (
-    <Disclosure title="项目动作、工作树与备份" onOpenChange={setOpen}>
+    <Disclosure title={tr("projects.actions.panelDisclosureTitle")} onOpenChange={setOpen}>
       {open ? body : null}
     </Disclosure>
   );
@@ -569,5 +585,11 @@ export function mergeRuns(current: ActionRun[], incoming: ActionRun[]): ActionRu
 }
 
 export function runStatus(status: ActionRun["status"]) {
-  return { running: "运行中", succeeded: "已完成", failed: "失败", canceled: "已取消", interrupted: "已中断" }[status];
+  return {
+    running: t("projects.common.running"),
+    succeeded: t("projects.actions.statusSucceeded"),
+    failed: t("projects.actions.statusFailed"),
+    canceled: t("projects.actions.statusCanceled"),
+    interrupted: t("projects.actions.statusInterrupted"),
+  }[status];
 }

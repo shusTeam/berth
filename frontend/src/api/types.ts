@@ -1033,6 +1033,7 @@ export interface Appearance {
   strip_bars: boolean;
   strip_rows: 1 | 2;
   strip_mono: boolean;
+  locale?: "system" | "zh-CN" | "en-US";
 }
 
 export interface PluginSetting {
@@ -1072,11 +1073,95 @@ export interface RelocationPlan {
   digest: string;
 }
 
-export interface AppUpdate {
-  available: boolean;
+export type UpdaterChannel = "auto" | "stable" | "rc";
+
+export type UpdaterStateKind =
+  | "idle"
+  | "checking"
+  | "up-to-date"
+  | "available"
+  | "downloading"
+  | "verifying"
+  | "installing"
+  | "ready"
+  | "error";
+
+export interface UpdaterPrefs {
+  channel: UpdaterChannel;
+  auto_check: boolean;
+  skipped_version?: string;
+  last_checked_at?: string;
+}
+
+export interface UpdaterReleaseInfo {
+  version: string;
+  channel?: string;
+  name?: string;
+  notes?: string;
+  published_at?: string;
+  filename?: string;
+  size?: number;
+  release_url?: string;
+  source?: string;
+  verified: boolean;
+}
+
+export interface UpdaterProgressInfo {
+  written: number;
+  total: number;
+  rate: number;
+  percent: number;
+}
+
+export interface UpdaterPreflight {
+  can_update: boolean;
+  reason_code?: string;
+  message?: string;
+  app_bundle_path?: string;
+}
+
+export interface MacCLISymlinkStatus {
+  supported: boolean;
+  installed: boolean;
+  path?: string;
+  target?: string;
+  candidate?: string;
+}
+
+export interface MacPermissionItem {
+  key: string;
+  status: "granted" | "missing" | "on_demand" | "enabled" | "disabled" | "blocked";
+  settings_pane: string;
+  detail?: string;
+}
+
+export interface MacPermissionsSnapshot {
+  supported: boolean;
+  platform: string;
+  full_disk_access: boolean;
+  login_item_enabled: boolean;
+  install_ready: boolean;
+  app_bundle_path?: string;
+  items?: MacPermissionItem[];
+}
+
+export interface UpdaterSnapshot {
+  state: UpdaterStateKind;
   current_version: string;
-  latest_version?: string;
+  commit: string;
+  platform: string;
+  arch: string;
+  repository: string;
+  effective_channel: string;
+  has_public_key: boolean;
+  prefs: UpdaterPrefs;
+  preflight: UpdaterPreflight;
+  release?: UpdaterReleaseInfo;
+  progress?: UpdaterProgressInfo;
   error?: string;
+  error_stage?: string;
+  managed_services_count: number;
+  mac_cli: MacCLISymlinkStatus;
 }
 
 export interface SSHPoolStats {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useI18n } from "../i18n";
 
 export interface VirtualListProps<T> {
   items: readonly T[];
@@ -137,6 +138,7 @@ export function InfiniteSentinel({
   onLoadMore: () => void;
   label?: string;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDivElement>(null);
   const cbRef = useRef(onLoadMore);
   cbRef.current = onLoadMore;
@@ -161,7 +163,7 @@ export function InfiniteSentinel({
   return (
     <div ref={ref} className="table-foot-row">
       <button type="button" className="btn btn-sm btn-ghost ctrl-focus" onClick={onLoadMore}>
-        {label || "向下滚动或点击加载更多"}
+        {label || t("common.virtualList.loadMore")}
       </button>
     </div>
   );

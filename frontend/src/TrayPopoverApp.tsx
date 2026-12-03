@@ -9,6 +9,7 @@ import type {
   VitalTrendPoint,
 } from "./api/types";
 import { buildMonitorReadoutCards } from "./api/viewModels";
+import { t as translate, useI18n } from "./i18n";
 import { CopyPill } from "./ui/CopyPill";
 import { MorphIcon, type IconName } from "./ui/MorphIcon";
 import { ActionButton, FeedbackBanner, IconButton, SkeletonRows, StatusBadge } from "./ui/primitives";
@@ -56,7 +57,21 @@ export function formatRate(bps: number): string {
   return Math.round(bps / 1024) + " KB/s";
 }
 
-const TITLES: Record<string, string> = { ok: "一切正常", warn: "需要留意", danger: "需要处理", unknown: "采样同步" };
+function trayStatusTitle(level: string): string {
+  switch (level) {
+    case "ok":
+      return translate("settings.tray.level.ok");
+    case "warn":
+      return translate("settings.tray.level.warn");
+    case "danger":
+      return translate("settings.tray.level.danger");
+    case "unknown":
+      return translate("settings.tray.level.unknown");
+    default:
+      return translate("settings.tray.level.fallback");
+  }
+}
+
 const TONES: Record<string, "ok" | "starting" | "warn" | "danger" | "neutral"> = {
   ok: "ok",
   warn: "warn",
@@ -111,6 +126,7 @@ type MergedDevRow =
   | { kind: "unregistered"; key: string; proc: UnregisteredService };
 
 export function TrayPopoverApp() {
+  const { t, locale } = useI18n();
   const [monitor, setMonitor] = useState<MonitorView | null>(() => readTraySeed<MonitorView>("berth.cache.v2.tray.monitor"));
   const [dev, setDev] = useState<TrayPopoverSnapshot | null>(() => readTraySeed<TrayPopoverSnapshot>("berth.cache.v2.tray.dev"));
   const [focusMetric, setFocusMetric] = useState<string>(() => new URLSearchParams(window.location.search).get("focus") ?? "");
@@ -191,7 +207,7 @@ export function TrayPopoverApp() {
 
   const jump = (target: string) => void berthApi.showMainWindowTarget(target);
   const level: MonitorLevel = monitor?.overall ?? "unknown";
-  const cards = useMemo(() => buildMonitorReadoutCards(monitor), [monitor]);
+  const cards = useMemo(() => buildMonitorReadoutCards(monitor), [monitor, locale]);
   const trends = monitor?.trends ?? dev?.trends ?? [];
   const activeTasks = monitor?.active_tasks ?? 0;
   const pendingApprovals = monitor?.pending_approvals ?? 0;
@@ -226,19 +242,22 @@ export function TrayPopoverApp() {
       return dev.health_issues[0].message;
     }
     if ((monitor?.port_conflicts ?? 0) > 0) {
-      return `${monitor?.port_conflicts} 个端口冲突`;
+      return t("settings.tray.portConflicts", { count: monitor?.port_conflicts ?? 0 });
     }
     if ((monitor?.failed_services ?? 0) > 0) {
-      return `${monitor?.failed_services} 个服务异常`;
+      return t("settings.tray.failedServices", { count: monitor?.failed_services ?? 0 });
     }
     if (dev?.secondary_line) {
       return dev.secondary_line;
     }
     if (monitor) {
-      return `CPU ${Math.round(monitor.cpu_pct)}% · 内存 ${Math.round(monitor.mem_pct)}%`;
+      return t("settings.tray.cpuMemSummary", {
+        cpu: Math.round(monitor.cpu_pct),
+        mem: Math.round(monitor.mem_pct),
+      });
     }
     return "";
-  }, [dev, monitor]);
+  }, [dev, monitor, locale, t]);
 
   useLayoutEffect(() => {
     syncHeight();
@@ -248,7 +267,7 @@ export function TrayPopoverApp() {
     <div ref={shellRef} className="tray-popover-shell monitor-card">
       <header className="tray-header">
         <div className="tray-header-copy">
-          <StatusBadge tone={TONES[level] ?? "neutral"} label={TITLES[level] ?? "设备状态"} />
+          <StatusBadge tone={TONES[level] ?? "neutral"} label={trayStatusTitle(level)} />
           {overviewHint ? (
             <span className="tray-overview-hint tabular-nums" title={overviewHint}>
               {overviewHint}
@@ -257,28 +276,28 @@ export function TrayPopoverApp() {
         </div>
         <div className="tray-header-actions">
           <ActionButton size="sm" variant="ghost" onClick={() => jump("settings:statusbar")}>
-            监视设置
+            {t("settings.tray.monitorSettings")}
           </ActionButton>
           <ActionButton size="sm" icon="external" onClick={() => jump("overview")}>
-            打开 Berth
+            {t("settings.tray.openBerth")}
           </ActionButton>
         </div>
       </header>
 
       <FeedbackBanner
-        error={readError ? { ...readError, message: `读不到最新读数：${readError.message}` } : null}
-        dismissLabel="重试"
+        error={readError ? { ...readError, message: t("settings.tray.readError", { message: readError.message }) } : null}
+        dismissLabel={t("settings.common.retry")}
         onDismiss={loadTray}
       />
 
-      <section className="tray-grid-12" aria-label="12 项设备与开发读数">
+      <section className="tray-grid-12" aria-label={t("settings.tray.gridAria")}>
         {cards.map((card) => (
           <button
             key={card.key}
             type="button"
             className="tray-cell-card ctrl-focus"
             data-highlighted={focusMetric === card.key ? "true" : undefined}
-            title={`${card.label}：${card.value}`}
+            title={t("settings.tray.metricTitle", { label: card.label, value: card.value })}
             onClick={() => jump(metricJumpTarget(card.key))}
           >
             <div className="tray-cell-head">
@@ -306,19 +325,19 @@ export function TrayPopoverApp() {
       </section>
 
       {activeTasks > 0 || pendingApprovals > 0 || wildCount > 0 ? (
-        <section className="tray-section" aria-label="任务与待处理">
+        <section className="tray-section" aria-label={t("settings.tray.tasksSection")}>
           <div className="tray-section-head">
-            <span className="tray-section-title">任务与待处理</span>
+            <span className="tray-section-title">{t("settings.tray.tasksSection")}</span>
           </div>
           {activeTasks > 0 ? (
             <div className="tray-svc-row">
               <span className="status-dot" data-tone="starting" aria-hidden="true" />
               <span className="tray-svc-name" style={{ flex: 1 }}>
-                {monitor?.active_task_title || "后台任务运行中"}
+                {monitor?.active_task_title || t("settings.tray.bgTaskRunning")}
               </span>
               <span className="tray-svc-meta tabular-nums">{monitor?.active_task_pct ?? 0}%</span>
               <ActionButton size="sm" variant="ghost" onClick={() => jump("activity")}>
-                查看
+                {t("settings.tray.view")}
               </ActionButton>
             </div>
           ) : null}
@@ -326,10 +345,10 @@ export function TrayPopoverApp() {
             <div className="tray-svc-row">
               <span className="status-dot" data-tone="danger" aria-hidden="true" />
               <span className="tray-svc-name" style={{ flex: 1 }}>
-                {pendingApprovals} 个 Agent 操作待确认
+                {t("settings.tray.pendingApprovals", { count: pendingApprovals })}
               </span>
               <ActionButton size="sm" variant="primary" onClick={() => jump("activity")}>
-                处理
+                {t("settings.tray.handle")}
               </ActionButton>
             </div>
           ) : null}
@@ -337,23 +356,23 @@ export function TrayPopoverApp() {
             <div className="tray-svc-row">
               <span className="status-dot" data-tone="warn" aria-hidden="true" />
               <span className="tray-svc-name" style={{ flex: 1 }}>
-                {wildCount} 个未登记开发进程
+                {t("settings.tray.wildProcesses", { count: wildCount })}
               </span>
               <ActionButton size="sm" variant="ghost" onClick={() => jump("machine:gate")}>
-                归属
+                {t("settings.tray.attribute")}
               </ActionButton>
             </div>
           ) : null}
         </section>
       ) : null}
 
-      <section className="tray-section" aria-label="活跃服务与开发端口">
+      <section className="tray-section" aria-label={t("settings.tray.activeSection")}>
         {mergedDevRows.length > 0 ? (
           <>
             <div className="tray-section-head">
-              <span className="tray-section-title">活跃服务与开发端口</span>
+              <span className="tray-section-title">{t("settings.tray.activeSection")}</span>
               <ActionButton size="sm" variant="ghost" onClick={() => jump("projects")}>
-                全部项目
+                {t("settings.tray.allProjects")}
               </ActionButton>
             </div>
             {mergedDevRows.map((row) => {
@@ -378,7 +397,7 @@ export function TrayPopoverApp() {
                     ) : null}
                     <IconButton
                       icon="stop"
-                      label={`停止 ${svc.name}`}
+                      label={t("settings.tray.stopService", { name: svc.name })}
                       busy={busyKey === svcKey}
                       onClick={() => {
                         setBusyKey(svcKey);
@@ -409,7 +428,7 @@ export function TrayPopoverApp() {
                   ) : null}
                   <IconButton
                     icon="terminal"
-                    label="前往本机进程与门禁"
+                    label={t("settings.tray.goGate")}
                     onClick={() => jump("machine:gate")}
                   />
                 </div>
@@ -419,9 +438,9 @@ export function TrayPopoverApp() {
         ) : topLoads.length > 0 ? (
           <>
             <div className="tray-section-head">
-              <span className="tray-section-title">当前活跃负载</span>
+              <span className="tray-section-title">{t("settings.tray.topLoads")}</span>
               <ActionButton size="sm" variant="ghost" onClick={() => jump("machine:processes")}>
-                进程
+                {t("settings.tray.processes")}
               </ActionButton>
             </div>
             {topLoads.map((proc) => (
@@ -444,9 +463,9 @@ export function TrayPopoverApp() {
           readError ? null : <SkeletonRows rows={2} />
         ) : (
           <div className="tray-quiet-row">
-            <span>当前安静 · 无活跃开发服务</span>
+            <span>{t("settings.tray.quiet")}</span>
             <ActionButton size="sm" variant="ghost" onClick={() => jump("projects")}>
-              项目
+              {t("settings.tray.projects")}
             </ActionButton>
           </div>
         )}

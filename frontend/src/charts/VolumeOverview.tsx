@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DiskGauge, VolumeUsage } from "../api/types";
 import { formatBytes, volumeSegments } from "../api/viewModels";
+import { t, useI18n } from "../i18n";
 import { moveWithin, useChartPreview } from "../ui/useChartPreview";
 import { StatusBadge } from "../ui/primitives";
 import { AttributionEditor } from "../workspaces/AttributionEditor";
@@ -51,10 +52,10 @@ function describeDriveSpec(disk: DiskGauge, total: number): { cap: string; spec:
   const cap = total > 0 ? formatBytes(total) : "";
   const spec =
     disk.media === "ssd"
-      ? "固态驱动器"
+      ? t("common.volume.media.ssd")
       : disk.media === "hdd"
-        ? "机械硬盘"
-        : "本地磁盘卷";
+        ? t("common.volume.media.hdd")
+        : t("common.volume.media.local");
   return { cap, spec };
 }
 
@@ -85,6 +86,7 @@ function VolumeRow({
   usage: VolumeUsage[];
   onDetails: (category: string, mount: string) => void;
 }) {
+  const { t } = useI18n();
   const preview = useChartPreview();
   const [sourceCategory, setSourceCategory] = useState("");
   const openDetails = (category: string) => {
@@ -114,7 +116,7 @@ function VolumeRow({
   const { cap, spec } = describeDriveSpec(disk, total);
 
   return (
-    <section className="volume-row volume-drive-layout" aria-label={"卷 " + disk.mount}>
+    <section className="volume-row volume-drive-layout" aria-label={t("common.volume.rowAria", { mount: disk.mount })}>
       <div className="volume-drive-col">
         <DriveIcon media={disk.media} />
         {cap ? <span className="volume-drive-cap tabular-nums">{cap}</span> : null}
@@ -125,7 +127,7 @@ function VolumeRow({
         <div className="macos-storage-top">
           <div className="toolbar-row">
             <strong className="volume-mount-name">{disk.mount}</strong>
-            {disk.low_space ? <StatusBadge tone="warn" label="可用空间偏低" /> : null}
+            {disk.low_space ? <StatusBadge tone="warn" label={t("common.volume.lowSpace")} /> : null}
           </div>
           <span className="macos-storage-readout tabular-nums" data-volume-reading>
             {activePos && total > 0 ? (
@@ -139,7 +141,7 @@ function VolumeRow({
               </span>
             ) : (
               <span className="volume-used-summary">
-                已使用 <strong>{formatBytes(usedBytes)}</strong> / {formatBytes(total)}
+                {t("common.volume.used")} <strong>{formatBytes(usedBytes)}</strong> / {formatBytes(total)}
               </span>
             )}
           </span>
@@ -226,7 +228,7 @@ function VolumeRow({
         </ul>
 
         {sourceCategory ? (
-          <ul className="volume-sources" aria-label="分类来源">
+          <ul className="volume-sources" aria-label={t("common.volume.sourcesAria")}>
             {sources.map((source) => (
               <li key={source.source}>
                 <span title={source.source}>

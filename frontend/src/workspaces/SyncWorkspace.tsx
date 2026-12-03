@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { actionApi, berthApi, classifyError, type StructuredUIError } from "../api/client";
-import type { Appearance, SyncDirection, SyncPreview } from "../api/types";
+import { useEffect, useState } from "react";
+import { actionApi, berthApi, classifyError, onDesktopEvent, type StructuredUIError } from "../api/client";
+import type { Appearance, MacPermissionsSnapshot, SyncDirection, SyncPreview, UpdaterChannel, UpdaterSnapshot } from "../api/types";
+import { t as translate, useI18n, type LocalePref } from "../i18n";
 import { AppearanceControls } from "../ui/AppearanceControls";
 import { RestorePipelineGraph } from "../charts/ConfigAndPipelineCharts";
 import { useBerthStore } from "../state/BerthStore";
@@ -25,13 +26,15 @@ import {
 } from "../ui/primitives";
 import { MonitorSettings } from "./MonitorSettings";
 
-const CONFIG_LAYERS = [
-  { id: "builtin", label: "内置基线", desc: "随应用发布的通用识别与安全基线" },
-  { id: "sync", label: "跨端同步", desc: "多台设备共用的个人规则与主机资产" },
-  { id: "user", label: "个人偏好", desc: "当前账号的自定义规则" },
-  { id: "projects", label: "项目配置", desc: "单个项目的服务、门禁与发版动作" },
-  { id: "local", label: "本机覆盖", desc: "界面操作保存的最高优先级配置" },
-] as const;
+function getConfigLayers() {
+  return [
+    { id: "builtin", label: translate("settings.env.layer.builtin.label"), desc: translate("settings.env.layer.builtin.desc") },
+    { id: "sync", label: translate("settings.env.layer.sync.label"), desc: translate("settings.env.layer.sync.desc") },
+    { id: "user", label: translate("settings.env.layer.user.label"), desc: translate("settings.env.layer.user.desc") },
+    { id: "projects", label: translate("settings.env.layer.projects.label"), desc: translate("settings.env.layer.projects.desc") },
+    { id: "local", label: translate("settings.env.layer.local.label"), desc: translate("settings.env.layer.local.desc") },
+  ] as const;
+}
 
 /**
  * 一级菜单「维护 · 开发环境」工作区（ADR 0020 / 0030）：
@@ -40,21 +43,21 @@ const CONFIG_LAYERS = [
 function restoreStageStatusLabel(status: string): string {
   switch (status) {
     case "done":
-      return "完成";
+      return translate("settings.env.restore.done");
     case "ready":
-      return "就绪";
+      return translate("settings.env.restore.ready");
     case "skipped":
-      return "跳过";
+      return translate("settings.env.restore.skipped");
     case "failed":
-      return "失败";
+      return translate("settings.env.restore.failed");
     default:
-      return "待处理";
+      return translate("settings.env.restore.pending");
   }
 }
 
 function formatEffectiveValue(v: unknown): string {
   if (v === null || v === undefined) return "—";
-  if (Array.isArray(v)) return `${v.length} 项`;
+  if (Array.isArray(v)) return translate("settings.env.itemCount", { count: v.length });
   if (typeof v === "object") {
     try {
       const text = JSON.stringify(v);
@@ -68,6 +71,7 @@ function formatEffectiveValue(v: unknown): string {
 
 export function EnvWorkspace() {
   const store = useBerthStore();
+  const { t } = useI18n();
   const [installOpen, setInstallOpen] = useState(false);
   const [installSpec, setInstallSpec] = useState("");
   const [checkResult, setCheckResult] = useState<string | null>(null);
@@ -96,7 +100,7 @@ export function EnvWorkspace() {
 
       {store.envTab === "toolchains" ? (
         <SurfacePanel
-          title="运行时与工具链"
+          title={t("settings.env.toolchainsPanel")}
           actions={
             <ActionButton
               size="sm"
@@ -104,7 +108,7 @@ export function EnvWorkspace() {
               expanded={installOpen}
               onClick={() => setInstallOpen((v) => !v)}
             >
-              {installOpen ? "收起" : "+ 安装版本"}
+              {installOpen ? t("settings.common.collapse") : t("settings.env.installVersionBtn")}
             </ActionButton>
           }
           flush
@@ -113,8 +117,8 @@ export function EnvWorkspace() {
             <div style={{ padding: "var(--space-3)" }} className="toolbar-row">
               <TextField
                 type="text"
-                aria-label="运行时规格"
-                placeholder="安装版本，如 node@22 或 rust@1.82…"
+                aria-label={t("settings.env.runtimeSpecAria")}
+                placeholder={t("settings.env.runtimeSpecPlaceholder")}
                 value={installSpec}
                 onChange={(e) => setInstallSpec(e.target.value)}
                 style={{ flex: 1 }}
@@ -123,7 +127,7 @@ export function EnvWorkspace() {
                 size="sm"
                 variant="primary"
                 disabled={!installSpec.trim()}
-                disabledReason={!installSpec.trim() ? "请先输入要安装的运行时与版本（如 node@22）" : undefined}
+                disabledReason={!installSpec.trim() ? t("settings.env.runtimeSpecRequired") : undefined}
                 busy={busyKey === "miseInstall"}
                 onClick={() => {
                   setBusyKey("miseInstall");
@@ -133,14 +137,14 @@ export function EnvWorkspace() {
                     .then(() => {
                       setInstallSpec("");
                       setInstallOpen(false);
-                      store.showToast("运行时安装完成");
+                      store.showToast(t("settings.env.toastRuntimeInstalled"));
                       return store.refreshStorage(true);
                     })
                     .catch((e) => setLocalError(classifyError(e as Error)))
                     .finally(() => setBusyKey(null));
                 }}
               >
-                确认安装
+                {t("settings.env.confirmInstall")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -150,21 +154,21 @@ export function EnvWorkspace() {
                   setInstallSpec("");
                 }}
               >
-                取消
+                {t("settings.common.cancel")}
               </ActionButton>
             </div>
           </InlineCollapse>
           {toolchains.length === 0 ? (
-            <InlineActivity label="正在探测本机工具链…" />
+            <InlineActivity label={t("settings.env.probingToolchains")} />
           ) : (
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>工具</th>
-                  <th>已安装版本</th>
-                  <th className="col-center">全局</th>
-                  <th>介质 / 路径</th>
-                  <th className="col-actions">操作</th>
+                  <th>{t("settings.env.colTool")}</th>
+                  <th>{t("settings.env.colInstalled")}</th>
+                  <th className="col-center">{t("settings.env.colGlobal")}</th>
+                  <th>{t("settings.env.colMediaPath")}</th>
+                  <th className="col-actions">{t("settings.env.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -173,14 +177,14 @@ export function EnvWorkspace() {
                     <td><strong>{tc.id}</strong></td>
                     <td>
                       {tc.installed ? (
-                        <span className="tabular-nums">{tc.version || "已安装"}</span>
+                        <span className="tabular-nums">{tc.version || t("settings.env.installed")}</span>
                       ) : (
-                        <TagPill tone="muted" label="未安装" />
+                        <TagPill tone="muted" label={t("settings.env.notInstalled")} />
                       )}
                     </td>
                     <td className="col-center">
                       {tc.installed ? (
-                        <span className="slot-role-pill tabular-nums">{tc.version || "默认"}</span>
+                        <span className="slot-role-pill tabular-nums">{tc.version || t("settings.env.default")}</span>
                       ) : (
                         <span className="collection-note">—</span>
                       )}
@@ -191,21 +195,21 @@ export function EnvWorkspace() {
                           <Tooltip
                             label={
                               tc.media.toLowerCase() === "hdd"
-                                ? "当前位于机械硬盘（HDD），高频编译读写建议迁往 SSD"
-                                : `存储介质：${tc.media.toUpperCase()}`
+                                ? t("settings.env.hddWarning")
+                                : t("settings.env.storageMedia", { media: tc.media.toUpperCase() })
                             }
                           >
                             <span className="slot-role-pill">{tc.media.toUpperCase()}</span>
                           </Tooltip>
                         ) : null}
                         {tc.active_path ? (
-                          <Tooltip label={`可执行文件路径：${tc.active_path}`}>
+                          <Tooltip label={t("settings.env.execPathTip", { path: tc.active_path })}>
                             <span style={{ display: "inline-flex" }}>
                               <PathChip path={tc.active_path} maxChars={38} />
                             </span>
                           </Tooltip>
                         ) : (
-                          <span className="collection-note">本机未检测到</span>
+                          <span className="collection-note">{t("settings.env.notDetectedLocally")}</span>
                         )}
                       </span>
                     </td>
@@ -223,12 +227,12 @@ export function EnvWorkspace() {
                                 void berthApi
                                   .miseUse(`${tc.id}@latest`)
                                   .then(() => store.refreshStorage(true))
-                                  .then(() => store.showToast(`已切换 ${tc.id} 全局版本`))
+                                  .then(() => store.showToast(t("settings.env.toastGlobalSwitched", { id: tc.id })))
                                   .catch((e) => setLocalError(classifyError(e as Error)))
                                   .finally(() => setBusyKey(null));
                               }}
                             >
-                              设全局
+                              {t("settings.env.setGlobal")}
                             </ActionButton>
                             <ActionButton
                               size="sm"
@@ -238,7 +242,7 @@ export function EnvWorkspace() {
                                 setInstallOpen(true);
                               }}
                             >
-                              + 版本
+                              {t("settings.env.addVersion")}
                             </ActionButton>
                           </>
                         ) : (
@@ -252,12 +256,12 @@ export function EnvWorkspace() {
                               void berthApi
                                 .miseInstall(`${tc.id}@latest`)
                                 .then(() => store.refreshStorage(true))
-                                .then(() => store.showToast(`已安装 ${tc.id}`))
+                                .then(() => store.showToast(t("settings.env.toastToolInstalled", { id: tc.id })))
                                 .catch((e) => setLocalError(classifyError(e as Error)))
                                 .finally(() => setBusyKey(null));
                             }}
                           >
-                            安装
+                            {t("settings.common.install")}
                           </ActionButton>
                         )}
                       </span>
@@ -273,11 +277,11 @@ export function EnvWorkspace() {
       {store.envTab === "rules" ? (
         <>
           <SurfacePanel
-            title="配置分层与规则校验"
+            title={t("settings.env.rulesPanel")}
             actions={
               <>
                 <FilePicker
-                  label="导入规则文件"
+                  label={t("settings.env.importRulesBtn")}
                   accept=".toml"
                   onPick={(file) => {
                     setLocalError(null);
@@ -285,7 +289,7 @@ export function EnvWorkspace() {
                       .text()
                       .then((raw) => berthApi.importRules(file.name, raw))
                       .then(() => store.refreshSync(true))
-                      .then(() => store.showToast(`已导入规则 ${file.name}`))
+                      .then(() => store.showToast(t("settings.env.toastRulesImported", { name: file.name })))
                       .catch((e) => setLocalError(classifyError(e as Error)));
                   }}
                 />
@@ -301,8 +305,8 @@ export function EnvWorkspace() {
                       .then((diags) => {
                         setCheckResult(
                           diags.length === 0
-                            ? "全部配置层级校验通过"
-                            : `发现 ${diags.length} 项校验问题`,
+                            ? t("settings.env.checkPassed")
+                            : t("settings.env.checkIssues", { count: diags.length }),
                         );
                         return store.refreshSync(true);
                       })
@@ -310,21 +314,21 @@ export function EnvWorkspace() {
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  运行校验
+                  {t("settings.env.runCheck")}
                 </ActionButton>
               </>
             }
             flush
           >
             {checkResult ? (
-              <SettingRow title="最近校验结果">
+              <SettingRow title={t("settings.env.lastCheckResult")}>
                 <StatusBadge
                   tone={(syncData?.diagnostics.length ?? 0) > 0 ? "warn" : "ok"}
                   label={checkResult}
                 />
               </SettingRow>
             ) : null}
-            {CONFIG_LAYERS.map((layer) => {
+            {getConfigLayers().map((layer) => {
               const errCount = diagByLayer.get(layer.id) ?? 0;
               const winCount = explainedByLayer.get(layer.id) ?? 0;
               return (
@@ -332,21 +336,25 @@ export function EnvWorkspace() {
                   key={layer.id}
                   title={
                     <span className="toolbar-row">
-                      <Tooltip label={`叠加优先级：builtin < sync < user < projects < local（当前层生效 ${winCount} 项）`}>
+                      <Tooltip label={t("settings.env.layerOrderTip", { count: winCount })}>
                         <span className="slot-role-pill">{layer.id}</span>
                       </Tooltip>
                       <strong>{layer.label}</strong>
                     </span>
                   }
-                  description={`${layer.desc}${winCount > 0 ? ` · 当前生效 ${winCount} 项` : ""}`}
+                  description={
+                    winCount > 0
+                      ? t("settings.env.layerDescActive", { desc: layer.desc, count: winCount })
+                      : layer.desc
+                  }
                 >
                   <StatusBadge
                     tone={errCount > 0 ? "warn" : "ok"}
-                    label={errCount > 0 ? `异常 ${errCount}` : "正常"}
+                    label={errCount > 0 ? t("settings.env.layerIssuesBadge", { count: errCount }) : t("settings.common.normal")}
                     tooltip={
                       errCount > 0
-                        ? `${layer.label}层发现 ${errCount} 项语法或 Schema 校验问题`
-                        : `${layer.label}层 TOML 配置校验正常`
+                        ? t("settings.env.layerIssuesTip", { layer: layer.label, count: errCount })
+                        : t("settings.env.layerValidTip", { layer: layer.label })
                     }
                   />
                 </SettingRow>
@@ -364,26 +372,29 @@ export function EnvWorkspace() {
                       .catch((e) => setLocalError(classifyError(e as Error)))
                   }
                 >
-                  跳至该行
+                  {t("settings.env.jumpToLine")}
                 </ActionButton>
               </SettingRow>
             ))}
           </SurfacePanel>
 
           {(syncData?.explained ?? []).length > 0 ? (
-            <SurfacePanel title="当前生效配置项" flush>
+            <SurfacePanel title={t("settings.env.effectivePanel")} flush>
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>配置键</th>
-                    <th className="col-center">生效层</th>
-                    <th>生效值</th>
-                    <th>来源文件</th>
+                    <th>{t("settings.env.colConfigKey")}</th>
+                    <th className="col-center">{t("settings.env.colWinningLayer")}</th>
+                    <th>{t("settings.env.colEffectiveValue")}</th>
+                    <th>{t("settings.env.colSourceFile")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {(syncData?.explained ?? []).slice(0, 18).map((ex) => {
-                    const sourceTooltip = `生效来源：${ex.winning_layer} 层 · ${ex.winning_file}`;
+                    const sourceTooltip = t("settings.env.effectiveSourceTip", {
+                      layer: ex.winning_layer,
+                      file: ex.winning_file,
+                    });
                     const rawValueTooltip =
                       typeof ex.effective === "object" && ex.effective !== null
                         ? JSON.stringify(ex.effective)
@@ -427,9 +438,9 @@ export function EnvWorkspace() {
           ) : null}
 
           {store.ignoredPatterns.length > 0 ? (
-            <SurfacePanel title="未登记进程忽略规则" flush>
+            <SurfacePanel title={t("settings.env.ignoredPanel")} flush>
               {store.ignoredPatterns.map((pat) => (
-                <SettingRow key={pat} title={<CopyPill value={pat} />} description="已忽略此类未登记进程提醒">
+                <SettingRow key={pat} title={<CopyPill value={pat} />} description={t("settings.env.ignoredDesc")}>
                   <span className="row-hover-actions">
                     <ActionButton
                       size="sm"
@@ -442,12 +453,12 @@ export function EnvWorkspace() {
                         void berthApi
                           .setIgnoredPatterns(next)
                           .then(() => Promise.all([store.refreshSync(false), store.refreshRuntime(true)]))
-                          .then(() => store.showToast(`已移除忽略规则 ${pat}`))
+                          .then(() => store.showToast(t("settings.env.toastIgnoreRemoved", { pattern: pat })))
                           .catch((e) => setLocalError(classifyError(e as Error)))
                           .finally(() => setBusyKey(null));
                       }}
                     >
-                      恢复提醒
+                      {t("settings.env.restoreAlerts")}
                     </ActionButton>
                   </span>
                 </SettingRow>
@@ -459,7 +470,7 @@ export function EnvWorkspace() {
 
       {store.envTab === "path" ? (
         <SurfacePanel
-          title="PATH 与环境变量"
+          title={t("settings.env.pathPanel")}
           actions={
             <>
               <ActionButton
@@ -472,12 +483,12 @@ export function EnvWorkspace() {
                   void berthApi
                     .cleanUserPath()
                     .then(() => store.refreshStorage(true))
-                    .then(() => store.showToast("已清理用户 PATH 中的重复与失效项"))
+                    .then(() => store.showToast(t("settings.env.toastPathCleaned")))
                     .catch((e) => setLocalError(classifyError(e as Error)))
                     .finally(() => setBusyKey(null));
                 }}
               >
-                清理用户 PATH
+                {t("settings.env.cleanPathBtn")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -489,19 +500,19 @@ export function EnvWorkspace() {
                   void berthApi
                     .cleanUserEnvDuplicates()
                     .then(() => store.refreshStorage(true))
-                    .then(() => store.showToast("已整理重复环境变量"))
+                    .then(() => store.showToast(t("settings.env.toastEnvCleaned")))
                     .catch((e) => setLocalError(classifyError(e as Error)))
                     .finally(() => setBusyKey(null));
                 }}
               >
-                清理重复变量
+                {t("settings.env.cleanEnvBtn")}
               </ActionButton>
             </>
           }
           flush
         >
           {pathIssues.length === 0 ? (
-            <EmptyState summary="未发现失效或重复的 PATH 与环境变量项" />
+            <EmptyState summary={t("settings.env.pathEmpty")} />
           ) : (
             pathIssues.map((it) => {
               const fullPathDetail = [it.current_path, ...(it.details ?? [])].filter(Boolean).join(" · ");
@@ -520,7 +531,7 @@ export function EnvWorkspace() {
                 >
                   <StatusBadge
                     tone={it.problem ? "warn" : "ok"}
-                    label={it.problem ? "待清理" : "正常"}
+                    label={it.problem ? t("settings.env.needsCleanup") : t("settings.common.normal")}
                     tooltip={fullPathDetail || undefined}
                   />
                 </SettingRow>
@@ -531,9 +542,9 @@ export function EnvWorkspace() {
       ) : null}
 
       {store.envTab === "agent" ? (
-        <SurfacePanel title="外部 Agent 技能" flush>
+        <SurfacePanel title={t("settings.env.agentPanel")} flush>
           {(syncData?.skills.targets ?? []).length === 0 ? (
-            <EmptyState summary="尚未检测到可注入的编码 Agent 目录" />
+            <EmptyState summary={t("settings.env.agentEmpty")} />
           ) : (
             (syncData?.skills.targets ?? []).map((target) => {
               const injected = target.state === "injected";
@@ -542,7 +553,7 @@ export function EnvWorkspace() {
                   key={target.id}
                   title={target.label}
                   description={
-                    <Tooltip label={`技能目标路径：${target.target_path}`}>
+                    <Tooltip label={t("settings.env.skillTargetTip", { path: target.target_path })}>
                       <span style={{ display: "inline-flex" }}>
                         <PathChip path={target.target_path} maxChars={44} />
                       </span>
@@ -551,17 +562,23 @@ export function EnvWorkspace() {
                 >
                   <StatusBadge
                     tone={injected ? "ok" : target.state === "conflict" ? "warn" : "neutral"}
-                    label={injected ? "已接入" : target.state === "conflict" ? "存在冲突" : "未接入"}
+                    label={
+                      injected
+                        ? t("settings.env.skillInjected")
+                        : target.state === "conflict"
+                          ? t("settings.env.skillConflict")
+                          : t("settings.env.skillNotInjected")
+                    }
                     tooltip={
                       injected
-                        ? `已注入至 ${target.target_path}`
+                        ? t("settings.env.skillInjectedTip", { path: target.target_path })
                         : target.state === "conflict"
-                          ? `目标位置存在非受管同名文件：${target.target_path}，开启开关将受控覆盖`
-                          : `尚未注入至 ${target.target_path}`
+                          ? t("settings.env.skillConflictTip", { path: target.target_path })
+                          : t("settings.env.skillNotInjectedTip", { path: target.target_path })
                     }
                   />
                   <Switch
-                    label={`注入技能到 ${target.label}`}
+                    label={t("settings.env.injectSwitchLabel", { label: target.label })}
                     checked={injected}
                     disabled={busyKey === target.id}
                     onChange={(next) => {
@@ -570,7 +587,13 @@ export function EnvWorkspace() {
                       const op = next ? berthApi.injectSkill([target.id], true) : berthApi.ejectSkill([target.id]);
                       void op
                         .then(() => store.refreshSync(true))
-                        .then(() => store.showToast(next ? `已接入 ${target.label}` : `已移出 ${target.label}`))
+                        .then(() =>
+                          store.showToast(
+                            t(next ? "settings.env.toastSkillInjected" : "settings.env.toastSkillEjected", {
+                              label: target.label,
+                            }),
+                          ),
+                        )
                         .catch((e) => setLocalError(classifyError(e as Error)))
                         .finally(() => setBusyKey(null));
                     }}
@@ -586,16 +609,18 @@ export function EnvWorkspace() {
   );
 }
 
-const POPUP_KINDS: { key: string; label: string; desc?: string }[] = [
-  { key: "agent_run", label: "Agent 运行", desc: "自动打开时不抢占前台窗口焦点" },
-  { key: "release", label: "一键发版" },
-  { key: "clean", label: "空间回收清理" },
-  { key: "relocate", label: "目录无损迁移" },
-  { key: "deep_scan", label: "深入扫描" },
-  { key: "remote", label: "远程命令与配方" },
-  { key: "sync", label: "同步与恢复" },
-  { key: "service_log", label: "服务实时日志" },
-];
+function getPopupKinds(): { key: string; label: string; desc?: string }[] {
+  return [
+    { key: "agent_run", label: translate("settings.activityWin.popup.agent_run"), desc: translate("settings.activityWin.popup.agent_runDesc") },
+    { key: "release", label: translate("settings.activityWin.popup.release") },
+    { key: "clean", label: translate("settings.activityWin.popup.clean") },
+    { key: "relocate", label: translate("settings.activityWin.popup.relocate") },
+    { key: "deep_scan", label: translate("settings.activityWin.popup.deep_scan") },
+    { key: "remote", label: translate("settings.activityWin.popup.remote") },
+    { key: "sync", label: translate("settings.activityWin.popup.sync") },
+    { key: "service_log", label: translate("settings.activityWin.popup.service_log") },
+  ];
+}
 
 /**
  * 一级菜单「设置」工作区（ADR 0021 / 0033）：
@@ -605,15 +630,20 @@ export function SettingsWorkspace({
   appearance,
   themeMode,
   onThemeModeChange,
+  localePref,
+  onLocalePrefChange,
   onAppearanceChange,
   onWallpaperChange,
 }: {
   appearance: Appearance;
   themeMode: "light" | "dark" | "system";
   onThemeModeChange: (m: "light" | "dark" | "system") => void;
+  localePref?: LocalePref;
+  onLocalePrefChange?: (next: LocalePref) => void;
   onAppearanceChange: (patch: Partial<Appearance>) => void;
   onWallpaperChange: (file: File | null) => void;
 }) {
+  const { locale, t } = useI18n();
   const store = useBerthStore();
   const [syncRemoteInput, setSyncRemoteInput] = useState(store.sync?.sync.remote_url ?? "");
   const [syncPreview, setSyncPreview] = useState<SyncPreview | null>(null);
@@ -625,6 +655,35 @@ export function SettingsWorkspace({
   const [secretVal, setSecretVal] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [localError, setLocalError] = useState<StructuredUIError | null>(null);
+  const [updaterSnap, setUpdaterSnap] = useState<UpdaterSnapshot | null>(null);
+  const [macPerms, setMacPerms] = useState<MacPermissionsSnapshot | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const off = onDesktopEvent<UpdaterSnapshot>("updater:state", (next) => {
+      if (active && next) setUpdaterSnap(next);
+    });
+    if (typeof berthApi.getUpdaterSnapshot === "function") {
+      void berthApi
+        .getUpdaterSnapshot()
+        .then((res) => {
+          if (active && res) setUpdaterSnap(res);
+        })
+        .catch(() => undefined);
+    }
+    if (typeof berthApi.getMacPermissions === "function") {
+      void berthApi
+        .getMacPermissions()
+        .then((res) => {
+          if (active && res) setMacPerms(res);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+      off();
+    };
+  }, []);
   const [wtRootDraft, setWtRootDraft] = useState(store.sync?.worktree?.root_dir ?? "");
   const [wtCopyDraft, setWtCopyDraft] = useState((store.sync?.worktree?.copy_files ?? [".env", ".env.local", ".env.*.local"]).join(", "));
   const [wtStrideDraft, setWtStrideDraft] = useState(String(store.sync?.worktree?.port_stride ?? 100));
@@ -649,7 +708,7 @@ export function SettingsWorkspace({
     try {
       await berthApi.saveActivityPolicy({ ...policy, ...patch });
       await store.refreshSync(false);
-      store.showToast("已保存窗口与活动设置");
+      store.showToast(t("settings.activityWin.toastSaved"));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     }
@@ -665,6 +724,8 @@ export function SettingsWorkspace({
           appearance={appearance}
           themeMode={themeMode}
           onThemeModeChange={onThemeModeChange}
+          localePref={localePref}
+          onLocalePrefChange={onLocalePrefChange}
           onChange={onAppearanceChange}
           onWallpaper={onWallpaperChange}
         />
@@ -681,13 +742,13 @@ export function SettingsWorkspace({
 
       {store.settingsTab === "activity_win" ? (
         <>
-          <SurfacePanel title="按操作类型设置自动开窗策略" flush>
-            {POPUP_KINDS.map((item) => {
+          <SurfacePanel title={t("settings.activityWin.popupPanel")} flush>
+            {getPopupKinds().map((item) => {
               const cur = (policy.popup_by_kind?.[item.key] as "merged" | "separate" | "record") || "merged";
               return (
                 <SettingRow key={item.key} title={item.label} description={item.desc}>
                   <SegmentedPicker
-                    ariaLabel={`${item.label}弹窗策略`}
+                    ariaLabel={t("settings.activityWin.popupPolicyAria", { label: item.label })}
                     value={cur}
                     onChange={(mode) => {
                       void updatePolicy({
@@ -695,9 +756,9 @@ export function SettingsWorkspace({
                       });
                     }}
                     options={[
-                      { value: "merged", label: "合并到活动窗口" },
-                      { value: "separate", label: "独立窗口" },
-                      { value: "record", label: "仅记录" },
+                      { value: "merged", label: t("settings.activityWin.modeMerged") },
+                      { value: "separate", label: t("settings.activityWin.modeSeparate") },
+                      { value: "record", label: t("settings.activityWin.modeRecord") },
                     ]}
                   />
                 </SettingRow>
@@ -705,35 +766,35 @@ export function SettingsWorkspace({
             })}
           </SurfacePanel>
 
-          <SurfacePanel title="窗口行为" flush>
-            <SettingRow title="关闭主窗口时">
+          <SurfacePanel title={t("settings.activityWin.behaviorPanel")} flush>
+            <SettingRow title={t("settings.activityWin.closeRow")}>
               <SegmentedPicker
-                ariaLabel="关闭主窗口行为"
+                ariaLabel={t("settings.activityWin.closeAria")}
                 value={(policy.close_behavior as "tray" | "quit") || "tray"}
                 onChange={(close_behavior) => void updatePolicy({ close_behavior })}
                 options={[
-                  { value: "tray", label: "隐藏到托盘" },
-                  { value: "quit", label: "退出" },
+                  { value: "tray", label: t("settings.activityWin.closeTray") },
+                  { value: "quit", label: t("settings.activityWin.closeQuit") },
                 ]}
               />
             </SettingRow>
-            <SettingRow title="工具窗口默认置顶" description="实时日志、迷你任务管理器与独立任务窗口">
+            <SettingRow title={t("settings.activityWin.pinTools")} description={t("settings.activityWin.pinToolsDesc")}>
               <Switch
-                label="工具窗口默认置顶"
+                label={t("settings.activityWin.pinTools")}
                 checked={policy.pin_tool_windows}
                 onChange={(pin_tool_windows) => void updatePolicy({ pin_tool_windows })}
               />
             </SettingRow>
-            <SettingRow title="记住每种窗口的大小和位置">
+            <SettingRow title={t("settings.activityWin.rememberGeometry")}>
               <Switch
-                label="记住每种窗口的大小和位置"
+                label={t("settings.activityWin.rememberGeometry")}
                 checked={policy.remember_geometry}
                 onChange={(remember_geometry) => void updatePolicy({ remember_geometry })}
               />
             </SettingRow>
-            <SettingRow title="中键点击在新窗口打开" description="项目卡、主机卡与日志按钮">
+            <SettingRow title={t("settings.activityWin.middleClickNewWin")} description={t("settings.activityWin.middleClickNewWinDesc")}>
               <Switch
-                label="中键点击在新窗口打开"
+                label={t("settings.activityWin.middleClickNewWin")}
                 checked={policy.middle_click_new_window}
                 onChange={(middle_click_new_window) => void updatePolicy({ middle_click_new_window })}
               />
@@ -744,27 +805,37 @@ export function SettingsWorkspace({
 
       {store.settingsTab === "sync" ? (
         <>
-          <SurfacePanel title="跨设备配置同步" flush>
+          <SurfacePanel title={t("settings.sync.panel")} flush>
             <SettingRow
-              title="同步仓库"
+              title={t("settings.sync.repoRow")}
               description={
-                store.sync?.sync.remote_url ? <CopyPill value={store.sync.sync.remote_url} /> : "尚未绑定远端私有同步仓库"
+                store.sync?.sync.remote_url ? <CopyPill value={store.sync.sync.remote_url} /> : t("settings.sync.repoUnbound")
               }
             >
               {store.sync?.sync.initialized ? (
                 <>
                   <StatusBadge
                     tone={store.sync.sync.behind > 0 ? "warn" : "ok"}
-                    label={`领先 ${store.sync.sync.ahead} · 落后 ${store.sync.sync.behind}`}
-                    tooltip={`远端分支：${store.sync.sync.branch || "main"}${store.sync.sync.remote_url ? ` · ${store.sync.sync.remote_url}` : ""}`}
+                    label={t("settings.sync.aheadBehind", {
+                      ahead: store.sync.sync.ahead,
+                      behind: store.sync.sync.behind,
+                    })}
+                    tooltip={
+                      store.sync.sync.remote_url
+                        ? t("settings.sync.branchUrlTip", {
+                            branch: store.sync.sync.branch || "main",
+                            url: store.sync.sync.remote_url,
+                          })
+                        : t("settings.sync.branchTip", { branch: store.sync.sync.branch || "main" })
+                    }
                   />
                   <ActionButton
                     size="sm"
                     variant="ghost"
                     title={
                       auth && auth.state !== "authorized"
-                        ? "当前未连接 GitHub 账号；若使用 HTTPS 私有仓请先前往「账号」页授权"
-                        : "拉取远端同步仓库提交并预览配置差异"
+                        ? t("settings.sync.needGitHubTip")
+                        : t("settings.sync.pullTip")
                     }
                     onClick={() => {
                       setLocalError(null);
@@ -774,15 +845,15 @@ export function SettingsWorkspace({
                         .catch((e) => setLocalError(classifyError(e as Error)));
                     }}
                   >
-                    拉取预览
+                    {t("settings.sync.pullPreviewBtn")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
                     variant="primary"
                     title={
                       auth && auth.state !== "authorized"
-                        ? "当前未连接 GitHub 账号；若使用 HTTPS 私有仓请先前往「账号」页授权"
-                        : "对比本机跨端层配置改动并推送到远端仓库"
+                        ? t("settings.sync.needGitHubTip")
+                        : t("settings.sync.pushTip")
                     }
                     onClick={() => {
                       setLocalError(null);
@@ -792,7 +863,7 @@ export function SettingsWorkspace({
                         .catch((e) => setLocalError(classifyError(e as Error)));
                     }}
                   >
-                    推送本机改动
+                    {t("settings.sync.pushBtn")}
                   </ActionButton>
                   {store.sync.sync.can_undo !== false || Boolean(syncPreview?.can_undo) ? (
                     <ActionButton
@@ -803,7 +874,7 @@ export function SettingsWorkspace({
                         setConfirmUndoPull(true);
                       }}
                     >
-                      撤销上次拉取
+                      {t("settings.sync.undoPullBtn")}
                     </ActionButton>
                   ) : null}
                 </>
@@ -811,7 +882,7 @@ export function SettingsWorkspace({
                 <div className="toolbar-row">
                   <TextField
                     type="text"
-                    aria-label="同步仓库名称"
+                    aria-label={t("settings.sync.repoInputAria")}
                     placeholder="owner/berth-state"
                     value={syncRemoteInput}
                     onChange={(e) => setSyncRemoteInput(e.target.value)}
@@ -823,8 +894,8 @@ export function SettingsWorkspace({
                     disabledReason={
                       !syncRemoteInput.trim()
                         ? auth?.state !== "authorized"
-                          ? "请先输入远端同步仓库（如 owner/berth-state），私有仓需在「账号」页授权 GitHub"
-                          : "请先输入远端私有同步仓库名称（如 owner/berth-state）"
+                          ? t("settings.sync.repoRequiredAuth")
+                          : t("settings.sync.repoRequired")
                         : undefined
                     }
                     onClick={() => {
@@ -832,11 +903,11 @@ export function SettingsWorkspace({
                       void berthApi
                         .syncInit(syncRemoteInput.trim())
                         .then(() => store.refreshSync(true))
-                        .then(() => store.showToast("已初始化同步仓库"))
+                        .then(() => store.showToast(t("settings.sync.toastInited")))
                         .catch((e) => setLocalError(classifyError(e as Error)));
                     }}
                   >
-                    绑定仓库
+                    {t("settings.sync.bindRepoBtn")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
@@ -844,11 +915,11 @@ export function SettingsWorkspace({
                     disabled
                     disabledReason={
                       auth?.state !== "authorized"
-                        ? "尚未初始化同步仓库，且未完成 GitHub 账号授权"
-                        : "尚未初始化同步仓库，请先绑定远端私有仓库"
+                        ? t("settings.sync.notInitedAuth")
+                        : t("settings.sync.notInited")
                     }
                   >
-                    拉取预览
+                    {t("settings.sync.pullPreviewBtn")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
@@ -856,20 +927,20 @@ export function SettingsWorkspace({
                     disabled
                     disabledReason={
                       auth?.state !== "authorized"
-                        ? "尚未初始化同步仓库，且未完成 GitHub 账号授权"
-                        : "尚未初始化同步仓库，请先绑定远端私有仓库"
+                        ? t("settings.sync.notInitedAuth")
+                        : t("settings.sync.notInited")
                     }
                   >
-                    推送本机改动
+                    {t("settings.sync.pushBtn")}
                   </ActionButton>
                 </div>
               )}
             </SettingRow>
             {syncPreview ? (
-              <div className="sunken-groove" aria-label="同步变更明细">
+              <div className="sunken-groove" aria-label={t("settings.sync.changesAria")}>
                 {syncPreview.changes.length === 0 ? (
                   <div className="groove-row">
-                    <span className="collection-note">远端与本机无差异</span>
+                    <span className="collection-note">{t("settings.sync.noChanges")}</span>
                   </div>
                 ) : (
                   syncPreview.changes.map((ch) => (
@@ -877,7 +948,13 @@ export function SettingsWorkspace({
                       <PathChip path={ch.path} maxChars={56} />
                       <StatusBadge
                         tone={ch.kind === "deleted" ? "danger" : ch.kind === "added" ? "ok" : "info"}
-                        label={ch.kind === "added" ? "新增" : ch.kind === "deleted" ? "删除" : "修改"}
+                        label={
+                          ch.kind === "added"
+                            ? t("settings.sync.changeAdded")
+                            : ch.kind === "deleted"
+                              ? t("settings.sync.changeDeleted")
+                              : t("settings.sync.changeModified")
+                        }
                       />
                     </div>
                   ))
@@ -889,10 +966,13 @@ export function SettingsWorkspace({
               danger={false}
               message={
                 syncPreview
-                  ? `预览完成：共 ${syncPreview.changes.length} 个配置文件变更，摘要 ${syncPreview.digest.slice(0, 10)}`
+                  ? t("settings.sync.previewMsg", {
+                      count: syncPreview.changes.length,
+                      digest: syncPreview.digest.slice(0, 10),
+                    })
                   : ""
               }
-              confirmLabel={syncPreview?.direction === "pull" ? "确认拉取合并" : "确认推送远端"}
+              confirmLabel={syncPreview?.direction === "pull" ? t("settings.sync.confirmPull") : t("settings.sync.confirmPush")}
               onConfirm={() => {
                 if (!syncPreview) return;
                 const d: SyncDirection = syncPreview.direction;
@@ -911,10 +991,10 @@ export function SettingsWorkspace({
             <ConfirmDialog
               open={confirmUndoPull}
               danger
-              title="撤销上次拉取"
-              items={store.sync?.sync.branch ? [`同步分支：${store.sync.sync.branch}`] : []}
-              consequence="将同步仓库回退到上次拉取合并前的提交记录，并重新加载本机配置。"
-              confirmLabel="确认撤销"
+              title={t("settings.sync.undoPullBtn")}
+              items={store.sync?.sync.branch ? [t("settings.sync.undoDialogBranch", { branch: store.sync.sync.branch })] : []}
+              consequence={t("settings.sync.undoDialogConsequence")}
+              confirmLabel={t("settings.sync.confirmUndo")}
               busy={busyUndoPull}
               error={undoPullError}
               onCancel={() => {
@@ -930,21 +1010,21 @@ export function SettingsWorkspace({
                     setConfirmUndoPull(false);
                     setSyncPreview(null);
                     await store.refreshSync(true);
-                    store.showToast("已撤销上次同步拉取");
+                    store.showToast(t("settings.sync.toastUndone"));
                   })
                   .catch((err) => setUndoPullError(classifyError(err as Error)))
                   .finally(() => setBusyUndoPull(false));
               }}
             />
-            <SettingRow title="GitHub 授权与钥匙串密钥">
+            <SettingRow title={t("settings.sync.authKeyringRow")}>
               <ActionButton size="sm" variant="ghost" onClick={() => store.setSettingsTab("accounts")}>
-                前往账号页 →
+                {t("settings.sync.goAccountsBtn")}
               </ActionButton>
             </SettingRow>
           </SurfacePanel>
 
           <SurfacePanel
-            title="新设备一键恢复流水线"
+            title={t("settings.sync.restorePanel")}
             actions={
               <ActionButton
                 size="sm"
@@ -960,7 +1040,7 @@ export function SettingsWorkspace({
                     .finally(() => setBusyKey(null));
                 }}
               >
-                执行恢复
+                {t("settings.sync.runRestoreBtn")}
               </ActionButton>
             }
             flush
@@ -984,22 +1064,22 @@ export function SettingsWorkspace({
 
       {store.settingsTab === "accounts" ? (
         <>
-          <SurfacePanel title="平台账号与源认证" flush>
+          <SurfacePanel title={t("settings.accounts.panel")} flush>
             <SettingRow
               title="GitHub"
               description={
                 auth?.state === "authorized"
-                  ? `已连接 @${auth.username ?? ""}`
-                  : "用于配置同步、私有仓克隆与远端仓库管理"
+                  ? t("settings.accounts.githubConnectedDesc", { username: auth.username ?? "" })
+                  : t("settings.accounts.githubUnboundDesc")
               }
             >
               {auth?.state === "authorized" ? (
                 <StatusBadge
                   tone="ok"
-                  label={`已连接${auth.has_delete_scope ? " · 含删除权限" : ""}`}
+                  label={auth.has_delete_scope ? t("settings.accounts.connectedWithDelete") : t("settings.accounts.connected")}
                 />
               ) : (
-                <TagPill tone="muted" label="未授权" />
+                <TagPill tone="muted" label={t("settings.accounts.unauthorized")} />
               )}
               {auth?.has_delete_scope ? (
                 <ActionButton
@@ -1012,27 +1092,27 @@ export function SettingsWorkspace({
                     void berthApi
                       .revokeGitHubDeleteScope()
                       .then(() => store.refreshGitHubAuth())
-                      .then(() => store.showToast("已收回 GitHub 远端删除权限"))
+                      .then(() => store.showToast(t("settings.accounts.toastRevokedDelete")))
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  收回删除权限
+                  {t("settings.accounts.revokeDeleteBtn")}
                 </ActionButton>
               ) : null}
             </SettingRow>
             <GitHubDeviceAuth
               purpose="login"
               session={auth?.device_flow}
-              idleText={auth?.state === "authorized" ? "需要换账号或令牌失效时，可以重新获取授权码" : "尚未授权，获取授权码后在浏览器完成登录"}
-              startLabel={auth?.state === "authorized" ? "重新授权" : "获取授权码"}
+              idleText={auth?.state === "authorized" ? t("settings.accounts.reauthIdle") : t("settings.accounts.unauthIdle")}
+              startLabel={auth?.state === "authorized" ? t("settings.accounts.reauthBtn") : t("settings.accounts.authBtn")}
               onStart={() => store.startGitHubDeviceAuth("login")}
               onCancel={store.cancelGitHubDeviceAuth}
             />
           </SurfacePanel>
 
           <SurfacePanel
-            title="系统钥匙串凭据"
+            title={t("settings.accounts.keyringPanel")}
             actions={
               <ActionButton
                 size="sm"
@@ -1040,7 +1120,7 @@ export function SettingsWorkspace({
                 expanded={secretOpen}
                 onClick={() => setSecretOpen((v) => !v)}
               >
-                {secretOpen ? "收起" : "+ 存入凭据"}
+                {secretOpen ? t("settings.common.collapse") : t("settings.accounts.addSecretBtn")}
               </ActionButton>
             }
             flush
@@ -1049,16 +1129,16 @@ export function SettingsWorkspace({
               <div style={{ padding: "var(--space-3)" }} className="toolbar-row">
                 <TextField
                   type="text"
-                  aria-label="密钥引用名称"
-                  placeholder="密钥引用名（如 ssh:prod-web 或 token:openai）"
+                  aria-label={t("settings.accounts.secretNameAria")}
+                  placeholder={t("settings.accounts.secretNamePlaceholder")}
                   value={secretName}
                   onChange={(e) => setSecretName(e.target.value)}
                   style={{ flex: 1 }}
                 />
                 <TextField
                   type="password"
-                  aria-label="密钥内容"
-                  placeholder="密钥或密码值"
+                  aria-label={t("settings.accounts.secretValAria")}
+                  placeholder={t("settings.accounts.secretValPlaceholder")}
                   value={secretVal}
                   onChange={(e) => setSecretVal(e.target.value)}
                   style={{ flex: 1 }}
@@ -1068,7 +1148,13 @@ export function SettingsWorkspace({
                   variant="primary"
                   busy={busyKey === "saveSecret"}
                   disabled={!secretName.trim() || !secretVal}
-                  disabledReason={!secretName.trim() ? "请填写密钥引用名称" : !secretVal ? "请填写密钥或密码内容" : undefined}
+                  disabledReason={
+                    !secretName.trim()
+                      ? t("settings.accounts.secretNameRequired")
+                      : !secretVal
+                        ? t("settings.accounts.secretValRequired")
+                        : undefined
+                  }
                   onClick={() => {
                     setBusyKey("saveSecret");
                     setLocalError(null);
@@ -1078,14 +1164,14 @@ export function SettingsWorkspace({
                         setSecretName("");
                         setSecretVal("");
                         setSecretOpen(false);
-                        store.showToast("已安全存入系统钥匙串");
+                        store.showToast(t("settings.accounts.toastSecretSaved"));
                         return store.refreshSync(true);
                       })
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  存入钥匙串
+                  {t("settings.accounts.saveSecretBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -1096,20 +1182,25 @@ export function SettingsWorkspace({
                     setSecretVal("");
                   }}
                 >
-                  取消
+                  {t("settings.common.cancel")}
                 </ActionButton>
               </div>
             </InlineCollapse>
             {(store.sync?.sync.secrets ?? []).length === 0 && !secretOpen ? (
-              <EmptyState summary="尚未登记系统钥匙串凭据" />
+              <EmptyState summary={t("settings.accounts.noSecrets")} />
             ) : (
               (store.sync?.sync.secrets ?? []).map((sec) => (
                 <SettingRow
                   key={sec.secret_name}
                   title={<CopyPill value={sec.secret_name} />}
-                  description={`引用方：${sec.used_by.join(", ") || "手动登记"}`}
+                  description={t("settings.accounts.secretUsedBy", {
+                    usedBy: sec.used_by.join(", ") || t("settings.accounts.manualEntry"),
+                  })}
                 >
-                  <StatusBadge tone={sec.present ? "ok" : "warn"} label={sec.present ? "钥匙串已就绪" : "本机待补填"} />
+                  <StatusBadge
+                    tone={sec.present ? "ok" : "warn"}
+                    label={sec.present ? t("settings.accounts.secretReady") : t("settings.accounts.secretMissing")}
+                  />
                 </SettingRow>
               ))
             )}
@@ -1119,10 +1210,305 @@ export function SettingsWorkspace({
 
       {store.settingsTab === "startup" ? (
         <div className="workspace-stack">
-          <SurfacePanel title="启动与本机数据" flush>
-            <SettingRow title="开机自动启动 Berth" description="登录后静默驻留托盘">
+          <SurfacePanel title={t("updater.settings.panelTitle")} flush>
+            <SettingRow
+              title={t("updater.settings.versionRow")}
+              description={t("updater.settings.versionDesc", {
+                repo: updaterSnap?.repository || "shusTeam/berth",
+                channel: updaterSnap?.effective_channel === "rc" ? t("updater.badge.rc") : t("updater.badge.stable"),
+                verify: updaterSnap?.has_public_key ? t("updater.badge.signed") : t("updater.badge.digest"),
+              })}
+            >
+              <span className="slot-role-pill tabular-nums">
+                v{(updaterSnap?.current_version || "0.1.0-dev").replace(/^v/i, "")}
+              </span>
+              {updaterSnap?.commit && updaterSnap.commit !== "dev" ? (
+                <TagPill tone="muted" label={updaterSnap.commit.slice(0, 8)} />
+              ) : null}
+              {updaterSnap?.platform ? (
+                <TagPill tone="muted" label={`${updaterSnap.platform}/${updaterSnap.arch}`} />
+              ) : null}
+            </SettingRow>
+            <SettingRow title={t("updater.settings.channelRow")} hint={t("updater.settings.channelHint")}>
+              <SegmentedPicker<UpdaterChannel>
+                ariaLabel={t("updater.settings.channelRow")}
+                value={updaterSnap?.prefs.channel ?? "auto"}
+                onChange={(channel) => {
+                  const base = updaterSnap?.prefs ?? { channel: "auto", auto_check: true };
+                  setBusyKey("updaterPrefs");
+                  setLocalError(null);
+                  void berthApi
+                    .setUpdaterPrefs({ ...base, channel })
+                    .then((next) => {
+                      setUpdaterSnap(next);
+                      store.showToast(t("updater.toast.prefsSaved"));
+                    })
+                    .catch((e) => setLocalError(classifyError(e as Error)))
+                    .finally(() => setBusyKey(null));
+                }}
+                options={[
+                  { value: "auto", label: t("updater.channel.auto") },
+                  { value: "stable", label: t("updater.channel.stable") },
+                  { value: "rc", label: t("updater.channel.rc") },
+                ]}
+              />
+            </SettingRow>
+            <SettingRow title={t("updater.settings.autoCheckRow")} description={t("updater.settings.autoCheckDesc")}>
               <Switch
-                label="开机自动启动 Berth"
+                label={t("updater.settings.autoCheckRow")}
+                checked={updaterSnap ? updaterSnap.prefs.auto_check : true}
+                disabled={busyKey === "updaterPrefs"}
+                onChange={(auto_check) => {
+                  const base = updaterSnap?.prefs ?? { channel: "auto", auto_check: true };
+                  setBusyKey("updaterPrefs");
+                  setLocalError(null);
+                  void berthApi
+                    .setUpdaterPrefs({ ...base, auto_check })
+                    .then((next) => {
+                      setUpdaterSnap(next);
+                      store.showToast(t("updater.toast.prefsSaved"));
+                    })
+                    .catch((e) => setLocalError(classifyError(e as Error)))
+                    .finally(() => setBusyKey(null));
+                }}
+              />
+            </SettingRow>
+            {updaterSnap?.prefs.skipped_version ? (
+              <SettingRow
+                title={t("updater.settings.skippedRow")}
+                description={t("updater.settings.skippedDesc", { version: `v${updaterSnap.prefs.skipped_version.replace(/^v/i, "")}` })}
+              >
+                <ActionButton
+                  size="sm"
+                  busy={busyKey === "clearSkip"}
+                  onClick={() => {
+                    setBusyKey("clearSkip");
+                    setLocalError(null);
+                    void berthApi
+                      .clearSkippedUpdateVersion()
+                      .then((next) => {
+                        setUpdaterSnap(next);
+                        store.showToast(t("updater.toast.clearedSkip"));
+                      })
+                      .catch((e) => setLocalError(classifyError(e as Error)))
+                      .finally(() => setBusyKey(null));
+                  }}
+                >
+                  {t("updater.action.restoreSkipped")}
+                </ActionButton>
+              </SettingRow>
+            ) : null}
+            <SettingRow
+              title={t("updater.settings.checkRow")}
+              description={t("updater.settings.checkDesc", {
+                time: updaterSnap?.prefs.last_checked_at
+                  ? new Intl.DateTimeFormat(locale === "en-US" ? "en-US" : "zh-CN", {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }).format(new Date(updaterSnap.prefs.last_checked_at))
+                  : t("updater.lastCheckedNever"),
+              })}
+            >
+              <ActionButton
+                size="sm"
+                icon="external"
+                variant="ghost"
+                onClick={() => {
+                  const url = `https://github.com/${updaterSnap?.repository || "shusTeam/berth"}/releases`;
+                  void berthApi.openExternalURL(url).catch((e) => setLocalError(classifyError(e as Error)));
+                }}
+              >
+                {t("updater.settings.releasesBtn")}
+              </ActionButton>
+              <ActionButton
+                size="sm"
+                variant="primary"
+                busy={busyKey === "checkUpdate" || updaterSnap?.state === "checking"}
+                onClick={() => {
+                  setBusyKey("checkUpdate");
+                  setLocalError(null);
+                  void berthApi
+                    .checkAppUpdate(true)
+                    .then((next) => setUpdaterSnap(next))
+                    .catch((e) => setLocalError(classifyError(e as Error)))
+                    .finally(() => setBusyKey(null));
+                }}
+              >
+                {updaterSnap?.state === "available" || updaterSnap?.state === "ready"
+                  ? t("updater.action.openWindow")
+                  : t("updater.settings.checkBtn")}
+              </ActionButton>
+            </SettingRow>
+            {updaterSnap?.mac_cli.supported ? (
+              <SettingRow
+                title={t("updater.settings.macCliRow")}
+                description={
+                  updaterSnap.mac_cli.installed
+                    ? t("updater.settings.macCliInstalled", {
+                        path: updaterSnap.mac_cli.path || "",
+                        target: updaterSnap.mac_cli.target || "",
+                      })
+                    : t("updater.settings.macCliMissing", {
+                        candidate: updaterSnap.mac_cli.candidate || "/usr/local/bin/berth",
+                      })
+                }
+              >
+                <ActionButton
+                  size="sm"
+                  busy={busyKey === "installMacCli"}
+                  onClick={() => {
+                    setBusyKey("installMacCli");
+                    setLocalError(null);
+                    void berthApi
+                      .installMacCLISymlink()
+                      .then((cli) => {
+                        setUpdaterSnap((cur) => (cur ? { ...cur, mac_cli: cli } : cur));
+                        store.showToast(t("updater.settings.macCliSuccess", { path: cli.path || cli.candidate || "" }));
+                      })
+                      .catch((e) => setLocalError(classifyError(e as Error)))
+                      .finally(() => setBusyKey(null));
+                  }}
+                >
+                  {updaterSnap.mac_cli.installed
+                    ? t("updater.settings.macCliReinstallBtn")
+                    : t("updater.settings.macCliBtn")}
+                </ActionButton>
+              </SettingRow>
+            ) : null}
+          </SurfacePanel>
+
+          {macPerms?.supported ? (
+            <SurfacePanel
+              title={t("updater.macPerms.panelTitle")}
+              actions={
+                <ActionButton
+                  size="sm"
+                  icon="refresh"
+                  busy={busyKey === "refreshMacPerms"}
+                  onClick={() => {
+                    setBusyKey("refreshMacPerms");
+                    setLocalError(null);
+                    void berthApi
+                      .getMacPermissions()
+                      .then((res) => {
+                        if (res) setMacPerms(res);
+                      })
+                      .catch((e) => setLocalError(classifyError(e as Error)))
+                      .finally(() => setBusyKey(null));
+                  }}
+                >
+                  {t("updater.macPerms.refreshBtn")}
+                </ActionButton>
+              }
+              flush
+            >
+              <SettingRow
+                title={t("updater.macPerms.fdaTitle")}
+                description={t("updater.macPerms.fdaDesc")}
+              >
+                <StatusBadge
+                  tone={macPerms.full_disk_access ? "ok" : "warn"}
+                  label={macPerms.full_disk_access ? t("updater.macPerms.statusGranted") : t("updater.macPerms.statusMissing")}
+                />
+                <ActionButton
+                  size="sm"
+                  icon="external"
+                  variant={macPerms.full_disk_access ? "ghost" : "primary"}
+                  onClick={() => {
+                    setLocalError(null);
+                    void berthApi.openMacSystemSettings("all_files").catch((e) => setLocalError(classifyError(e as Error)));
+                  }}
+                >
+                  {t("updater.macPerms.openSettingsBtn")}
+                </ActionButton>
+              </SettingRow>
+              <SettingRow
+                title={t("updater.macPerms.filesTitle")}
+                description={t("updater.macPerms.filesDesc")}
+              >
+                <StatusBadge tone="neutral" label={t("updater.macPerms.statusOnDemand")} />
+                <ActionButton
+                  size="sm"
+                  icon="external"
+                  variant="ghost"
+                  onClick={() => {
+                    setLocalError(null);
+                    void berthApi.openMacSystemSettings("files_and_folders").catch((e) => setLocalError(classifyError(e as Error)));
+                  }}
+                >
+                  {t("updater.macPerms.openSettingsBtn")}
+                </ActionButton>
+              </SettingRow>
+              <SettingRow
+                title={t("updater.macPerms.localNetTitle")}
+                description={t("updater.macPerms.localNetDesc")}
+              >
+                <StatusBadge tone="neutral" label={t("updater.macPerms.statusOnDemand")} />
+                <ActionButton
+                  size="sm"
+                  icon="external"
+                  variant="ghost"
+                  onClick={() => {
+                    setLocalError(null);
+                    void berthApi.openMacSystemSettings("local_network").catch((e) => setLocalError(classifyError(e as Error)));
+                  }}
+                >
+                  {t("updater.macPerms.openSettingsBtn")}
+                </ActionButton>
+              </SettingRow>
+              <SettingRow
+                title={t("updater.macPerms.loginTitle")}
+                description={t("updater.macPerms.loginDesc")}
+              >
+                <StatusBadge
+                  tone={macPerms.login_item_enabled ? "ok" : "neutral"}
+                  label={macPerms.login_item_enabled ? t("updater.macPerms.statusEnabled") : t("updater.macPerms.statusDisabled")}
+                />
+                <ActionButton
+                  size="sm"
+                  icon="external"
+                  variant="ghost"
+                  onClick={() => {
+                    setLocalError(null);
+                    void berthApi.openMacSystemSettings("login_items").catch((e) => setLocalError(classifyError(e as Error)));
+                  }}
+                >
+                  {t("updater.macPerms.openSettingsBtn")}
+                </ActionButton>
+              </SettingRow>
+              <SettingRow
+                title={t("updater.macPerms.locationTitle")}
+                description={
+                  macPerms.install_ready
+                    ? macPerms.app_bundle_path
+                      ? t("updater.macPerms.locationReady", { path: macPerms.app_bundle_path })
+                      : t("updater.macPerms.locationReadyFallback")
+                    : (macPerms.items?.find((it) => it.key === "app_location")?.detail || t("updater.preflight.blockedFallback"))
+                }
+              >
+                <StatusBadge
+                  tone={macPerms.install_ready ? "ok" : "warn"}
+                  label={macPerms.install_ready ? t("updater.macPerms.statusGranted") : t("updater.macPerms.statusBlocked")}
+                />
+                <ActionButton
+                  size="sm"
+                  icon="external"
+                  variant={macPerms.install_ready ? "ghost" : "primary"}
+                  onClick={() => {
+                    setLocalError(null);
+                    void berthApi.openMacSystemSettings("security").catch((e) => setLocalError(classifyError(e as Error)));
+                  }}
+                >
+                  {t("updater.macPerms.openSettingsBtn")}
+                </ActionButton>
+              </SettingRow>
+            </SurfacePanel>
+          ) : null}
+
+          <SurfacePanel title={t("settings.startup.localDataPanel")} flush>
+            <SettingRow title={t("settings.startup.autostartRow")} description={t("settings.startup.autostartDesc")}>
+              <Switch
+                label={t("settings.startup.autostartRow")}
                 checked={Boolean(store.autostart)}
                 onChange={(next) => {
                   setLocalError(null);
@@ -1130,15 +1516,15 @@ export function SettingsWorkspace({
                     .saveAutostart(next)
                     .then(() => {
                       store.setAutostartState(next);
-                      store.showToast("已更新开机启动设置");
+                      store.showToast(t("settings.startup.toastAutostartSaved"));
                     })
                     .catch((e) => setLocalError(classifyError(e as Error)));
                 }}
               />
             </SettingRow>
             <SettingRow
-              title="配置与同步目录"
-              description={store.sync?.sync.sync_dir ? <PathChip path={store.sync.sync.sync_dir} /> : "默认本机数据目录"}
+              title={t("settings.startup.syncDirRow")}
+              description={store.sync?.sync.sync_dir ? <PathChip path={store.sync.sync.sync_dir} /> : t("settings.startup.defaultDataDir")}
             >
               {store.sync?.sync.sync_dir ? (
                 <ActionButton
@@ -1151,11 +1537,11 @@ export function SettingsWorkspace({
                       .catch((e) => setLocalError(classifyError(e as Error)));
                   }}
                 >
-                  打开目录
+                  {t("settings.startup.openDirBtn")}
                 </ActionButton>
               ) : null}
             </SettingRow>
-            <SettingRow title="配置热重载与校验" description="重新扫描配置文件与本地插件并立即生效">
+            <SettingRow title={t("settings.startup.reloadRow")} description={t("settings.startup.reloadDesc")}>
               <ActionButton
                 size="sm"
                 variant="secondary"
@@ -1169,9 +1555,9 @@ export function SettingsWorkspace({
                     .then((diags) =>
                       Promise.all([store.refreshSync(true), store.refreshFleet(true)]).then(() => {
                         if (diags.length > 0) {
-                          store.showToast(`已重载配置，发现 ${diags.length} 条诊断`);
+                          store.showToast(t("settings.startup.toastReloadDiags", { count: diags.length }));
                         } else {
-                          store.showToast("已重新加载全部配置，校验通过");
+                          store.showToast(t("settings.startup.toastReloadOk"));
                         }
                       }),
                     )
@@ -1179,10 +1565,10 @@ export function SettingsWorkspace({
                     .finally(() => setBusyKey(null));
                 }}
               >
-                重新加载配置
+                {t("settings.startup.reloadBtn")}
               </ActionButton>
             </SettingRow>
-            <SettingRow title="配置校验 Schema">
+            <SettingRow title={t("settings.startup.schemaRow")}>
               <ActionButton
                 size="sm"
                 variant="ghost"
@@ -1191,11 +1577,11 @@ export function SettingsWorkspace({
                   void berthApi
                     .exportSchema("rules")
                     .then((s) => navigator.clipboard.writeText(s))
-                    .then(() => store.showToast("已复制规则 Schema 到剪贴板"))
+                    .then(() => store.showToast(t("settings.startup.toastRulesSchemaCopied")))
                     .catch((e) => setLocalError(classifyError(e as Error)));
                 }}
               >
-                复制规则 Schema
+                {t("settings.startup.copyRulesSchema")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -1205,64 +1591,64 @@ export function SettingsWorkspace({
                   void berthApi
                     .exportSchema("project")
                     .then((s) => navigator.clipboard.writeText(s))
-                    .then(() => store.showToast("已复制项目 Schema 到剪贴板"))
+                    .then(() => store.showToast(t("settings.startup.toastProjectSchemaCopied")))
                     .catch((e) => setLocalError(classifyError(e as Error)));
                 }}
               >
-                复制项目 Schema
+                {t("settings.startup.copyProjectSchema")}
               </ActionButton>
             </SettingRow>
           </SurfacePanel>
 
-          <SurfacePanel title="受管 Worktree 与 GitHub 偏好" flush>
-            <SettingRow title="启用受管 Worktree 纳管" description="默认收纳到同盘 .berth-worktrees/<project>/<slug>">
+          <SurfacePanel title={t("settings.startup.wtGithubPanel")} flush>
+            <SettingRow title={t("settings.startup.wtEnabledRow")} description={t("settings.startup.wtEnabledDesc")}>
               <Switch
-                label="启用受管 Worktree 纳管"
+                label={t("settings.startup.wtEnabledRow")}
                 checked={store.sync?.worktree?.enabled ?? true}
                 onChange={(next) => {
                   setLocalError(null);
                   void berthApi
                     .saveWorktreePolicy({ ...(store.sync?.worktree ?? {}), enabled: next })
                     .then(() => store.refreshSync(true))
-                    .then(() => store.showToast("已保存 Worktree 开关"))
+                    .then(() => store.showToast(t("settings.startup.toastWtToggle")))
                     .catch((e) => setLocalError(classifyError(e as Error)));
                 }}
               />
             </SettingRow>
-            <SettingRow title="检测并提示野 Worktree" description="标记 Agent 在受管目录外创建的未纳管工作树">
+            <SettingRow title={t("settings.startup.wtDetectRow")} description={t("settings.startup.wtDetectDesc")}>
               <Switch
-                label="检测并提示野 Worktree"
+                label={t("settings.startup.wtDetectRow")}
                 checked={store.sync?.worktree?.detect_unmanaged ?? true}
                 onChange={(next) => {
                   setLocalError(null);
                   void berthApi
                     .saveWorktreePolicy({ ...(store.sync?.worktree ?? {}), detect_unmanaged: next })
                     .then(() => store.refreshSync(true))
-                    .then(() => store.showToast("已更新野 Worktree 检测开关"))
+                    .then(() => store.showToast(t("settings.startup.toastWtDetect")))
                     .catch((e) => setLocalError(classifyError(e as Error)));
                 }}
               />
             </SettingRow>
-            <SettingRow title="全局 Worktree 存放根（留空则同盘兄弟目录）" description="建议与项目位于同一 SSD 分区以启用同盘联接">
+            <SettingRow title={t("settings.startup.wtRootRow")} description={t("settings.startup.wtRootDesc")}>
               <DirectoryPicker
                 value={wtRootDraft}
                 onChange={setWtRootDraft}
-                placeholder="默认 <主目录父目录>/.berth-worktrees"
-                title="选择 Worktree 根目录"
+                placeholder={t("settings.startup.wtRootPlaceholder")}
+                title={t("settings.startup.wtRootTitle")}
               />
             </SettingRow>
-            <SettingRow title="默认继承复制文件（逗号分隔）" description="创建 Worktree 时自动从主工作区复制">
+            <SettingRow title={t("settings.startup.wtCopyRow")} description={t("settings.startup.wtCopyDesc")}>
               <TextField
-                aria-label="默认继承复制文件"
+                aria-label={t("settings.startup.wtCopyAria")}
                 value={wtCopyDraft}
                 onChange={(e) => setWtCopyDraft(e.target.value)}
                 placeholder=".env, .env.local, .env.*.local"
               />
             </SettingRow>
-            <SettingRow title="端口槽位步长" description="槽位 #N 自动叠加 N × 步长">
+            <SettingRow title={t("settings.startup.wtStrideRow")} description={t("settings.startup.wtStrideDesc")}>
               <div className="toolbar-row">
                 <TextField
-                  aria-label="端口槽位步长"
+                  aria-label={t("settings.startup.wtStrideRow")}
                   value={wtStrideDraft}
                   onChange={(e) => setWtStrideDraft(e.target.value)}
                   placeholder="100"
@@ -1288,27 +1674,27 @@ export function SettingsWorkspace({
                         port_stride: Number.isInteger(stride) && stride > 0 ? stride : 100,
                       })
                       .then(() => store.refreshSync(true))
-                      .then(() => store.showToast("已保存受管 Worktree 默认策略"))
+                      .then(() => store.showToast(t("settings.startup.toastWtPolicySaved")))
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  保存 Worktree 策略
+                  {t("settings.startup.saveWtPolicyBtn")}
                 </ActionButton>
               </div>
             </SettingRow>
-            <SettingRow title="GitHub 默认克隆父目录" description="在远端/星标仓库点「克隆」时自动填入">
+            <SettingRow title={t("settings.startup.ghCloneRootRow")} description={t("settings.startup.ghCloneRootDesc")}>
               <DirectoryPicker
                 value={ghCloneRootDraft}
                 onChange={setGhCloneRootDraft}
-                placeholder="选择默认克隆父目录…"
-                title="选择默认克隆父目录"
+                placeholder={t("settings.startup.ghCloneRootPlaceholder")}
+                title={t("settings.startup.ghCloneRootTitle")}
               />
             </SettingRow>
-            <SettingRow title="星标陈旧阈值（天）" description="超过该天数未更新的星标仓库归入「长期未更新」">
+            <SettingRow title={t("settings.startup.ghStaleDaysRow")} description={t("settings.startup.ghStaleDaysDesc")}>
               <div className="toolbar-row">
                 <TextField
-                  aria-label="星标陈旧阈值天数"
+                  aria-label={t("settings.startup.ghStaleDaysAria")}
                   value={ghStaleDaysDraft}
                   onChange={(e) => setGhStaleDaysDraft(e.target.value)}
                   placeholder="365"
@@ -1327,12 +1713,12 @@ export function SettingsWorkspace({
                         stale_days: Number.isInteger(days) && days > 0 ? days : 365,
                       })
                       .then(() => store.refreshSync(true))
-                      .then(() => store.showToast("已保存 GitHub 仓库偏好"))
+                      .then(() => store.showToast(t("settings.startup.toastGhPolicySaved")))
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  保存 GitHub 偏好
+                  {t("settings.startup.saveGhPolicyBtn")}
                 </ActionButton>
               </div>
             </SettingRow>

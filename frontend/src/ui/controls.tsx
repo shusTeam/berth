@@ -5,6 +5,7 @@ import { Select as BaseSelect } from "@base-ui/react/select";
 import { Slider as BaseSlider } from "@base-ui/react/slider";
 import { Switch as BaseSwitch } from "@base-ui/react/switch";
 import { berthApi } from "../api/client";
+import { useI18n } from "../i18n";
 import { MorphIcon, type IconName } from "./MorphIcon";
 import { MacSpinner, type BadgeTone } from "./primitives";
 import { Tooltip } from "./useTooltip";
@@ -148,12 +149,12 @@ export function Slider({ value, min, max, step = 1, label, unit = "", disabled, 
 }
 
 const CUSTOM_SWATCHES = [
-  { hex: "#2563eb", label: "深海蓝" },
-  { hex: "#4f46e5", label: "靛蓝" },
-  { hex: "#0d9488", label: "青松绿" },
-  { hex: "#189a58", label: "翡翠绿" },
-  { hex: "#cb6e08", label: "琥珀金" },
-  { hex: "#ce2c31", label: "朱砂红" },
+  { hex: "#2563eb", labelKey: "common.color.oceanBlue" as const },
+  { hex: "#4f46e5", labelKey: "common.color.indigo" as const },
+  { hex: "#0d9488", labelKey: "common.color.pineGreen" as const },
+  { hex: "#189a58", labelKey: "common.color.emerald" as const },
+  { hex: "#cb6e08", labelKey: "common.color.amberGold" as const },
+  { hex: "#ce2c31", labelKey: "common.color.vermilion" as const },
 ];
 
 /** 颜色选择器：预设色板 + 十六进制输入，替代浏览器原生 <input type="color">。 */
@@ -162,6 +163,7 @@ export function ColorSwatchPicker({ value, onChange, label }: {
   onChange: (hex: string) => void;
   label: string;
 }) {
+  const { t } = useI18n();
   const [hexDraft, setHexDraft] = useState(value || "");
   useEffect(() => {
     setHexDraft(value || "");
@@ -182,23 +184,26 @@ export function ColorSwatchPicker({ value, onChange, label }: {
   return (
     <div className="color-picker-row" role="group" aria-label={label}>
       <div className="toolbar-row">
-        {CUSTOM_SWATCHES.map((sw) => (
-          <Tooltip key={sw.hex} label={sw.label}>
-            <button
-              type="button"
-              className="accent-swatch ctrl-focus"
-              aria-label={sw.label}
-              data-selected={value.toLowerCase() === sw.hex ? "true" : "false"}
-              style={{ background: sw.hex }}
-              onClick={() => onChange(sw.hex)}
-            />
-          </Tooltip>
-        ))}
+        {CUSTOM_SWATCHES.map((sw) => {
+          const swatchLabel = t(sw.labelKey);
+          return (
+            <Tooltip key={sw.hex} label={swatchLabel}>
+              <button
+                type="button"
+                className="accent-swatch ctrl-focus"
+                aria-label={swatchLabel}
+                data-selected={value.toLowerCase() === sw.hex ? "true" : "false"}
+                style={{ background: sw.hex }}
+                onClick={() => onChange(sw.hex)}
+              />
+            </Tooltip>
+          );
+        })}
       </div>
       <TextField
         type="text"
         className="hex-input tabular-nums"
-        aria-label={`${label}十六进制色值`}
+        aria-label={t("common.color.hexLabel", { label })}
         placeholder="#2563eb"
         maxLength={7}
         value={hexDraft}
@@ -335,6 +340,7 @@ export function FoldCard({
   onDropFile?: (file: File) => void;
   children?: ReactNode;
 }) {
+  const { t } = useI18n();
   const [uncontrolledOpen, setUncontrolledOpen] = useState<boolean>(() => {
     if (storageKey && typeof localStorage !== "undefined") {
       const saved = localStorage.getItem(`berth.fold.${storageKey}`);
@@ -476,7 +482,7 @@ export function FoldCard({
             <button
               type="button"
               className="fold-card-chevron ctrl-focus"
-              aria-label={isOpen ? "收起卡片详情" : "展开卡片详情"}
+              aria-label={isOpen ? t("common.foldCard.collapse") : t("common.foldCard.expand")}
               aria-expanded={isOpen}
               onMouseEnter={() => setHeadHovered(true)}
               onMouseLeave={() => setHeadHovered(false)}
@@ -547,7 +553,7 @@ export function FilePicker({ label, accept, onPick, disabled }: {
 }
 
 /** 文件夹选择：调用 Wails 系统原生目录选择对话框，支持按钮模式或带路径输入的组合模式。 */
-export function DirectoryPicker({ label = "浏览目录", title, defaultDir, disabled, variant = "secondary", value, placeholder, onChange, onPick }: {
+export function DirectoryPicker({ label, title, defaultDir, disabled, variant = "secondary", value, placeholder, onChange, onPick }: {
   label?: string;
   title?: string;
   defaultDir?: string;
@@ -558,6 +564,8 @@ export function DirectoryPicker({ label = "浏览目录", title, defaultDir, dis
   onChange?: (dir: string) => void;
   onPick?: (dir: string) => void;
 }) {
+  const { t } = useI18n();
+  const effectiveLabel = label ?? t("common.dirPicker.browse");
   const [hovered, setHovered] = useState(false);
   const [busy, setBusy] = useState(false);
   const cls = ["btn", "btn-sm", "ctrl-focus", variant === "primary" ? "btn-primary" : ""].filter(Boolean).join(" ");
@@ -573,7 +581,7 @@ export function DirectoryPicker({ label = "浏览目录", title, defaultDir, dis
         if (busy) return;
         setBusy(true);
         try {
-          const picked = await berthApi.pickDirectory(title ?? label, defaultDir ?? value ?? "");
+          const picked = await berthApi.pickDirectory(title ?? effectiveLabel, defaultDir ?? value ?? "");
           if (picked) {
             onChange?.(picked);
             onPick?.(picked);
@@ -584,7 +592,7 @@ export function DirectoryPicker({ label = "浏览目录", title, defaultDir, dis
       }}
     >
       {busy ? <MacSpinner className="btn-spinner" /> : <MorphIcon name="folder" hovered={!disabled && hovered} />}
-      <span>{label}</span>
+      <span>{effectiveLabel}</span>
     </button>
   );
   if (onChange !== undefined) {
@@ -593,8 +601,8 @@ export function DirectoryPicker({ label = "浏览目录", title, defaultDir, dis
         <TextField
           type="text"
           style={{ flex: 1 }}
-          aria-label={title ?? label}
-          placeholder={placeholder ?? title ?? label}
+          aria-label={title ?? effectiveLabel}
+          placeholder={placeholder ?? title ?? effectiveLabel}
           value={value ?? ""}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -668,9 +676,10 @@ export interface MetricStripItem {
 }
 
 /** 单卡多段可点击态势摘要条（macOS 控制中心取向，取代分散的独立 KPI 框）。 */
-export function MetricStrip({ items, ariaLabel = "关键态势摘要" }: { items: MetricStripItem[]; ariaLabel?: string }) {
+export function MetricStrip({ items, ariaLabel }: { items: MetricStripItem[]; ariaLabel?: string }) {
+  const { t } = useI18n();
   return (
-    <div className="metric-strip" role="group" aria-label={ariaLabel}>
+    <div className="metric-strip" role="group" aria-label={ariaLabel ?? t("common.metricStrip.ariaLabel")}>
       {items.map((item) => {
         const inner = (
           <>

@@ -2,6 +2,7 @@ import { FONT_WEIGHT, MOTION_MS } from "../ui/designTokens";
 import { useMemo } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import type { DiskGauge, MediaFlowEdge, MemorySample } from "../api/types";
+import { useI18n } from "../i18n";
 import { useChartPreview } from "../ui/useChartPreview";
 import { SwiftChart, swiftTooltipStyle, useSwiftPalette } from "./SwiftChart";
 
@@ -14,6 +15,7 @@ export function MediaFlowSankey({
   flows: MediaFlowEdge[];
   onSelectProblemFlow: (flow: MediaFlowEdge) => void;
 }) {
+  const { t, locale } = useI18n();
   const pal = useSwiftPalette();
 
   const { option, flowByName } = useMemo(() => {
@@ -29,7 +31,7 @@ export function MediaFlowSankey({
     const diskLabels = new Map<string, string>();
     for (const d of disks) {
       const k = normMount(d.mount);
-      diskLabels.set(k, `${k} (${d.media.toUpperCase()} · 余 ${d.free_gb.toFixed(0)} GB)`);
+      diskLabels.set(k, t("common.chart.sankeyDiskFree", { mount: k, media: d.media.toUpperCase(), gb: d.free_gb.toFixed(0) }));
     }
 
     const nodeSet = new Map<string, Record<string, unknown>>();
@@ -39,7 +41,7 @@ export function MediaFlowSankey({
       const srcName = fl.source_label;
       bySource.set(srcName, fl);
       const dkKey = normMount(fl.target_disk);
-      const dstName = diskLabels.get(dkKey) ?? `${dkKey || "磁盘"} (${fl.media.toUpperCase()})`;
+      const dstName = diskLabels.get(dkKey) ?? `${dkKey || t("common.chart.diskFallback")} (${fl.media.toUpperCase()})`;
 
       nodeSet.set(srcName, {
         name: srcName,
@@ -109,13 +111,13 @@ export function MediaFlowSankey({
     };
 
     return { option: opt, flowByName: bySource };
-  }, [disks, flows, pal]);
+  }, [disks, flows, pal, locale, t]);
 
   return (
     <SwiftChart
       option={option}
       heightVar="var(--chart-h-lg)"
-      ariaLabel="高频目录与物理磁盘介质流向桑基图"
+      ariaLabel={t("common.chart.sankeyAria")}
       onClickItem={(p) => {
         const hit = p.name ? flowByName.get(p.name) : undefined;
         if (hit && hit.problem) onSelectProblemFlow(hit);
@@ -131,6 +133,7 @@ export function MemoryBreakdownBar({
   sample: MemorySample;
   platform?: "windows" | "darwin";
 }) {
+  const { t } = useI18n();
   const preview = useChartPreview();
   const isWindows = platform === "windows";
   const totalGB = Math.max(sample.total_gb, 0.1);
@@ -140,9 +143,9 @@ export function MemoryBreakdownBar({
   const hostGB = Math.max(0, usedGB - wslGB);
 
   const rawParts = [
-    { id: "host", label: isWindows ? "宿主机与进程" : "活跃进程与系统", gb: hostGB, category: "artifact" },
-    ...(isWindows && wslGB > 0.05 ? [{ id: "wsl", label: "VmmemWSL 虚拟机", gb: wslGB, category: "toolchain" }] : []),
-    { id: "free", label: "可用内存", gb: availGB, category: "free" },
+    { id: "host", label: isWindows ? t("common.chart.memHostWindows") : t("common.chart.memHostOther"), gb: hostGB, category: "artifact" },
+    ...(isWindows && wslGB > 0.05 ? [{ id: "wsl", label: t("common.chart.memWslVm"), gb: wslGB, category: "toolchain" }] : []),
+    { id: "free", label: t("common.chart.memAvailable"), gb: availGB, category: "free" },
   ];
 
   let acc = 0;
@@ -160,7 +163,7 @@ export function MemoryBreakdownBar({
     <div className="volume-row">
       <div className="macos-storage-top">
         <div className="toolbar-row">
-          <strong>{isWindows ? "物理内存与虚拟化开销" : "物理内存占用"}</strong>
+          <strong>{isWindows ? t("common.chart.memTitleWindows") : t("common.chart.memTitleOther")}</strong>
           {sample.verdict ? <span className="collection-note">{sample.verdict}</span> : null}
         </div>
         <span className="macos-storage-readout tabular-nums">
@@ -173,7 +176,8 @@ export function MemoryBreakdownBar({
             </span>
           ) : (
             <span>
-              已用 {usedGB.toFixed(1)} GB · 可用 <strong>{availGB.toFixed(1)} GB</strong> / {totalGB.toFixed(1)} GB
+              {t("common.chart.memUsed")} {usedGB.toFixed(1)} GB · {t("common.chart.memAvailShort")}{" "}
+              <strong>{availGB.toFixed(1)} GB</strong> / {totalGB.toFixed(1)} GB
             </span>
           )}
         </span>
@@ -198,7 +202,7 @@ export function MemoryBreakdownBar({
           className="macos-storage-bar volume-bar"
           data-has-active={activePart ? "true" : undefined}
           role="img"
-          aria-label={isWindows ? "系统与虚拟化内存占比条" : "物理内存占比条"}
+          aria-label={isWindows ? t("common.chart.memBarAriaWindows") : t("common.chart.memBarAriaOther")}
         >
           {parts.map((part) => (
             <span
@@ -229,7 +233,7 @@ export function MemoryBreakdownBar({
         ))}
         {sample.wsl_cache_gb ? (
           <li className="legend-item">
-            <span className="collection-note">WSL 内核缓存 {sample.wsl_cache_gb.toFixed(1)} GB</span>
+            <span className="collection-note">{t("common.chart.memWslCache", { gb: sample.wsl_cache_gb.toFixed(1) })}</span>
           </li>
         ) : null}
         {sample.containers && sample.containers.length > 0

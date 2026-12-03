@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
@@ -156,4 +157,23 @@ func openExternalURL(target string) {
 		cmd = exec.Command("xdg-open", target)
 	}
 	_ = cmd.Start()
+}
+
+// GitHubToken returns a cached/CLI GitHub token for raising API rate limits
+// when fetching public releases, without popping any UI or console window.
+func (m *Manager) GitHubToken(ctx context.Context) string {
+	for _, envKey := range []string{"GITHUB_TOKEN", "GH_TOKEN"} {
+		if tok := strings.TrimSpace(os.Getenv(envKey)); tok != "" {
+			return tok
+		}
+	}
+	exe, err := ghLookPath("gh")
+	if err != nil {
+		return ""
+	}
+	out, err := ghRun(ctx, exe, "auth", "token", "--hostname", "github.com")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

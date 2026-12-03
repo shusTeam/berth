@@ -1,5 +1,6 @@
 import { berthApi, type StructuredUIError } from "../api/client";
 import type { GitHubDeviceAuth as GitHubAuthState } from "../api/types";
+import { useI18n } from "../i18n";
 import { CopyPill } from "./CopyPill";
 import { GitHubDeviceAuth } from "./GitHubDeviceAuth";
 import { ActionButton, FeedbackBanner, SurfacePanel } from "./primitives";
@@ -12,12 +13,13 @@ export function GitHubAccountPill({
   auth: GitHubAuthState | null;
   onOpenSettings: () => void;
 }) {
+  const { t } = useI18n();
   if (!auth || auth.state !== "authorized" || !auth.username) return null;
   return (
     <button
       type="button"
       className="gh-account-pill ctrl-focus"
-      title={`当前 GitHub CLI 账号 @${auth.username}，点击前往账号设置`}
+      title={t("common.ghGate.accountTitle", { username: auth.username })}
       onClick={onOpenSettings}
     >
       <span className="status-dot" data-tone="ok" aria-hidden="true" />
@@ -53,6 +55,7 @@ export function GitHubAuthGate({
   onAuthorized: () => void;
   onOpenSettings: () => void;
 }) {
+  const { t } = useI18n();
   const errCode = readError?.code;
   const isMissing = errCode === "gh_missing" || auth?.state === "missing";
   const isUnauth =
@@ -64,9 +67,9 @@ export function GitHubAuthGate({
     <FeedbackBanner
       error={{
         ...readError,
-        message: `读取失败（${readError.message}），${
-          hasCachedData ? "下面是上次的结果" : "暂无上次的结果可显示"
-        }`,
+        message: hasCachedData
+          ? t("common.ghGate.readFailedCached", { message: readError.message })
+          : t("common.ghGate.readFailedEmpty", { message: readError.message }),
       }}
       onDismiss={onDismissError}
     />
@@ -76,10 +79,14 @@ export function GitHubAuthGate({
     return (
       <div className="workspace-stack">
         {errorBanner}
-        <SurfacePanel title="需要安装 GitHub CLI (gh)">
+        <SurfacePanel title={t("common.ghGate.installTitle")}>
           <div className="workspace-stack">
             <span className="collection-note">
-              {featureLabel}通过本机 GitHub CLI (<code>gh</code>) 安全读取，无需在 Berth 中明文保存密码或令牌。请先安装 <code>gh</code> 后重新检测。
+              {t("common.ghGate.installPrefix", { feature: featureLabel })}
+              <code>gh</code>
+              {t("common.ghGate.installMid")}
+              <code>gh</code>
+              {t("common.ghGate.installSuffix")}
             </span>
             <div className="toolbar-row">
               <CopyPill label="winget install GitHub.cli" value="winget install --id GitHub.cli -e" />
@@ -89,10 +96,10 @@ export function GitHubAuthGate({
                 icon="external"
                 onClick={() => void berthApi.openExternalURL("https://cli.github.com/")}
               >
-                打开 gh 官网
+                {t("common.ghGate.openWebsite")}
               </ActionButton>
               <ActionButton size="sm" variant="primary" icon="refresh" onClick={onRetry}>
-                重新检测
+                {t("common.ghGate.recheck")}
               </ActionButton>
             </div>
           </div>
@@ -111,20 +118,20 @@ export function GitHubAuthGate({
           session={auth?.device_flow}
           idleText={
             expired
-              ? `GitHub CLI (gh) 授权已过期，重新完成设备码登录后即可读取${featureLabel}`
-              : `GitHub CLI (gh) 尚未登录，完成一次设备码授权即可读取${featureLabel}`
+              ? t("common.ghGate.expiredIdle", { feature: featureLabel })
+              : t("common.ghGate.signedOutIdle", { feature: featureLabel })
           }
-          startLabel="获取授权码"
+          startLabel={t("common.ghGate.getCode")}
           onStart={onStartAuth}
           onCancel={onCancelAuth}
           onAuthorized={onAuthorized}
         />
         <div className="toolbar-row">
           <ActionButton size="sm" variant="ghost" onClick={onOpenSettings}>
-            前往账号设置
+            {t("common.ghGate.openSettings")}
           </ActionButton>
           <ActionButton size="sm" variant="ghost" icon="refresh" onClick={onRetry}>
-            重试
+            {t("common.retry")}
           </ActionButton>
         </div>
       </div>
@@ -137,10 +144,10 @@ export function GitHubAuthGate({
         {errorBanner}
         <div className="toolbar-row">
           <ActionButton size="sm" variant="secondary" icon="refresh" onClick={onRetry}>
-            重试读取
+            {t("common.ghGate.retryRead")}
           </ActionButton>
           <ActionButton size="sm" variant="ghost" onClick={onOpenSettings}>
-            检查账号授权
+            {t("common.ghGate.checkAuth")}
           </ActionButton>
         </div>
       </div>

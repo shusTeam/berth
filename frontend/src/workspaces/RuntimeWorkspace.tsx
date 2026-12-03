@@ -9,6 +9,7 @@ import {
   groupUnregisteredByProject,
   isDaemonLikeProcess,
 } from "../api/viewModels";
+import { t, useI18n } from "../i18n";
 import { MemoryBreakdownBar } from "../charts/MediaFlowSankey";
 import { listenerKey, PortBandStrip } from "../charts/PortBandStrip";
 import { TuckStrip } from "../ui/RightOpsDock";
@@ -65,7 +66,7 @@ export function buildAppEnvironmentCards(args: {
     const items =
       svcs.length > 0
         ? svcs.map((s) => ({ portLabel: s.port ? `:${s.port}` : undefined, status: describeService(s) }))
-        : [{ portLabel: previewPort ? `:${previewPort}` : undefined, status: { label: "监听脉冲", tone: "starting" } }];
+        : [{ portLabel: previewPort ? `:${previewPort}` : undefined, status: { label: t("runtime.env.listeningPulse"), tone: "starting" } }];
     out.push({
       key: `proj:${proj.id}`,
       projectId: proj.id,
@@ -80,10 +81,10 @@ export function buildAppEnvironmentCards(args: {
     if (usedPorts.has(port)) continue;
     out.push({
       key: `pulse:${port}`,
-      title: `端口 :${port}`,
+      title: t("runtime.env.portTitle", { port }),
       tileTone: "starting",
       webEntryPort: port,
-      items: [{ portLabel: `:${port}`, status: { label: "监听中", tone: "starting" } }],
+      items: [{ portLabel: `:${port}`, status: { label: t("runtime.env.listening"), tone: "starting" } }],
     });
   }
   return out;
@@ -92,15 +93,15 @@ export function buildAppEnvironmentCards(args: {
 function workloadLabel(kind?: string): string {
   switch (kind) {
     case "listener":
-      return "监听端口";
+      return t("runtime.workload.listener");
     case "build":
-      return "构建监视";
+      return t("runtime.workload.build");
     case "test":
-      return "测试监视";
+      return t("runtime.workload.test");
     case "worker":
-      return "守护进程";
+      return t("runtime.workload.worker");
     default:
-      return "未登记";
+      return t("runtime.workload.unregistered");
   }
 }
 
@@ -109,6 +110,7 @@ function workloadLabel(kind?: string): string {
  * 顶部 4 张态势卡 + 独立语义行动卡（未登记进程带项目分布胶囊）+ 5 列运行中项目表格。
  */
 export function OverviewWorkspace() {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const [showAllRunning, setShowAllRunning] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -218,7 +220,7 @@ export function OverviewWorkspace() {
       }
       await store.refreshRuntime(true);
       await store.refreshFleet(true);
-      store.showToast(`已将 ${inferable.length} 个进程归属到各自项目`);
+      store.showToast(tr("runtime.overview.toastAdopted", { count: inferable.length }));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -234,7 +236,7 @@ export function OverviewWorkspace() {
       await berthApi.setIgnoredPatterns(next);
       await store.refreshRuntime(true);
       await store.refreshSync(false);
-      store.showToast("已写入忽略规则，可在「开发环境 · 环境规则」随时撤销");
+      store.showToast(tr("runtime.overview.toastIgnoredDaemon"));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -288,36 +290,50 @@ export function OverviewWorkspace() {
       <FeedbackBanner error={localError ?? store.runtimeReadError} onDismiss={() => setLocalError(null)} />
 
       <MetricStrip
-        ariaLabel="本机开发态势"
+        ariaLabel={tr("runtime.overview.metricAriaLabel")}
         items={[
           {
             key: "projects",
-            label: "运行中项目",
+            label: tr("runtime.overview.metricRunningProjects"),
             value: `${runningProjects.length} / ${projects.length}`,
-            sub: runningProjects.length > 0 ? `${store.serviceStates.filter((s) => s.status === "running").length} 个受管服务` : "前往项目启动",
+            sub:
+              runningProjects.length > 0
+                ? tr("runtime.overview.metricManagedServices", {
+                    count: store.serviceStates.filter((s) => s.status === "running").length,
+                  })
+                : tr("runtime.overview.metricGoProjects"),
             tone: runningProjects.length > 0 ? "ok" : undefined,
             onClick: () => store.navigate({ workspace: "projects" }),
           },
           {
             key: "ports",
-            label: "开发端口",
+            label: tr("runtime.overview.metricDevPorts"),
             value: String(devListeners.length),
-            sub: `共 ${allListeners.length} 个监听`,
+            sub: tr("runtime.overview.metricTotalListeners", { count: allListeners.length }),
             onClick: () => store.navigate({ workspace: "machine", machineTab: "ports" }),
           },
           {
             key: "pending",
-            label: "待处理",
-            value: pendingCategories === 0 ? "正常" : `${pendingCategories} 项`,
-            sub: pendingCategories === 0 ? "门禁与空间健康" : `未登记 ${unreg.length} · 改动 ${dirtyProjects.length}`,
+            label: tr("runtime.overview.metricPending"),
+            value: pendingCategories === 0 ? tr("runtime.overview.metricHealthy") : tr("runtime.overview.metricItems", { count: pendingCategories }),
+            sub:
+              pendingCategories === 0
+                ? tr("runtime.overview.metricAllHealthySub")
+                : tr("runtime.overview.metricPendingSub", { unreg: unreg.length, dirty: dirtyProjects.length }),
             tone: unreg.length > 0 || lowDisk || expiringSSHHosts.length > 0 || alertSSHHosts.length > 0 ? "warn" : pendingCategories > 0 ? "neutral" : "ok",
             onClick: () => document.getElementById("overview-pending-section")?.scrollIntoView({ behavior: "smooth", block: "start" }),
           },
           {
             key: "disk",
-            label: "热盘剩余",
-            value: store.summary && store.summary.hot_free_gb >= 0 ? `${Math.round(store.summary.hot_free_gb)} GB` : "未知",
-            sub: store.summary?.placement_state === "ok" ? "放置健康" : "建议检查空间",
+            label: tr("runtime.overview.metricHotDisk"),
+            value:
+              store.summary && store.summary.hot_free_gb >= 0
+                ? `${Math.round(store.summary.hot_free_gb)} GB`
+                : tr("runtime.common.unknown"),
+            sub:
+              store.summary?.placement_state === "ok"
+                ? tr("runtime.overview.metricPlacementOk")
+                : tr("runtime.overview.metricCheckSpace"),
             tone: lowDisk ? "warn" : "ok",
             progressPct: hotDiskPct,
             onClick: () => store.navigate({ workspace: "space", spaceTab: "volumes" }),
@@ -327,57 +343,68 @@ export function OverviewWorkspace() {
 
       <div className="desktop-dual-pane">
       <div id="overview-pending-section">
-        <SurfacePanel title="待处理" flush>
+        <SurfacePanel title={tr("runtime.overview.pendingPanel")} flush>
           {pendingCategories === 0 ? (
             <ListRow
               leading={<IconTile icon="check" tone="ok" />}
-              title="当前没有待处理异常"
-              detail="门禁、空间与配置同步均正常"
+              title={tr("runtime.overview.noPendingTitle")}
+              detail={tr("runtime.overview.noPendingDetail")}
             />
           ) : (
             <>
               {unreg.length > 0 ? (
                 <ListRow
                   leading={<IconTile icon="terminal" tone="danger" />}
-                  title={`${unreg.length} 个未登记进程`}
+                  title={tr("runtime.overview.unregTitle", { count: unreg.length })}
                   meta={
                     unregProjectCounts.length > 0
                       ? unregProjectCounts
                           .slice(0, 3)
-                          .map((it) => `${it.label} ×${it.count}`)
+                          .map((it) => tr("runtime.overview.unregProjectCount", { label: it.label, count: it.count }))
                           .join(" · ")
                       : undefined
                   }
-                  detail={`${inferable.length} 个可推断归属 · ${unknownUnreg.length} 个无法推断${daemonUnreg.length > 0 ? ` · 含 ${daemonUnreg.length} 个构建守护进程` : ""}`}
+                  detail={
+                    daemonUnreg.length > 0
+                      ? tr("runtime.overview.unregDetailDaemons", {
+                          inferable: inferable.length,
+                          unknown: unknownUnreg.length,
+                          daemons: daemonUnreg.length,
+                        })
+                      : tr("runtime.overview.unregDetail", {
+                          inferable: inferable.length,
+                          unknown: unknownUnreg.length,
+                        })
+                  }
                   actions={
                     <>
                       {inferable.length > 0 ? (
                         <ActionButton
                           size="sm"
                           variant="primary"
-                          title="将可识别项目目录的未登记进程登记为各自项目的受管服务"
+                          title={tr("runtime.overview.adoptAllTitle")}
                           busy={busyAction === "adoptAll"}
                           onClick={() => void adoptAllInferable()}
                         >
-                          全部归属 {inferable.length} 个
+                          {tr("runtime.overview.adoptAllBtn", { count: inferable.length })}
                         </ActionButton>
                       ) : null}
                       {daemonUnreg.length > 0 ? (
                         <ActionButton
                           size="sm"
                           variant="ghost"
-                          title="将 gradle、kotlin、esbuild 等构建守护进程写入忽略规则"
+                          title={tr("runtime.overview.ignoreDaemonsTitle")}
                           busy={busyAction === "ignoreDaemon"}
                           onClick={() => void ignoreDaemonKind()}
                         >
-                          忽略守护进程
+                          {tr("runtime.overview.ignoreDaemonsBtn")}
                         </ActionButton>
                       ) : null}
                       <ActionButton
                         size="sm"
                         onClick={() => store.navigate({ workspace: "machine", machineTab: "gate" })}
                       >
-                        查看…
+                        {tr("runtime.overview.viewMore")}
                       </ActionButton>
                     </>
                   }
@@ -387,23 +414,24 @@ export function OverviewWorkspace() {
               {dirtyProjects.length > 0 ? (
                 <ListRow
                   leading={<IconTile icon="code" tone="blue" />}
-                  title={`${dirtyProjects.length} 个项目有未提交或未推送改动`}
+                  title={tr("runtime.overview.dirtyTitle", { count: dirtyProjects.length })}
                   detail={
                     dirtyProjects
                       .slice(0, 3)
                       .map((p) =>
                         p.git.dirty_count > 0
-                          ? `${p.name} ${p.git.dirty_count} 处未提交`
-                          : `${p.name} ${p.git.unpushed_count} 条未推送`,
+                          ? tr("runtime.overview.dirtyProjectItem", { name: p.name, count: p.git.dirty_count })
+                          : tr("runtime.overview.unpushedProjectItem", { name: p.name, count: p.git.unpushed_count }),
                       )
-                      .join(" · ") + (dirtyProjects.length > 3 ? ` · 另外 ${dirtyProjects.length - 3} 个` : "")
+                      .join(" · ") +
+                    (dirtyProjects.length > 3 ? tr("runtime.overview.dirtyMore", { count: dirtyProjects.length - 3 }) : "")
                   }
                   actions={
                     <ActionButton
                       size="sm"
                       onClick={() => store.navigate({ workspace: "projects", fleetFilter: "dirty" })}
                     >
-                      查看…
+                      {tr("runtime.overview.viewMore")}
                     </ActionButton>
                   }
                 />
@@ -412,11 +440,21 @@ export function OverviewWorkspace() {
               {hasSpaceIssue ? (
                 <ListRow
                   leading={<IconTile icon="storage" tone={lowDisk ? "warn" : "blue"} />}
-                  title={`热盘剩余 ${store.summary && store.summary.hot_free_gb >= 0 ? `${Math.round(store.summary.hot_free_gb)} GB` : "未知"}${reclaimableBytes > 0 ? ` · 约 ${formatBytes(reclaimableBytes)} 可回收` : ""}`}
+                  title={
+                    tr("runtime.overview.spaceTitle", {
+                      free:
+                        store.summary && store.summary.hot_free_gb >= 0
+                          ? `${Math.round(store.summary.hot_free_gb)} GB`
+                          : tr("runtime.common.unknown"),
+                    }) +
+                    (reclaimableBytes > 0
+                      ? tr("runtime.overview.spaceReclaimSuffix", { size: formatBytes(reclaimableBytes) })
+                      : "")
+                  }
                   detail={
                     placementItems.length > 0
-                      ? `另有 ${placementItems.length} 条目录放置建议待确认`
-                      : "低于安全余量阈值"
+                      ? tr("runtime.overview.spacePlacementDetail", { count: placementItems.length })
+                      : tr("runtime.overview.spaceLowDetail")
                   }
                   actions={
                     <>
@@ -424,7 +462,7 @@ export function OverviewWorkspace() {
                         size="sm"
                         onClick={() => store.navigate({ workspace: "space", spaceTab: "recycle" })}
                       >
-                        去回收…
+                        {tr("runtime.overview.goRecycle")}
                       </ActionButton>
                       {placementItems.length > 0 ? (
                         <ActionButton
@@ -432,7 +470,7 @@ export function OverviewWorkspace() {
                           variant="ghost"
                           onClick={() => store.navigate({ workspace: "space", spaceTab: "volumes" })}
                         >
-                          放置建议 {placementItems.length}
+                          {tr("runtime.overview.placementCount", { count: placementItems.length })}
                         </ActionButton>
                       ) : null}
                     </>
@@ -443,14 +481,14 @@ export function OverviewWorkspace() {
               {syncBehind > 0 ? (
                 <ListRow
                   leading={<IconTile icon="refresh" tone="accent" />}
-                  title={`跨端规则同步落后 ${syncBehind} 次提交`}
-                  detail="同步仓库有新提交待拉取"
+                  title={tr("runtime.overview.syncBehindTitle", { count: syncBehind })}
+                  detail={tr("runtime.overview.syncBehindDetail")}
                   actions={
                     <ActionButton
                       size="sm"
                       onClick={() => store.navigate({ workspace: "settings", settingsTab: "sync" })}
                     >
-                      前往同步…
+                      {tr("runtime.overview.goSync")}
                     </ActionButton>
                   }
                 />
@@ -459,13 +497,13 @@ export function OverviewWorkspace() {
               {expiringSSHHosts.length > 0 ? (
                 <ListRow
                   leading={<IconTile icon="server" tone="danger" />}
-                  title={`${expiringSSHHosts.length} 台 VPS 远程主机即将到期或已过期`}
+                  title={tr("runtime.overview.sshExpiringTitle", { count: expiringSSHHosts.length })}
                   detail={expiringSSHHosts
                     .slice(0, 3)
                     .map((h) =>
                       (h.days_until_expiry ?? 0) < 0
-                        ? `${h.name} 已过期 ${Math.abs(h.days_until_expiry ?? 0)} 天`
-                        : `${h.name} 剩 ${h.days_until_expiry} 天${h.provider ? ` (${h.provider})` : ""}`,
+                        ? tr("runtime.overview.sshExpiredItem", { name: h.name, days: Math.abs(h.days_until_expiry ?? 0) })
+                        : `${tr("runtime.overview.sshExpiringItem", { name: h.name, days: h.days_until_expiry ?? 0 })}${h.provider ? ` (${h.provider})` : ""}`,
                     )
                     .join(" · ")}
                   actions={
@@ -487,7 +525,7 @@ export function OverviewWorkspace() {
                               .catch((e) => setLocalError(classifyError(e as Error)))
                           }
                         >
-                          立即续费
+                          {tr("runtime.overview.sshRenewBtn")}
                         </ActionButton>
                       ) : null}
                       <ActionButton
@@ -498,7 +536,7 @@ export function OverviewWorkspace() {
                           store.navigate({ workspace: "hosts", hostsTab: "backup" });
                         }}
                       >
-                        零停机迁出…
+                        {tr("runtime.overview.sshMigrateOutBtn")}
                       </ActionButton>
                     </>
                   }
@@ -508,12 +546,17 @@ export function OverviewWorkspace() {
               {alertSSHHosts.length > 0 ? (
                 <ListRow
                   leading={<IconTile icon="server" tone="warn" />}
-                  title={`${alertSSHHosts.length} 台远程主机有负载或连通性告警`}
+                  title={tr("runtime.overview.sshAlertTitle", { count: alertSSHHosts.length })}
                   detail={alertSSHHosts
                     .slice(0, 3)
                     .map((h) => {
                       const pr = store.sshProbes[h.id];
-                      return `${h.name}：${pr?.alert || (!pr?.reachable ? "不可达" : `磁盘 ${pr.disk_pct}%`)}`;
+                      const detail =
+                        pr?.alert ||
+                        (!pr?.reachable
+                          ? tr("runtime.overview.sshUnreachable")
+                          : tr("runtime.overview.sshDiskPct", { pct: pr.disk_pct }));
+                      return tr("runtime.overview.sshAlertDetail", { name: h.name, detail });
                     })
                     .join(" · ")}
                   actions={
@@ -521,7 +564,7 @@ export function OverviewWorkspace() {
                       size="sm"
                       onClick={() => store.navigate({ workspace: "hosts", hostsTab: "vault" })}
                     >
-                      查看主机…
+                      {tr("runtime.overview.viewHosts")}
                     </ActionButton>
                   }
                 />
@@ -532,11 +575,11 @@ export function OverviewWorkspace() {
       </div>
 
       <SurfacePanel
-        title={runningProjects.length > 0 ? `运行中项目` : `最近活跃项目`}
-        meta={runningProjects.length > 0 ? `${runningProjects.length} 个运行中` : undefined}
+        title={runningProjects.length > 0 ? tr("runtime.overview.runningPanelTitle") : tr("runtime.overview.recentPanelTitle")}
+        meta={runningProjects.length > 0 ? tr("runtime.overview.runningMeta", { count: runningProjects.length }) : undefined}
         actions={
           <ActionButton size="sm" variant="ghost" onClick={() => store.navigate({ workspace: "projects" })}>
-            全部项目
+            {tr("runtime.overview.allProjectsBtn")}
           </ActionButton>
         }
         flush
@@ -544,8 +587,8 @@ export function OverviewWorkspace() {
         {runningProjects.length === 0 ? (
           recentProjects.length === 0 ? (
             <EmptyState
-              summary="当前没有运行中的受管项目"
-              actionLabel="前往项目页启动"
+              summary={tr("runtime.overview.emptyRunning")}
+              actionLabel={tr("runtime.overview.emptyRunningAction")}
               onAction={() => store.navigate({ workspace: "projects" })}
             />
           ) : (
@@ -561,7 +604,7 @@ export function OverviewWorkspace() {
                     size="sm"
                     onClick={() => store.navigate({ workspace: "projects", openProjectId: p.id })}
                   >
-                    打开
+                    {tr("runtime.common.open")}
                   </ActionButton>
                 }
                 onContextMenu={(e) => {
@@ -590,20 +633,20 @@ export function OverviewWorkspace() {
                   title={p.name}
                   meta={
                     <span className="tabular-nums">
-                      {p.running_count} 个服务
+                      {tr("runtime.overview.projectServiceCount", { count: p.running_count })}
                       {memMb > 0 ? ` · ${Math.round(memMb)} MB` : ""}
-                      {projUnreg > 0 ? ` · 未登记 ${projUnreg}` : ""}
+                      {projUnreg > 0 ? tr("runtime.overview.projectUnregCount", { count: projUnreg }) : ""}
                     </span>
                   }
                   detail={p.git.branch || p.local_path}
                   status={
                     <span className="toolbar-row">
-                      <StatusBadge tone="ok" label={`${p.running_count} 运行中`} />
+                      <StatusBadge tone="ok" label={tr("runtime.overview.projectRunningBadge", { count: p.running_count })} />
                       {port ? (
                         <CopyPill
                           label={`:${port}`}
                           value={`http://localhost:${port}`}
-                          title={`点击在浏览器打开 http://localhost:${port}`}
+                          title={tr("runtime.common.openInBrowserTitle", { port })}
                           onActivate={() =>
                             void berthApi.openLocalURL(port).catch((e) => setLocalError(classifyError(e as Error)))
                           }
@@ -615,7 +658,7 @@ export function OverviewWorkspace() {
                     <span className="toolbar-row">
                       <IconButton
                         icon="external"
-                        label={`在新窗口打开 ${p.name}`}
+                        label={tr("runtime.overview.openNewWindow", { name: p.name })}
                         onClick={() =>
                           void berthApi
                             .openProjectWindow(p.id, p.name, "services")
@@ -626,7 +669,7 @@ export function OverviewWorkspace() {
                         size="sm"
                         onClick={() => store.navigate({ workspace: "projects", openProjectId: p.id })}
                       >
-                        打开
+                        {tr("runtime.common.open")}
                       </ActionButton>
                     </span>
                   }
@@ -640,7 +683,7 @@ export function OverviewWorkspace() {
             {runningProjects.length > 5 ? (
               <div className="table-foot-row">
                 <ActionButton size="sm" variant="ghost" onClick={() => setShowAllRunning((v) => !v)}>
-                  {showAllRunning ? "收起" : `显示全部 ${runningProjects.length} 个`}
+                  {showAllRunning ? tr("runtime.common.collapse") : tr("runtime.overview.showAllRunning", { count: runningProjects.length })}
                 </ActionButton>
               </div>
             ) : null}
@@ -652,38 +695,38 @@ export function OverviewWorkspace() {
       {projMenu ? (
         <AnchoredMenu
           anchor={projMenu.anchor}
-          label={`项目 ${projMenu.project.name} 操作`}
+          label={tr("runtime.overview.projMenuLabel", { name: projMenu.project.name })}
           onClose={() => setProjMenu(null)}
           items={[
             {
-              label: "在新窗口打开项目",
+              label: tr("runtime.overview.menuOpenWindow"),
               action: () =>
                 void berthApi
                   .openProjectWindow(projMenu.project.id, projMenu.project.name, "services")
                   .catch((e) => setLocalError(classifyError(e as Error))),
             },
             {
-              label: "打开项目详情",
+              label: tr("runtime.overview.menuOpenDetails"),
               action: () => store.navigate({ workspace: "projects", openProjectId: projMenu.project.id }),
             },
             {
-              label: "打开本地目录",
+              label: tr("runtime.overview.menuOpenDir"),
               action: () =>
                 void berthApi
                   .openDirectory(projMenu.project.local_path)
                   .catch((e) => setLocalError(classifyError(e as Error))),
             },
             {
-              label: "复制本地路径",
+              label: tr("runtime.overview.menuCopyPath"),
               action: () => {
                 void navigator.clipboard
                   .writeText(projMenu.project.local_path)
-                  .then(() => store.showToast("已复制本地路径"))
+                  .then(() => store.showToast(tr("runtime.overview.toastCopiedPath")))
                   .catch(() => undefined);
               },
             },
             {
-              label: "停止全部服务",
+              label: tr("runtime.overview.menuStopAll"),
               danger: true,
               dividerBefore: true,
               action: () =>
@@ -707,6 +750,7 @@ export function MachineWorkspace({
 }: {
   standaloneTab?: "ports" | "docker";
 } = {}) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
   const { setMachineTab, refreshRuntime, refreshMachine } = store;
   useEffect(() => {
@@ -793,13 +837,18 @@ export function MachineWorkspace({
   const portGroups = useMemo(() => {
     const map = new Map<string, PortSlot[]>();
     for (const s of filteredPorts) {
-      const key = s.group_label || s.project_id || (s.container_name ? "Docker 容器" : s.owner_label || "其他进程");
+      const key =
+        s.group_label ||
+        s.project_id ||
+        (s.container_name
+          ? tr("runtime.machine.dockerContainersGroup")
+          : s.owner_label || tr("runtime.machine.otherProcessesGroup"));
       const list = map.get(key) ?? [];
       list.push(s);
       map.set(key, list);
     }
     return [...map.entries()].sort((a, b) => b[1].length - a[1].length);
-  }, [filteredPorts]);
+  }, [filteredPorts, locale, tr]);
 
   const containers = useMemo(() => store.docker?.containers ?? [], [store.docker?.containers]);
   const filteredContainers = useMemo(() => {
@@ -836,7 +885,14 @@ export function MachineWorkspace({
       }
       await store.refreshRuntime(true);
       await store.refreshFleet(true);
-      store.showToast(items.length > 1 ? `已将 ${items.length} 个进程归属到 ${projName}` : `已将 ${items[0]?.short_label ?? "进程"} 收编到 ${projName}`);
+      store.showToast(
+        items.length > 1
+          ? tr("runtime.machine.toastAdoptedMulti", { count: items.length, project: projName })
+          : tr("runtime.machine.toastAdoptedOne", {
+              label: items[0]?.short_label ?? tr("runtime.common.process"),
+              project: projName,
+            }),
+      );
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -851,7 +907,7 @@ export function MachineWorkspace({
       await berthApi.setIgnoredPatterns(next);
       await store.refreshRuntime(true);
       await store.refreshSync(false);
-      store.showToast(`已将 ${label} 加入忽略规则`);
+      store.showToast(tr("runtime.common.toastIgnoredRule", { label }));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     }
@@ -864,7 +920,7 @@ export function MachineWorkspace({
       const snap = await berthApi.stopUnregistered(u.identity);
       setKillTarget(null);
       await store.refreshRuntime(false, snap);
-      store.showToast(`已停止 ${u.short_label} (PID ${u.identity.pid})`);
+      store.showToast(tr("runtime.machine.toastStoppedProc", { label: u.short_label, pid: u.identity.pid }));
     } catch (err) {
       setKillError(classifyError(err as Error));
     } finally {
@@ -882,7 +938,7 @@ export function MachineWorkspace({
       ? `${Math.max(0, store.memory.total_gb - store.memory.available_gb).toFixed(1)} / ${store.memory.total_gb.toFixed(0)} GB`
       : mon
         ? `${Math.round(mon.mem_pct)}%`
-        : "未知";
+        : tr("runtime.common.unknown");
   const diskBps = mon ? mon.disk_read_bps + mon.disk_write_bps : 0;
   const diskPct = mon ? Math.min(100, (diskBps / (200 * 1024 * 1024)) * 100) : 0;
   const netBps = mon ? mon.net_rx_bps + mon.net_tx_bps : 0;
@@ -898,7 +954,7 @@ export function MachineWorkspace({
       {activeMachineTab === "resources" ? (
         <>
           <SurfacePanel
-            title="硬件负载"
+            title={tr("runtime.machine.hardwareLoad")}
             actions={
               <ActionButton
                 size="sm"
@@ -906,30 +962,30 @@ export function MachineWorkspace({
                 icon="external"
                 onClick={() =>
                   void berthApi
-                    .openToolWindow("task-manager", "/?view=task-manager", "迷你任务管理器", 681, 581, true)
+                    .openToolWindow("task-manager", "/?view=task-manager", tr("common.win.taskManager"), 681, 581, true)
                     .catch((e) => setLocalError(classifyError(e as Error)))
                 }
               >
-                迷你任务管理器
+                {tr("common.win.taskManager")}
               </ActionButton>
             }
           >
             <div className="meter-list">
-              <MeterRow label="CPU" pct={mon?.cpu_pct ?? 0} valueText={mon ? `${Math.round(mon.cpu_pct)}%` : "未知"} />
-              <MeterRow label="内存" pct={memPct} valueText={memValueText} />
+              <MeterRow label="CPU" pct={mon?.cpu_pct ?? 0} valueText={mon ? `${Math.round(mon.cpu_pct)}%` : tr("runtime.common.unknown")} />
+              <MeterRow label={tr("runtime.common.memory")} pct={memPct} valueText={memValueText} />
               {mon?.gpu_pct != null ? (
                 <MeterRow label="GPU" pct={mon.gpu_pct} valueText={`${Math.round(mon.gpu_pct)}%`} />
               ) : null}
               <MeterRow
-                label="磁盘读写"
+                label={tr("runtime.machine.diskIo")}
                 pct={diskPct}
-                valueText={mon ? `${formatShortRate(mon.disk_read_bps)} / ${formatShortRate(mon.disk_write_bps)}` : "未知"}
+                valueText={mon ? `${formatShortRate(mon.disk_read_bps)} / ${formatShortRate(mon.disk_write_bps)}` : tr("runtime.common.unknown")}
                 tone="accent"
               />
               <MeterRow
-                label="网络收发"
+                label={tr("runtime.machine.netIo")}
                 pct={netPct}
-                valueText={mon ? `↓${formatShortRate(mon.net_rx_bps)} ↑${formatShortRate(mon.net_tx_bps)}` : "未知"}
+                valueText={mon ? `↓${formatShortRate(mon.net_rx_bps)} ↑${formatShortRate(mon.net_tx_bps)}` : tr("runtime.common.unknown")}
                 tone="ok"
               />
             </div>
@@ -945,15 +1001,15 @@ export function MachineWorkspace({
       {activeMachineTab === "gate" ? (
         <>
           {(store.runtime?.gate_violations ?? []).length > 0 ? (
-            <SurfacePanel title={`门禁违规 · ${store.runtime?.gate_violations.length ?? 0}`} flush>
+            <SurfacePanel title={tr("runtime.machine.gateViolationsTitle", { count: store.runtime?.gate_violations.length ?? 0 })} flush>
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>项目</th>
-                      <th>问题</th>
-                      <th>处理建议</th>
-                      <th className="col-center">级别</th>
+                      <th>{tr("runtime.common.project")}</th>
+                      <th>{tr("runtime.machine.colIssue")}</th>
+                      <th>{tr("runtime.machine.colRemediation")}</th>
+                      <th className="col-center">{tr("runtime.machine.colSeverity")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -965,7 +1021,7 @@ export function MachineWorkspace({
                         <td className="col-center">
                           <StatusBadge
                             tone={v.severity === "blocked" ? "danger" : "warn"}
-                            label={v.severity === "blocked" ? "拦截" : "警告"}
+                            label={v.severity === "blocked" ? tr("runtime.common.blocked") : tr("runtime.common.warn")}
                           />
                         </td>
                       </tr>
@@ -983,8 +1039,8 @@ export function MachineWorkspace({
                   <MorphIcon name="check" />
                 </span>
                 <div className="att-copy">
-                  <strong>没有未登记开发进程</strong>
-                  <small>活跃监听端口与开发进程均已归属</small>
+                  <strong>{tr("runtime.machine.noUnregTitle")}</strong>
+                  <small>{tr("runtime.machine.noUnregDesc")}</small>
                 </div>
               </div>
             </div>
@@ -1014,12 +1070,12 @@ export function MachineWorkspace({
                           )
                         }
                       >
-                        全部归属到 {grp.label}
+                        {tr("runtime.machine.adoptAllTo", { label: grp.label })}
                       </ActionButton>
                     ) : projects.length > 0 ? (
                       <>
                         <Select
-                          label="选择归属项目"
+                          label={tr("runtime.machine.selectAdoptProject")}
                           value={selectedProjId}
                           onChange={(val) => setAssignTargetProj((cur) => ({ ...cur, [grp.key]: val }))}
                           options={projectOptions}
@@ -1028,14 +1084,14 @@ export function MachineWorkspace({
                           size="sm"
                           variant="primary"
                           disabled={!selectedProj}
-                          disabledReason={!selectedProj ? "请先选择一个目标项目" : undefined}
+                          disabledReason={!selectedProj ? tr("runtime.machine.selectProjectFirst") : undefined}
                           busy={busyGateKey === `grp:${grp.key}`}
                           onClick={() => {
                             if (!selectedProj) return;
                             void adoptItemsToProject(`grp:${grp.key}`, selectedProj.name, selectedProj.local_path, grp.items);
                           }}
                         >
-                          归属到所选项目
+                          {tr("runtime.machine.adoptToSelected")}
                         </ActionButton>
                       </>
                     ) : null
@@ -1046,12 +1102,12 @@ export function MachineWorkspace({
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>进程</th>
-                            <th>类型</th>
+                            <th>{tr("runtime.common.process")}</th>
+                            <th>{tr("runtime.machine.colKind")}</th>
                             <th className="col-num">PID</th>
-                            <th className="col-num">端口</th>
-                            <th className="col-num">内存</th>
-                            <th className="col-actions">操作</th>
+                            <th className="col-num">{tr("runtime.common.port")}</th>
+                            <th className="col-num">{tr("runtime.common.memory")}</th>
+                            <th className="col-actions">{tr("runtime.common.actions")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1062,11 +1118,11 @@ export function MachineWorkspace({
                               <Fragment key={u.identity.pid}>
                                 <tr
                                   onContextMenu={(e) =>
-                                    openContextMenu(e, `进程 ${u.short_label} 操作`, [
+                                    openContextMenu(e, tr("runtime.machine.procMenuLabel", { label: u.short_label }), [
                                       ...(adoptName
                                         ? [
                                             {
-                                              label: `停止并接管到 ${adoptName}`,
+                                              label: tr("runtime.machine.menuStopAdopt", { name: adoptName }),
                                               action: () => {
                                                 setAdoptRestartError(null);
                                                 setAdoptRestartTarget({
@@ -1077,30 +1133,34 @@ export function MachineWorkspace({
                                               },
                                             },
                                             {
-                                              label: `收编到 ${adoptName}`,
+                                              label: tr("runtime.machine.menuAdoptTo", { name: adoptName }),
                                               action: () =>
                                                 void adoptItemsToProject(`one:${u.identity.pid}`, adoptName, adoptDir, [u]),
                                             },
                                           ]
                                         : []),
                                       {
-                                        label: `复制 PID (${u.identity.pid})`,
-                                        action: () => copyText(String(u.identity.pid), `已复制 PID ${u.identity.pid}`),
+                                        label: tr("runtime.common.copyPidLabel", { pid: u.identity.pid }),
+                                        action: () =>
+                                          copyText(
+                                            String(u.identity.pid),
+                                            tr("runtime.common.toastCopiedPid", { pid: u.identity.pid }),
+                                          ),
                                       },
                                       ...(u.cmdline
                                         ? [
                                             {
-                                              label: "复制命令行",
-                                              action: () => copyText(u.cmdline, "已复制命令行"),
+                                              label: tr("runtime.machine.menuCopyCmd"),
+                                              action: () => copyText(u.cmdline, tr("runtime.machine.toastCopiedCmd")),
                                             },
                                           ]
                                         : []),
                                       {
-                                        label: "忽略此类进程",
+                                        label: tr("runtime.machine.menuIgnoreProc"),
                                         action: () => void ignoreProcessLabel(u.short_label),
                                       },
                                       {
-                                        label: "停止进程",
+                                        label: tr("runtime.machine.menuStopProc"),
                                         danger: true,
                                         dividerBefore: true,
                                         action: () => setKillTarget({ u }),
@@ -1112,8 +1172,8 @@ export function MachineWorkspace({
                                     <Tooltip
                                       label={
                                         [
-                                          u.identity.exe ? `可执行文件：${u.identity.exe}` : "",
-                                          u.cmdline ? `命令：${u.cmdline}` : "",
+                                          u.identity.exe ? tr("runtime.common.exeTooltip", { exe: u.identity.exe }) : "",
+                                          u.cmdline ? tr("runtime.common.cmdTooltip", { cmd: u.cmdline }) : "",
                                         ]
                                           .filter(Boolean)
                                           .join(" · ") || undefined
@@ -1125,9 +1185,9 @@ export function MachineWorkspace({
                                       <Tooltip
                                         label={
                                           [
-                                            u.cmdline ? `命令：${u.cmdline}` : "",
-                                            u.identity.exe ? `可执行文件：${u.identity.exe}` : "",
-                                            u.cwd ? `目录：${u.cwd}` : "",
+                                            u.cmdline ? tr("runtime.common.cmdTooltip", { cmd: u.cmdline }) : "",
+                                            u.identity.exe ? tr("runtime.common.exeTooltip", { exe: u.identity.exe }) : "",
+                                            u.cwd ? tr("runtime.common.dirTooltip", { dir: u.cwd }) : "",
                                           ]
                                             .filter(Boolean)
                                             .join(" · ") || undefined
@@ -1151,7 +1211,7 @@ export function MachineWorkspace({
                                             key={port}
                                             label={`:${port}`}
                                             value={`http://localhost:${port}`}
-                                            title={`点击在浏览器打开 http://localhost:${port}`}
+                                            title={tr("runtime.common.openInBrowserTitle", { port })}
                                             onActivate={() =>
                                               void berthApi
                                                 .openLocalURL(port)
@@ -1160,7 +1220,7 @@ export function MachineWorkspace({
                                           />
                                         ))}
                                         {u.ports.length > 2 ? (
-                                          <Tooltip label={`全部监听端口：${u.ports.map((p) => `:${p}`).join(", ")}`}>
+                                          <Tooltip label={tr("runtime.machine.allListeningPorts", { ports: u.ports.map((p) => `:${p}`).join(", ") })}>
                                             <span className="collection-note tabular-nums">+{u.ports.length - 2}</span>
                                           </Tooltip>
                                         ) : null}
@@ -1177,7 +1237,7 @@ export function MachineWorkspace({
                                           <ActionButton
                                             size="sm"
                                             variant="ghost"
-                                            title="先停止当前进程释放端口，再写入服务配置由 Berth 托管重启（需确认）"
+                                            title={tr("runtime.machine.stopAdoptTitle")}
                                             busy={busyGateKey === `adoptrestart:${u.identity.pid}`}
                                             onClick={() => {
                                               setAdoptRestartError(null);
@@ -1188,38 +1248,38 @@ export function MachineWorkspace({
                                               });
                                             }}
                                           >
-                                            停止并接管
+                                            {tr("runtime.machine.stopAdoptBtn")}
                                           </ActionButton>
                                           <ActionButton
                                             size="sm"
                                             variant="ghost"
-                                            title="保持当前进程不断连，直接将其启动命令登记为项目受管服务"
+                                            title={tr("runtime.machine.adoptTitle")}
                                             busy={busyGateKey === `one:${u.identity.pid}`}
                                             onClick={() =>
                                               void adoptItemsToProject(`one:${u.identity.pid}`, adoptName, adoptDir, [u])
                                             }
                                           >
-                                            收编为服务
+                                            {tr("runtime.machine.adoptBtn")}
                                           </ActionButton>
                                         </>
                                       ) : null}
                                       <ActionButton
                                         size="sm"
                                         variant="ghost"
-                                        title={`将 ${u.short_label} 加入忽略规则，不再作为未登记进程告警`}
+                                        title={tr("runtime.machine.ignoreBtnTitle", { label: u.short_label })}
                                         onClick={() => void ignoreProcessLabel(u.short_label)}
                                       >
-                                        忽略
+                                        {tr("runtime.machine.ignoreBtn")}
                                       </ActionButton>
                                       <ActionButton
                                         size="sm"
                                         variant="ghost"
-                                        title={`安全核验 PID ${u.identity.pid} 身份后强制结束该进程（需二次确认）`}
+                                        title={tr("runtime.machine.stopBtnTitle", { pid: u.identity.pid })}
                                         onClick={() =>
                                           setKillTarget({ u })
                                         }
                                       >
-                                        停止
+                                        {tr("runtime.common.stop")}
                                       </ActionButton>
                                     </span>
                                   </td>
@@ -1243,36 +1303,36 @@ export function MachineWorkspace({
           <div className="desktop-toolbar">
             <div className="desktop-toolbar-lead">
               <FilterChipBar<"dev" | "unreg" | "sys" | "all">
-                ariaLabel="筛选端口范围"
+                ariaLabel={tr("runtime.ports.scopeAria")}
                 value={portScope}
                 onChange={setPortScope}
                 items={[
-                  { value: "dev", label: "开发相关", count: portCounts.dev },
-                  { value: "unreg", label: "未登记", count: portCounts.unreg },
-                  { value: "sys", label: "系统与应用", count: portCounts.sys },
-                  { value: "all", label: "全部", count: portCounts.all },
+                  { value: "dev", label: tr("runtime.ports.scopeDev"), count: portCounts.dev },
+                  { value: "unreg", label: tr("runtime.common.unregistered"), count: portCounts.unreg },
+                  { value: "sys", label: tr("runtime.ports.scopeSys"), count: portCounts.sys },
+                  { value: "all", label: tr("runtime.common.all"), count: portCounts.all },
                 ]}
               />
             </div>
             <div className="desktop-toolbar-actions">
               <SearchField
-                label="查找端口或进程"
+                label={tr("runtime.ports.searchLabel")}
                 value={portQuery}
                 onChange={setPortQuery}
-                placeholder="查找端口、进程或项目…"
+                placeholder={tr("runtime.ports.searchPlaceholder")}
               />
               {!standaloneTab ? (
                 <>
                   <IconButton
                     icon="external"
-                    label="在新窗口打开本机监听端口"
+                    label={tr("runtime.ports.openPortsWindow")}
                     onClick={() =>
                       void berthApi.openPortsWindow().catch((e) => setLocalError(classifyError(e as Error)))
                     }
                   />
                   <IconButton
                     icon="container"
-                    label="在新窗口打开本机 Docker 引擎"
+                    label={tr("runtime.ports.openDockerWindow")}
                     onClick={() =>
                       void berthApi.openDockerWindow().catch((e) => setLocalError(classifyError(e as Error)))
                     }
@@ -1284,8 +1344,8 @@ export function MachineWorkspace({
 
           {(portBands ?? []).length > 0 ? (
             <TuckStrip
-              title="端口段分布条"
-              summary={`开发监听 ${portCounts.dev} · 全部 ${portCounts.all}`}
+              title={tr("runtime.ports.bandStripTitle")}
+              summary={tr("runtime.ports.bandStripSummary", { dev: portCounts.dev, all: portCounts.all })}
               storageKey="machine.portBandStrip"
               defaultOpen
             >
@@ -1315,15 +1375,15 @@ export function MachineWorkspace({
           ) : null}
 
           {(store.runtime?.port_diagnostics ?? []).length > 0 ? (
-            <SurfacePanel title="端口与暴露面诊断" flush>
+            <SurfacePanel title={tr("runtime.ports.diagTitle")} flush>
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th className="col-num">端口</th>
-                      <th>所属</th>
-                      <th>诊断说明</th>
-                      <th className="col-center">类型</th>
+                      <th className="col-num">{tr("runtime.common.port")}</th>
+                      <th>{tr("runtime.ports.colOwner")}</th>
+                      <th>{tr("runtime.ports.colDiag")}</th>
+                      <th className="col-center">{tr("runtime.machine.colKind")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1333,7 +1393,7 @@ export function MachineWorkspace({
                           <CopyPill
                             label={`:${diag.port}`}
                             value={`http://localhost:${diag.port}`}
-                            title={`点击在浏览器打开 http://localhost:${diag.port}`}
+                            title={tr("runtime.common.openInBrowserTitle", { port: diag.port })}
                             tone="neutral"
                             onActivate={() =>
                               void berthApi
@@ -1347,11 +1407,11 @@ export function MachineWorkspace({
                         <td className="col-center">
                           <StatusBadge
                             tone="warn"
-                            label={diag.kind === "reserved" ? "系统保留端口" : "全网卡暴露"}
+                            label={diag.kind === "reserved" ? tr("runtime.ports.diagReserved") : tr("runtime.ports.diagWildcard")}
                             tooltip={
                               diag.kind === "reserved"
-                                ? "位于操作系统动态保留端口区间，绑定可能不稳定"
-                                : "监听 0.0.0.0 或 ::，同一局域网设备可直接访问该开发端口"
+                                ? tr("runtime.ports.diagReservedTip")
+                                : tr("runtime.ports.diagWildcardTip")
                             }
                           />
                         </td>
@@ -1365,7 +1425,7 @@ export function MachineWorkspace({
 
           {portGroups.length === 0 ? (
             <SurfacePanel>
-              <EmptyState summary="当前筛选条件下没有监听端口" />
+              <EmptyState summary={tr("runtime.ports.empty")} />
             </SurfacePanel>
           ) : (
             portGroups.map(([groupName, slots]) => (
@@ -1381,11 +1441,11 @@ export function MachineWorkspace({
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th className="col-num">端口</th>
-                          <th>进程 / 服务</th>
-                          <th>地址 / PID</th>
-                          <th className="col-center">来源</th>
-                          <th className="col-actions">操作</th>
+                          <th className="col-num">{tr("runtime.common.port")}</th>
+                          <th>{tr("runtime.ports.colProcSvc")}</th>
+                          <th>{tr("runtime.ports.colAddrPid")}</th>
+                          <th className="col-center">{tr("runtime.ports.colSource")}</th>
+                          <th className="col-actions">{tr("runtime.common.actions")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1396,35 +1456,39 @@ export function MachineWorkspace({
                             <Fragment key={rowKey}>
                               <tr
                                 onContextMenu={(e) =>
-                                  openContextMenu(e, `端口 :${s.port} 操作`, [
+                                  openContextMenu(e, tr("runtime.ports.menuLabel", { port: s.port }), [
                                     {
-                                      label: `打开 http://localhost:${s.port}`,
+                                      label: tr("runtime.ports.menuOpenUrl", { port: s.port }),
                                       action: () =>
                                         void berthApi
                                           .openLocalURL(s.port)
                                           .catch((err) => setLocalError(classifyError(err as Error))),
                                     },
                                     {
-                                      label: "复制本地地址",
+                                      label: tr("runtime.ports.menuCopyUrl"),
                                       action: () =>
-                                        copyText(`http://localhost:${s.port}`, `已复制 http://localhost:${s.port}`),
+                                        copyText(
+                                          `http://localhost:${s.port}`,
+                                          tr("runtime.ports.toastCopiedText", { text: `http://localhost:${s.port}` }),
+                                        ),
                                     },
                                     {
-                                      label: `复制端口号 (${s.port})`,
-                                      action: () => copyText(String(s.port), `已复制端口 ${s.port}`),
+                                      label: tr("runtime.ports.menuCopyPort", { port: s.port }),
+                                      action: () =>
+                                        copyText(String(s.port), tr("runtime.ports.toastCopiedPort", { port: s.port })),
                                     },
                                     ...(s.container_id
                                       ? [
                                           {
-                                            label: "复制容器 ID",
-                                            action: () => copyText(s.container_id!, "已复制容器 ID"),
+                                            label: tr("runtime.ports.menuCopyContainerId"),
+                                            action: () => copyText(s.container_id!, tr("runtime.ports.toastCopiedContainerId")),
                                           },
                                         ]
                                       : []),
                                     ...(unregMatch
                                       ? [
                                           {
-                                            label: "停止监听进程",
+                                            label: tr("runtime.ports.menuStopListener"),
                                             danger: true,
                                             dividerBefore: true,
                                             action: () => setKillTarget({ u: unregMatch, port: s.port }),
@@ -1438,7 +1502,7 @@ export function MachineWorkspace({
                                   <CopyPill
                                     label={`:${s.port}`}
                                     value={`http://localhost:${s.port}`}
-                                    title={`点击在浏览器打开 http://localhost:${s.port}`}
+                                    title={tr("runtime.common.openInBrowserTitle", { port: s.port })}
                                     tone={s.kind === "conflict" ? "warn" : "neutral"}
                                     onActivate={() =>
                                       void berthApi
@@ -1452,8 +1516,8 @@ export function MachineWorkspace({
                                     <Tooltip
                                       label={
                                         [
-                                          unregMatch.cmdline ? `命令：${unregMatch.cmdline}` : "",
-                                          unregMatch.identity.exe ? `可执行文件：${unregMatch.identity.exe}` : "",
+                                          unregMatch.cmdline ? tr("runtime.common.cmdTooltip", { cmd: unregMatch.cmdline }) : "",
+                                          unregMatch.identity.exe ? tr("runtime.common.exeTooltip", { exe: unregMatch.identity.exe }) : "",
                                         ]
                                           .filter(Boolean)
                                           .join(" · ") || undefined
@@ -1483,20 +1547,20 @@ export function MachineWorkspace({
                                     }
                                     label={
                                       s.container_name
-                                        ? "容器"
+                                        ? tr("runtime.ports.badgeContainer")
                                         : s.kind === "managed"
-                                          ? "已登记"
+                                          ? tr("runtime.ports.badgeManaged")
                                           : s.kind === "unregistered"
-                                            ? "未登记"
+                                            ? tr("runtime.common.unregistered")
                                             : s.kind === "conflict"
-                                              ? "冲突"
-                                              : "外部"
+                                              ? tr("runtime.ports.badgeConflict")
+                                              : tr("runtime.ports.badgeExternal")
                                     }
                                     tooltip={
                                       s.kind === "conflict"
-                                        ? "服务声明端口与当前实际监听进程不一致"
+                                        ? tr("runtime.ports.tipConflict")
                                         : s.kind === "unregistered"
-                                          ? "未登记到 Berth 项目配置的本地开发监听进程"
+                                          ? tr("runtime.ports.tipUnregistered")
                                           : undefined
                                     }
                                   />
@@ -1512,13 +1576,13 @@ export function MachineWorkspace({
                                           .catch((e) => setLocalError(classifyError(e as Error)))
                                       }
                                     >
-                                      打开
+                                      {tr("runtime.common.open")}
                                     </ActionButton>
                                     {unregMatch?.project_name && unregMatch?.project_dir ? (
                                       <ActionButton
                                         size="sm"
                                         variant="ghost"
-                                        title="先停止当前监听进程释放端口，再写入配置由 Berth 托管重启（需确认）"
+                                        title={tr("runtime.ports.stopAdoptTip")}
                                         busy={busyGateKey === `adoptrestart:${unregMatch.identity.pid}`}
                                         onClick={() => {
                                           setAdoptRestartError(null);
@@ -1529,19 +1593,19 @@ export function MachineWorkspace({
                                           });
                                         }}
                                       >
-                                        停止并接管
+                                        {tr("runtime.machine.stopAdoptBtn")}
                                       </ActionButton>
                                     ) : null}
                                     {unregMatch ? (
                                       <ActionButton
                                         size="sm"
                                         variant="ghost"
-                                        title={`安全核验 PID ${unregMatch.identity.pid} 身份后结束监听 :${s.port} 的进程（需二次确认）`}
+                                        title={tr("runtime.ports.stopListenerTip", { pid: unregMatch.identity.pid, port: s.port })}
                                         onClick={() =>
                                           setKillTarget({ u: unregMatch, port: s.port })
                                         }
                                       >
-                                        停止
+                                        {tr("runtime.common.stop")}
                                       </ActionButton>
                                     ) : null}
                                   </span>
@@ -1565,59 +1629,66 @@ export function MachineWorkspace({
           <div className="desktop-toolbar">
             <div className="desktop-toolbar-lead">
               <FilterChipBar<"all" | "running" | "stopped">
-                ariaLabel="筛选 Docker 容器状态"
+                ariaLabel={tr("runtime.docker.scopeAria")}
                 value={dockerScope}
                 onChange={setDockerScope}
                 items={[
-                  { value: "all", label: "全部", count: containers.length },
-                  { value: "running", label: "运行中", count: containers.filter((c) => c.running).length },
-                  { value: "stopped", label: "已停止", count: containers.filter((c) => !c.running).length },
+                  { value: "all", label: tr("runtime.common.all"), count: containers.length },
+                  { value: "running", label: tr("runtime.common.running"), count: containers.filter((c) => c.running).length },
+                  { value: "stopped", label: tr("runtime.common.stopped"), count: containers.filter((c) => !c.running).length },
                 ]}
               />
             </div>
             <div className="desktop-toolbar-actions">
               <SearchField
-                label="查找容器"
+                label={tr("runtime.docker.searchLabel")}
                 value={dockerQuery}
                 onChange={setDockerQuery}
-                placeholder="查找容器名、镜像或项目…"
+                placeholder={tr("runtime.docker.searchPlaceholder")}
               />
               <ActionButton
                 size="sm"
                 variant="ghost"
                 onClick={() => store.navigate({ workspace: "space", spaceTab: "recycle" })}
               >
-                清理闲置资源
+                {tr("runtime.docker.cleanUnused")}
               </ActionButton>
             </div>
           </div>
 
           {store.activeMenuActions("container").length === 0 ? (
-            <PluginHint pluginId="lazydocker" feature="Lazydocker 容器看板" />
+            <PluginHint pluginId="lazydocker" feature={tr("runtime.docker.pluginFeature")} />
           ) : null}
           <SurfacePanel
-            title="容器"
+            title={tr("runtime.docker.panelTitle")}
             meta={
               store.docker?.available
-                ? `${containers.filter((c) => c.running).length} 运行中 / 共 ${containers.length} 个`
-                : "引擎未连接"
+                ? tr("runtime.docker.metaCounts", {
+                    running: containers.filter((c) => c.running).length,
+                    total: containers.length,
+                  })
+                : tr("runtime.docker.metaDisconnected")
             }
             flush
           >
             {!store.docker?.available ? (
-              <EmptyState summary={store.docker?.unavailable_reason || "未检测到运行中的 Docker 引擎"} />
+              <EmptyState summary={store.docker?.unavailable_reason || tr("runtime.docker.emptyEngine")} />
             ) : filteredContainers.length === 0 ? (
-              <EmptyState summary={containers.length === 0 ? "当前没有 Docker 容器" : "当前筛选下没有匹配的容器"} />
+              <EmptyState
+                summary={
+                  containers.length === 0 ? tr("runtime.docker.emptyContainers") : tr("runtime.docker.emptyFiltered")
+                }
+              />
             ) : (
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>容器</th>
-                      <th>镜像</th>
-                      <th>项目</th>
-                      <th className="col-center">状态</th>
-                      <th className="col-actions">操作</th>
+                      <th>{tr("runtime.docker.panelTitle")}</th>
+                      <th>{tr("runtime.docker.colImage")}</th>
+                      <th>{tr("runtime.common.project")}</th>
+                      <th className="col-center">{tr("runtime.common.status")}</th>
+                      <th className="col-actions">{tr("runtime.common.actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1625,11 +1696,16 @@ export function MachineWorkspace({
                       const controlContainer = (action: "start" | "stop" | "restart") => {
                         setBusyContainerId(c.id);
                         setLocalError(null);
-                        const verb = action === "stop" ? "已停止" : action === "restart" ? "已重启" : "已启动";
+                        const toastKey =
+                          action === "stop"
+                            ? "runtime.docker.toastStopped"
+                            : action === "restart"
+                              ? "runtime.docker.toastRestarted"
+                              : "runtime.docker.toastStarted";
                         void berthApi
                           .controlDockerContainer(c.id, action)
                           .then(() => store.refreshMachine(true))
-                          .then(() => store.showToast(`${verb}容器 ${c.name}`))
+                          .then(() => store.showToast(tr(toastKey, { name: c.name })))
                           .catch((e) => setLocalError(classifyError(e as Error)))
                           .finally(() => setBusyContainerId(null));
                       };
@@ -1637,31 +1713,31 @@ export function MachineWorkspace({
                         <tr
                           key={c.id}
                           onContextMenu={(e) =>
-                            openContextMenu(e, `容器 ${c.name} 操作`, [
+                            openContextMenu(e, tr("runtime.docker.menuLabel", { name: c.name }), [
                               {
-                                label: "查看日志",
+                                label: tr("runtime.docker.menuViewLogs"),
                                 action: () =>
                                   void berthApi
                                     .openServiceLogWindow(c.project || "docker", c.name, c.id, true)
                                     .catch((err) => setLocalError(classifyError(err as Error))),
                               },
                               {
-                                label: "重启容器",
+                                label: tr("runtime.docker.menuRestart"),
                                 action: () => controlContainer("restart"),
                               },
                               {
-                                label: c.running ? "停止容器" : "启动容器",
+                                label: c.running ? tr("runtime.docker.menuStop") : tr("runtime.docker.menuStart"),
                                 danger: c.running,
                                 action: () => controlContainer(c.running ? "stop" : "start"),
                               },
                               {
-                                label: "复制容器 ID",
+                                label: tr("runtime.ports.menuCopyContainerId"),
                                 dividerBefore: true,
-                                action: () => copyText(c.id, "已复制容器 ID"),
+                                action: () => copyText(c.id, tr("runtime.ports.toastCopiedContainerId")),
                               },
                               {
-                                label: "复制镜像名",
-                                action: () => copyText(c.image_name, "已复制镜像名"),
+                                label: tr("runtime.docker.menuCopyImage"),
+                                action: () => copyText(c.image_name, tr("runtime.docker.toastCopiedImage")),
                               },
                             ])
                           }
@@ -1675,21 +1751,24 @@ export function MachineWorkspace({
                           <td><span className="collection-note">{c.image_name}</span></td>
                           <td><span className="collection-note">{c.project || "—"}</span></td>
                           <td className="col-center">
-                            <StatusBadge tone={c.running ? "ok" : "neutral"} label={c.running ? "运行中" : "已停止"} />
+                            <StatusBadge
+                              tone={c.running ? "ok" : "neutral"}
+                              label={c.running ? tr("runtime.common.running") : tr("runtime.common.stopped")}
+                            />
                           </td>
                           <td className="col-actions">
                             <span className="table-row-actions row-hover-actions">
                               <ActionButton
                                 size="sm"
                                 variant="ghost"
-                                title="在独立日志窗口查看容器日志"
+                                title={tr("runtime.docker.logsTip")}
                                 onClick={() =>
                                   void berthApi
                                     .openServiceLogWindow(c.project || "docker", c.name, c.id, true)
                                     .catch((err) => setLocalError(classifyError(err as Error)))
                                 }
                               >
-                                日志
+                                {tr("runtime.docker.logsBtn")}
                               </ActionButton>
                               <ActionButton
                                 size="sm"
@@ -1697,7 +1776,7 @@ export function MachineWorkspace({
                                 busy={busyContainerId === c.id}
                                 onClick={() => controlContainer(c.running ? "stop" : "start")}
                               >
-                                {c.running ? "停止" : "启动"}
+                                {c.running ? tr("runtime.common.stop") : tr("runtime.common.start")}
                               </ActionButton>
                             </span>
                           </td>
@@ -1724,14 +1803,14 @@ export function MachineWorkspace({
       <ConfirmDialog
         open={Boolean(killTarget)}
         danger
-        title={killTarget?.port ? `释放端口 :${killTarget.port}` : "结束进程"}
+        title={killTarget?.port ? tr("runtime.dialog.releasePortTitle", { port: killTarget.port }) : tr("runtime.dialog.killProcTitle")}
         items={killTarget ? [`${killTarget.u.short_label} (PID ${killTarget.u.identity.pid})`] : []}
         consequence={
           killTarget?.port
-            ? "监听该端口的进程会被强制结束，端口立即释放。未保存的数据可能丢失，无法撤回。"
-            : "进程会被强制结束，未保存的数据可能丢失，无法撤回。"
+            ? tr("runtime.dialog.killPortConsequence")
+            : tr("runtime.dialog.killProcConsequence")
         }
-        confirmLabel="结束进程"
+        confirmLabel={tr("runtime.dialog.killProcTitle")}
         busy={Boolean(killTarget) && busyGateKey === `kill:${killTarget?.u.identity.pid}`}
         error={killError}
         onConfirm={() => {
@@ -1745,18 +1824,20 @@ export function MachineWorkspace({
 
       <ConfirmDialog
         open={Boolean(adoptRestartTarget)}
-        title="停止并接管进程"
+        title={tr("runtime.dialog.adoptRestartTitle")}
         items={
           adoptRestartTarget
             ? [
                 `${adoptRestartTarget.u.short_label} (PID ${adoptRestartTarget.u.identity.pid})`,
-                `项目：${adoptRestartTarget.projectName}`,
-                ...(adoptRestartTarget.u.ports.length > 0 ? [`端口：:${adoptRestartTarget.u.ports[0]}`] : []),
+                tr("runtime.dialog.adoptRestartProject", { name: adoptRestartTarget.projectName }),
+                ...(adoptRestartTarget.u.ports.length > 0
+                  ? [tr("runtime.dialog.adoptRestartPort", { port: adoptRestartTarget.u.ports[0] })]
+                  : []),
               ]
             : []
         }
-        consequence="将先停止当前未登记进程并等待端口释放，写入服务配置后立即由 Berth 托管重启。"
-        confirmLabel="停止并接管"
+        consequence={tr("runtime.dialog.adoptRestartConsequence")}
+        confirmLabel={tr("runtime.machine.stopAdoptBtn")}
         busy={Boolean(adoptRestartTarget) && busyGateKey === `adoptrestart:${adoptRestartTarget?.u.identity.pid}`}
         error={adoptRestartError}
         onCancel={() => {
@@ -1784,7 +1865,7 @@ export function MachineWorkspace({
               setAdoptRestartTarget(null);
               return Promise.all([store.refreshRuntime(false, snap), store.refreshFleet(true)]);
             })
-            .then(() => store.showToast(`已停止并接管 ${svcName} 到 ${target.projectName}`))
+            .then(() => store.showToast(tr("runtime.dialog.toastAdoptRestarted", { service: svcName, project: target.projectName })))
             .catch((err) => setAdoptRestartError(classifyError(err as Error)))
             .finally(() => setBusyGateKey(null));
         }}

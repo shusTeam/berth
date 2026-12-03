@@ -9,6 +9,7 @@ import type {
   SSHTunnelView,
 } from "../api/types";
 import { useBerthStore } from "../state/BerthStore";
+import { useI18n } from "../i18n";
 import { DistroBadge } from "../ui/DistroBadge";
 import { Checkbox, DirectoryPicker, Select, TextAreaField, TextField } from "../ui/controls";
 import { MorphIcon } from "../ui/MorphIcon";
@@ -23,7 +24,7 @@ import {
   TagPill,
 } from "../ui/primitives";
 import { SSHHardeningPanel } from "./SSHHardeningPanel";
-import { formatRemoteBytes, parentPosixPath } from "./sshFormatting";
+import { formatRemoteBytes, parentPosixPath, splitInlineCode } from "./sshFormatting";
 
 const LazySSHTerminal = lazy(() => import("../ui/SSHTerminal"));
 
@@ -52,6 +53,7 @@ export function SSHWorkbenchView({
   initialSideTab?: string;
   detached?: boolean;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = store.sshHosts ?? [];
 
@@ -94,12 +96,12 @@ export function SSHWorkbenchView({
         if (saved.tabs && saved.tabs.length > 0) {
           setTabs((prev) => {
             if (prev.length > 0) return prev;
-            const restored: WorkbenchSessionTab[] = saved.tabs.map((t, idx) => ({
-              tabId: t.tab_id || `wb-${t.host_id}-${idx + 1}`,
-              hostId: t.host_id,
+            const restored: WorkbenchSessionTab[] = saved.tabs.map((tabItem, idx) => ({
+              tabId: tabItem.tab_id || `wb-${tabItem.host_id}-${idx + 1}`,
+              hostId: tabItem.host_id,
               splitMode:
-                t.split_mode === "horizontal" || t.split_mode === "vertical" ? t.split_mode : "none",
-              splitHostId: t.split_host_id || t.host_id,
+                tabItem.split_mode === "horizontal" || tabItem.split_mode === "vertical" ? tabItem.split_mode : "none",
+              splitHostId: tabItem.split_host_id || tabItem.host_id,
             }));
             if (saved.active_tab_id && restored.some((r) => r.tabId === saved.active_tab_id)) {
               setActiveTabId(saved.active_tab_id);
@@ -118,12 +120,12 @@ export function SSHWorkbenchView({
     if (detached || !hydratedRef.current) return undefined;
     const timer = window.setTimeout(() => {
       const hostTabs = tabs
-        .filter((t) => !t.container)
-        .map((t) => ({
-          tab_id: t.tabId,
-          host_id: t.hostId,
-          split_mode: t.splitMode,
-          split_host_id: t.splitHostId,
+        .filter((tabItem) => !tabItem.container)
+        .map((tabItem) => ({
+          tab_id: tabItem.tabId,
+          host_id: tabItem.hostId,
+          split_mode: tabItem.splitMode,
+          split_host_id: tabItem.splitHostId,
         }));
       void berthApi
         .saveSSHWorkspaceState({
@@ -161,7 +163,7 @@ export function SSHWorkbenchView({
     clearWorkbenchContainerTarget();
     setTabs((prev) => {
       const existing = prev.find(
-        (t) => t.hostId === ctrTarget.hostId && t.container === ctrTarget.container,
+        (tabItem) => tabItem.hostId === ctrTarget.hostId && tabItem.container === ctrTarget.container,
       );
       if (existing) {
         setActiveTabId(existing.tabId);
@@ -183,7 +185,7 @@ export function SSHWorkbenchView({
     const targetId = initialHostId || store.activeSSHHostId;
     if (!targetId) return;
     setTabs((prev) => {
-      const existing = prev.find((t) => t.hostId === targetId && !t.container);
+      const existing = prev.find((tabItem) => tabItem.hostId === targetId && !tabItem.container);
       if (existing) {
         setActiveTabId(existing.tabId);
         return prev;
@@ -301,16 +303,16 @@ export function SSHWorkbenchView({
 
   const closeSessionTab = (tabId: string) => {
     setTabs((prev) => {
-      const target = prev.find((t) => t.tabId === tabId);
+      const target = prev.find((tabItem) => tabItem.tabId === tabId);
       if (target) {
         closePersistentPaneSession(`wb:${target.tabId}:primary`);
         closePersistentPaneSession(`wb:${target.tabId}:secondary:${target.splitHostId}`);
       }
-      const next = prev.filter((t) => t.tabId !== tabId);
+      const next = prev.filter((tabItem) => tabItem.tabId !== tabId);
       if (activeTabId === tabId) {
         setActiveTabId(next[next.length - 1]?.tabId ?? "");
       }
-      if (target && !next.some((t) => t.hostId === target.hostId)) {
+      if (target && !next.some((tabItem) => tabItem.hostId === target.hostId)) {
         store.closeWorkbenchTab(target.hostId);
       }
       return next;
@@ -320,14 +322,14 @@ export function SSHWorkbenchView({
   const toggleSplit = (mode: "horizontal" | "vertical") => {
     if (!activeTab) return;
     setTabs((prev) =>
-      prev.map((t) =>
-        t.tabId === activeTab.tabId
+      prev.map((tabItem) =>
+        tabItem.tabId === activeTab.tabId
           ? {
-              ...t,
-              splitMode: t.splitMode === mode ? "none" : mode,
-              splitHostId: t.splitHostId || t.hostId,
+              ...tabItem,
+              splitMode: tabItem.splitMode === mode ? "none" : mode,
+              splitHostId: tabItem.splitHostId || tabItem.hostId,
             }
-          : t,
+          : tabItem,
       ),
     );
   };
@@ -367,7 +369,7 @@ export function SSHWorkbenchView({
       setTunnels(await berthApi.listSSHTunnels());
       setTunnelRemotePort("");
       setTunnelLocalPort("");
-      store.showToast(`已建立本地安全隧道 ${tun.local_addr} → ${tun.remote_addr}`);
+      store.showToast(t("ssh.workbench.tunnelCreatedToast", { local: tun.local_addr, remote: tun.remote_addr }));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -378,8 +380,8 @@ export function SSHWorkbenchView({
   if (hosts.length === 0) {
     return (
       <EmptyState
-        summary="尚未配置远程主机，先在主机库添加一台服务器即可开启多标签分屏终端工作台"
-        actionLabel={detached ? undefined : "前往主机库"}
+        summary={t("ssh.workbench.emptyHosts")}
+        actionLabel={detached ? undefined : t("ssh.workbench.goVault")}
         onAction={detached ? undefined : () => store.setHostsTab("vault")}
       />
     );
@@ -389,8 +391,8 @@ export function SSHWorkbenchView({
     return (
       <div className="workspace-stack">
         <EmptyState
-          summary="当前没有打开的 SSH 会话标签，选择一台远程主机立即建立交互终端"
-          actionLabel={`连接 ${hosts[0].name}`}
+          summary={t("ssh.workbench.emptyTabs")}
+          actionLabel={t("ssh.workbench.connectHost", { name: hosts[0].name })}
           onAction={() => openNewSessionForHost(hosts[0].id)}
         />
       </div>
@@ -398,13 +400,13 @@ export function SSHWorkbenchView({
   }
 
   const primaryHost = hosts.find((h) => h.id === activeTab.hostId) ?? hosts[0];
-  const hostTunnels = tunnels.filter((t) => t.host_id === activeHost?.id);
+  const hostTunnels = tunnels.filter((tun) => tun.host_id === activeHost?.id);
 
   return (
     <div className="ssh-workbench-shell" data-detached={detached ? "true" : undefined}>
-      {/* 顶部多会话标签栏 + 分屏与侧栏控制 */}
+      {/* Top session tab bar + split & sidebar toggles */}
       <div className="ssh-workbench-bar">
-        <div className="ssh-workbench-tabs" role="tablist" aria-label="SSH 终端会话标签">
+        <div className="ssh-workbench-tabs" role="tablist" aria-label={t("ssh.workbench.tabsAria")}>
           {tabs.map((tab, idx) => {
             const h = hosts.find((item) => item.id === tab.hostId);
             const p = h ? store.sshProbes[h.id] : undefined;
@@ -424,17 +426,17 @@ export function SSHWorkbenchView({
                 <DistroBadge distroId={p?.distro_id} osText={p?.os} compact />
                 <span>
                   {h?.name ?? tab.hostId}
-                  {tab.container ? ` · 容器 ${tab.container}` : ""}
+                  {tab.container ? t("ssh.workbench.containerSuffix", { name: tab.container }) : ""}
                 </span>
                 {!tab.container && tabs.filter((x) => x.hostId === tab.hostId && !x.container).length > 1 ? (
                   <span className="collection-note">#{idx + 1}</span>
                 ) : null}
-                {tab.splitMode !== "none" ? <StatusBadge tone="info" label="分屏" /> : null}
+                {tab.splitMode !== "none" ? <StatusBadge tone="info" label={t("ssh.workbench.splitBadge")} /> : null}
                 {tabs.length > 1 || !detached ? (
                   <button
                     type="button"
                     className="ssh-workbench-tab-close"
-                    aria-label={`关闭会话 ${h?.name ?? tab.hostId}`}
+                    aria-label={t("ssh.workbench.closeSessionAria", { name: h?.name ?? tab.hostId })}
                     onClick={(e) => {
                       e.stopPropagation();
                       closeSessionTab(tab.tabId);
@@ -447,7 +449,7 @@ export function SSHWorkbenchView({
             );
           })}
           <Select
-            label="新建主机终端标签"
+            label={t("ssh.workbench.newTabAria")}
             value={primaryHost.id}
             options={hosts.map((h) => ({ value: h.id, label: `+ ${h.name}` }))}
             onChange={(hid) => openNewSessionForHost(hid)}
@@ -461,14 +463,14 @@ export function SSHWorkbenchView({
             onClick={() => toggleSplit("horizontal")}
           >
             <MorphIcon name={activeTab.splitMode === "vertical" ? "split-v" : "split-h"} size={15} />
-            <span>左右分屏</span>
+            <span>{t("ssh.workbench.splitH")}</span>
           </ActionButton>
           <ActionButton
             size="sm"
             variant={activeTab.splitMode === "vertical" ? "primary" : "ghost"}
             onClick={() => toggleSplit("vertical")}
           >
-            上下分屏
+            {t("ssh.workbench.splitV")}
           </ActionButton>
           {activeHost ? (
             <ActionButton
@@ -476,7 +478,7 @@ export function SSHWorkbenchView({
               variant="ghost"
               onClick={() => void berthApi.openSSHHostSystemTerminal(activeHost.id).catch((e) => setLocalError(classifyError(e)))}
             >
-              系统终端
+              {t("ssh.common.systemTerminal")}
             </ActionButton>
           ) : null}
           {!detached && activeHost ? (
@@ -485,7 +487,7 @@ export function SSHWorkbenchView({
               variant="secondary"
               onClick={() => void berthApi.openSSHWorkbenchWindow(activeHost.id, sideTab).catch((e) => setLocalError(classifyError(e)))}
             >
-              独立窗口
+              {t("ssh.common.standaloneWindow")}
             </ActionButton>
           ) : null}
           <ActionButton
@@ -494,14 +496,13 @@ export function SSHWorkbenchView({
             onClick={() => setSideOpen((v) => !v)}
           >
             <MorphIcon name={sideOpen ? "sidebar-open" : "sidebar-closed"} size={15} />
-            <span>{sideOpen ? "收起侧栏" : "伴随运维"}</span>
+            <span>{sideOpen ? t("ssh.workbench.collapseSide") : t("ssh.workbench.openSide")}</span>
           </ActionButton>
         </div>
       </div>
 
       <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
 
-      {/* 主体：左多标签常驻分屏终端（0ms 瞬切） + 右可折叠伴随运维/SFTP/安全侧栏 */}
       <div className="ssh-workbench-body" data-side-open={sideOpen ? "true" : "false"}>
         {tabs.map((tab) => {
           const tabPrimary = hosts.find((h) => h.id === tab.hostId) ?? primaryHost;
@@ -519,7 +520,7 @@ export function SSHWorkbenchView({
                 data-focused={tab.splitMode !== "none" && focusedPane === "primary" ? "true" : undefined}
                 onMouseDown={() => setFocusedPane("primary")}
               >
-                <Suspense fallback={<InlineActivity label="正在连接主终端…" />}>
+                <Suspense fallback={<InlineActivity label={t("ssh.workbench.connectingPrimary")} />}>
                   <LazySSHTerminal
                     key={`${tab.tabId}-p`}
                     sessionKey={`wb:${tab.tabId}:primary`}
@@ -544,9 +545,9 @@ export function SSHWorkbenchView({
                       borderBottom: "var(--stroke-1) solid var(--mat-border-hairline)",
                     }}
                   >
-                    <span className="collection-note">副屏主机：</span>
+                    <span className="collection-note">{t("ssh.workbench.secondaryHostLabel")}</span>
                     <Select
-                      label="切换副屏连接主机"
+                      label={t("ssh.workbench.secondaryHostAria")}
                       value={tabSecondary.id}
                       options={hosts.map((h) => ({ value: h.id, label: h.name }))}
                       onChange={(hid) => {
@@ -554,12 +555,12 @@ export function SSHWorkbenchView({
                           closePersistentPaneSession(`wb:${tab.tabId}:secondary:${tab.splitHostId}`);
                         }
                         setTabs((prev) =>
-                          prev.map((t) => (t.tabId === tab.tabId ? { ...t, splitHostId: hid } : t)),
+                          prev.map((tabItem) => (tabItem.tabId === tab.tabId ? { ...tabItem, splitHostId: hid } : tabItem)),
                         );
                       }}
                     />
                   </div>
-                  <Suspense fallback={<InlineActivity label="正在连接分屏终端…" />}>
+                  <Suspense fallback={<InlineActivity label={t("ssh.workbench.connectingSecondary")} />}>
                     <LazySSHTerminal
                       key={`${tab.tabId}-s-${tabSecondary.id}`}
                       sessionKey={`wb:${tab.tabId}:secondary:${tabSecondary.id}`}
@@ -575,15 +576,15 @@ export function SSHWorkbenchView({
         })}
 
         {sideOpen && activeHost ? (
-          <aside className="ssh-workbench-side" aria-label="伴随运维与安全侧栏">
+          <aside className="ssh-workbench-side" aria-label={t("ssh.workbench.sideAria")}>
             <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
               <SegmentedPicker
-                ariaLabel="伴随侧栏切换"
+                ariaLabel={t("ssh.workbench.sideTabsAria")}
                 value={sideTab}
                 options={[
-                  { value: "ops", label: "运维与隧道" },
-                  { value: "sftp", label: "伴随文件" },
-                  { value: "security", label: "安全与备注" },
+                  { value: "ops", label: t("ssh.workbench.tabOps") },
+                  { value: "sftp", label: t("ssh.workbench.tabSftp") },
+                  { value: "security", label: t("ssh.workbench.tabSecurity") },
                 ]}
                 onChange={setSideTab}
               />
@@ -591,23 +592,22 @@ export function SSHWorkbenchView({
 
             {sideTab === "ops" ? (
               <div className="workspace-stack" style={{ gap: "var(--space-3)" }}>
-                {/* 有状态快捷命令执行 */}
                 <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
                   <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
-                    <strong>快捷命令执行</strong>
+                    <strong>{t("ssh.workbench.quickCmdTitle")}</strong>
                     <label className="toolbar-row" style={{ cursor: "pointer" }}>
                       <Checkbox
                         checked={statefulMode}
                         onChange={setStatefulMode}
-                        label="保持工作目录与环境变量"
+                        label={t("ssh.workbench.statefulAria")}
                       />
-                      <span className="collection-note">保持 cd 状态</span>
+                      <span className="collection-note">{t("ssh.workbench.statefulLabel")}</span>
                     </label>
                   </div>
                   <div className="toolbar-row">
                     <TextField
-                      aria-label="工作台快捷远程命令"
-                      placeholder="如 cd /var/log && ls -lh"
+                      aria-label={t("ssh.workbench.quickCmdAria")}
+                      placeholder={t("ssh.workbench.quickCmdPlaceholder")}
                       style={{ flex: 1, fontFamily: "var(--font-mono)" }}
                       value={quickCmd}
                       onChange={(e) => setQuickCmd(e.target.value)}
@@ -621,7 +621,7 @@ export function SSHWorkbenchView({
                       busy={quickBusy}
                       onClick={() => void handleRunQuickCmd()}
                     >
-                      执行
+                      {t("ssh.workbench.runBtn")}
                     </ActionButton>
                   </div>
                   {quickOut ? (
@@ -629,43 +629,42 @@ export function SSHWorkbenchView({
                       <div className="toolbar-row">
                         <StatusBadge
                           tone={quickOut.exitCode === 0 ? "ok" : "danger"}
-                          label={`退出码 ${quickOut.exitCode}`}
+                          label={t("ssh.common.exitCode", { code: quickOut.exitCode })}
                         />
                         {quickOut.cwd ? <code className="collection-note">{quickOut.cwd}</code> : null}
                       </div>
                       <pre className="log-terminal" style={{ maxHeight: "var(--chart-h-sm)" }}>
-                        {quickOut.output || "(无输出)"}
+                        {quickOut.output || t("ssh.common.noOutput")}
                       </pre>
                     </div>
                   ) : null}
                 </div>
 
-                {/* 127.0.0.1 本地端口转发隧道 */}
                 <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
                   <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
-                    <strong>本地端口转发 (127.0.0.1)</strong>
+                    <strong>{t("ssh.workbench.localForwardTitle")}</strong>
                     <ActionButton
                       size="sm"
                       variant="ghost"
                       busy={opsBusy}
                       onClick={() => void loadCompanionOps(activeHost.id)}
                     >
-                      刷新
+                      {t("ssh.common.refresh")}
                     </ActionButton>
                   </div>
                   <div className="toolbar-row">
                     <TextField
                       type="number"
-                      aria-label="远端转发目标端口"
-                      placeholder="远端端口 如 5432"
+                      aria-label={t("ssh.workbench.tunnelRemoteAria")}
+                      placeholder={t("ssh.workbench.tunnelRemotePlaceholder")}
                       style={{ flex: 1 }}
                       value={tunnelRemotePort}
                       onChange={(e) => setTunnelRemotePort(e.target.value)}
                     />
                     <TextField
                       type="number"
-                      aria-label="本机回环监听端口"
-                      placeholder="本地端口(可空)"
+                      aria-label={t("ssh.workbench.tunnelLocalAria")}
+                      placeholder={t("ssh.workbench.tunnelLocalPlaceholder")}
                       style={{ width: "var(--col-metric)" }}
                       value={tunnelLocalPort}
                       onChange={(e) => setTunnelLocalPort(e.target.value)}
@@ -681,32 +680,32 @@ export function SSHWorkbenchView({
                         )
                       }
                     >
-                      转发
+                      {t("ssh.workbench.forwardBtn")}
                     </ActionButton>
                   </div>
 
-                  {hostTunnels.map((t) => (
-                    <div key={t.id} className="toolbar-row" style={{ justifyContent: "space-between" }}>
+                  {hostTunnels.map((tun) => (
+                    <div key={tun.id} className="toolbar-row" style={{ justifyContent: "space-between" }}>
                       <code className="collection-note tabular-nums">
-                        {t.local_addr} → {t.remote_addr}
+                        {tun.local_addr} → {tun.remote_addr}
                       </code>
                       <div className="toolbar-row">
                         <ActionButton
                           size="sm"
                           variant="ghost"
-                          onClick={() => void berthApi.openLocalURL(t.local_port).catch((e) => setLocalError(classifyError(e)))}
+                          onClick={() => void berthApi.openLocalURL(tun.local_port).catch((e) => setLocalError(classifyError(e)))}
                         >
-                          打开
+                          {t("ssh.workbench.openBtn")}
                         </ActionButton>
                         <ActionButton
                           size="sm"
                           variant="ghost"
                           onClick={async () => {
-                            await berthApi.stopSSHTunnel(t.id);
+                            await berthApi.stopSSHTunnel(tun.id);
                             setTunnels(await berthApi.listSSHTunnels());
                           }}
                         >
-                          断开
+                          {t("ssh.workbench.disconnectBtn")}
                         </ActionButton>
                       </div>
                     </div>
@@ -714,7 +713,7 @@ export function SSHWorkbenchView({
 
                   {opsSnap?.ports && opsSnap.ports.length > 0 ? (
                     <div className="workspace-stack" style={{ gap: "var(--stroke-1)" }}>
-                      <span className="collection-note">远端监听端口（点击一键映射回本机）：</span>
+                      <span className="collection-note">{t("ssh.workbench.remoteListenersHint")}</span>
                       <div className="ssh-ops-scroll">
                         {opsSnap.ports.map((pt, idx) => (
                           <div
@@ -731,7 +730,7 @@ export function SSHWorkbenchView({
                               disabled={tunnelBusy}
                               onClick={() => void handleStartTunnel(pt.port)}
                             >
-                              映射本地
+                              {t("ssh.workbench.mapLocalBtn")}
                             </ActionButton>
                           </div>
                         ))}
@@ -740,7 +739,6 @@ export function SSHWorkbenchView({
                   ) : null}
                 </div>
 
-                {/* systemd 服务与 Docker 容器 */}
                 {(() => {
                   const allServices = opsSnap?.services ?? [];
                   const activeServices = allServices.filter(
@@ -752,12 +750,10 @@ export function SSHWorkbenchView({
                       s.active === "deactivating",
                   );
                   const displayServices = activeServices.length > 0 ? activeServices : allServices;
+                  const svcCountText = `${displayServices.length}${allServices.length !== displayServices.length ? `/${allServices.length}` : ""}`;
                   return (
                     <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
-                      <strong>
-                        systemd 运行与异常服务 ({displayServices.length}
-                        {allServices.length !== displayServices.length ? `/${allServices.length}` : ""})
-                      </strong>
+                      <strong>{t("ssh.workbench.systemdHeading", { count: svcCountText })}</strong>
                       {displayServices.length > 0 ? (
                         <div className="ssh-ops-scroll">
                           {displayServices.map((svc) => (
@@ -778,22 +774,22 @@ export function SSHWorkbenchView({
                                   variant="ghost"
                                   onClick={async () => {
                                     await berthApi.controlSSHHostUnit(activeHost.id, "systemd", "restart", svc.unit, true);
-                                    store.showToast(`已重启 ${svc.unit}`);
+                                    store.showToast(t("ssh.workbench.restartedServiceToast", { unit: svc.unit }));
                                     await loadCompanionOps(activeHost.id);
                                   }}
                                 >
-                                  重启
+                                  {t("ssh.common.restart")}
                                 </ActionButton>
                               </div>
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <span className="collection-note">暂无已采集服务</span>
+                        <span className="collection-note">{t("ssh.workbench.noServices")}</span>
                       )}
                       {opsSnap && opsSnap.containers.length > 0 ? (
                         <>
-                          <strong>Docker 容器 ({opsSnap.containers.length})</strong>
+                          <strong>{t("ssh.workbench.dockerHeading", { count: opsSnap.containers.length })}</strong>
                           <div className="ssh-ops-scroll">
                             {opsSnap.containers.map((c) => (
                               <div key={c.id || c.name} className="toolbar-row" style={{ justifyContent: "space-between" }}>
@@ -805,11 +801,11 @@ export function SSHWorkbenchView({
                                     variant="ghost"
                                     onClick={async () => {
                                       await berthApi.controlSSHHostUnit(activeHost.id, "docker", "restart", c.name, true);
-                                      store.showToast(`已重启容器 ${c.name}`);
+                                      store.showToast(t("ssh.workbench.restartedContainerToast", { name: c.name }));
                                       await loadCompanionOps(activeHost.id);
                                     }}
                                   >
-                                    重启
+                                    {t("ssh.common.restart")}
                                   </ActionButton>
                                 </div>
                               </div>
@@ -821,25 +817,24 @@ export function SSHWorkbenchView({
                   );
                 })()}
 
-                {/* 离线包 / 脚本一键推送执行 */}
                 <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
-                  <strong>推送本机脚本/离线包并执行</strong>
+                  <strong>{t("ssh.workbench.pushTitle")}</strong>
                   <TextField
-                    aria-label="本机脚本或离线包路径"
-                    placeholder="本机脚本或离线包绝对路径"
+                    aria-label={t("ssh.workbench.pushFileAria")}
+                    placeholder={t("ssh.workbench.pushFilePlaceholder")}
                     value={pushLocalFile}
                     onChange={(e) => setPushLocalFile(e.target.value)}
                   />
                   <div className="toolbar-row">
                     <TextField
-                      aria-label="推送后执行命令"
-                      placeholder="可选执行命令（{remote} 代表远端路径）"
+                      aria-label={t("ssh.workbench.pushCmdAria")}
+                      placeholder={t("ssh.workbench.pushCmdPlaceholder")}
                       style={{ flex: 1 }}
                       value={pushPostCmd}
                       onChange={(e) => setPushPostCmd(e.target.value)}
                     />
                     <DirectoryPicker
-                      label="选目录"
+                      label={t("ssh.workbench.pickDirLabel")}
                       onPick={(dir) => setPushLocalFile(dir)}
                     />
                     <ActionButton
@@ -857,7 +852,7 @@ export function SSHWorkbenchView({
                             pushPostCmd.trim(),
                             true,
                           );
-                          store.showToast(`已启动远程推送执行任务：${run.title}`);
+                          store.showToast(t("ssh.workbench.pushStartedToast", { title: run.title }));
                         } catch (err) {
                           setLocalError(classifyError(err as Error));
                         } finally {
@@ -865,7 +860,7 @@ export function SSHWorkbenchView({
                         }
                       }}
                     >
-                      推送执行
+                      {t("ssh.workbench.pushBtn")}
                     </ActionButton>
                   </div>
                 </div>
@@ -881,7 +876,7 @@ export function SSHWorkbenchView({
                       disabled={!compDir || compDir.path === "/"}
                       onClick={() => compDir && void loadCompanionSftp(activeHost.id, parentPosixPath(compDir.path))}
                     >
-                      上级
+                      {t("ssh.common.parentDir")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -895,7 +890,7 @@ export function SSHWorkbenchView({
                         }
                       }}
                     >
-                      双栏视图
+                      {t("ssh.workbench.dualViewBtn")}
                     </ActionButton>
                   </div>
                 </div>
@@ -906,31 +901,31 @@ export function SSHWorkbenchView({
                       <code className="collection-note">{compFile.path}</code>
                       <div className="toolbar-row">
                         <ActionButton size="sm" variant="ghost" onClick={() => setCompFile(null)}>
-                          返回
+                          {t("ssh.common.back")}
                         </ActionButton>
                         <ActionButton
                           size="sm"
                           variant="primary"
                           onClick={async () => {
                             await berthApi.writeSSHRemoteFile(activeHost.id, compFile.path, compDraft, true, true);
-                            store.showToast("已备份并保存远端配置");
+                            store.showToast(t("ssh.workbench.savedConfigToast"));
                             setCompFile(null);
                           }}
                         >
-                          保存
+                          {t("ssh.common.save")}
                         </ActionButton>
                       </div>
                     </div>
                     <TextAreaField
                       rows={12}
-                      aria-label="伴随侧栏远端文件编辑"
+                      aria-label={t("ssh.workbench.sideEditorAria")}
                       style={{ fontFamily: "var(--font-mono)" }}
                       value={compDraft}
                       onChange={(e) => setCompDraft(e.target.value)}
                     />
                   </div>
                 ) : compBusy && !compDir ? (
-                  <InlineActivity label="正在读取远端目录…" />
+                  <InlineActivity label={t("ssh.workbench.loadingDir")} />
                 ) : (
                   <div className="ssh-sftp-list" style={{ border: "var(--stroke-1) solid var(--mat-border-hairline)", borderRadius: "var(--radius-md)" }}>
                     {(compDir?.entries ?? []).map((entry) => (
@@ -958,7 +953,7 @@ export function SSHWorkbenchView({
                           <span className="ssh-sftp-row-name">{entry.name}</span>
                         </div>
                         <span className="collection-note tabular-nums">
-                          {entry.is_dir ? "进入" : formatRemoteBytes(entry.size)}
+                          {entry.is_dir ? t("ssh.common.enter") : formatRemoteBytes(entry.size)}
                         </span>
                       </div>
                     ))}
@@ -972,10 +967,14 @@ export function SSHWorkbenchView({
                 {activeHost.env_tag === "prod" || activeHost.require_confirm ? (
                   <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
                     <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
-                      <strong>Agent 临时免审授权</strong>
+                      <strong>{t("ssh.workbench.agentApprovalTitle")}</strong>
                       <TagPill
                         tone={store.sshPoolStats?.approved_hosts?.[activeHost.id] ? "accent" : "neutral"}
-                        label={store.sshPoolStats?.approved_hosts?.[activeHost.id] ? "本机已放行" : "每次需确认"}
+                        label={
+                          store.sshPoolStats?.approved_hosts?.[activeHost.id]
+                            ? t("ssh.workbench.hostApproved")
+                            : t("ssh.workbench.hostConfirmEach")
+                        }
                       />
                     </div>
                     <div className="toolbar-row">
@@ -985,10 +984,10 @@ export function SSHWorkbenchView({
                         onClick={async () => {
                           await berthApi.grantSSHSessionApproval(30, `host:${activeHost.id}`);
                           await store.refreshSSH();
-                          store.showToast(`已为 ${activeHost.name} 开启 30 分钟免审窗口`);
+                          store.showToast(t("ssh.workbench.grant30Toast", { name: activeHost.name }));
                         }}
                       >
-                        放行 30 分钟
+                        {t("ssh.workbench.grant30Btn")}
                       </ActionButton>
                       <ActionButton
                         size="sm"
@@ -996,23 +995,25 @@ export function SSHWorkbenchView({
                         onClick={async () => {
                           await berthApi.revokeSSHSessionApproval(`host:${activeHost.id}`);
                           await store.refreshSSH();
-                          store.showToast("已撤回临时授权", "info");
+                          store.showToast(t("ssh.workbench.revokedToast"), "info");
                         }}
                       >
-                        立即撤回
+                        {t("ssh.workbench.revokeNowBtn")}
                       </ActionButton>
                     </div>
                   </div>
                 ) : null}
 
                 <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
-                  <strong>人机共享主机台账备注</strong>
+                  <strong>{t("ssh.workbench.notesTitle")}</strong>
                   <span className="collection-note">
-                    记录业务目录、端口约定与禁区，Agent 执行 <code>berth ssh inspect</code> 时会自动读取遵守。
+                    {splitInlineCode(t("ssh.workbench.notesDesc")).map((seg, idx) =>
+                      seg.code ? <code key={idx}>{seg.text}</code> : seg.text,
+                    )}
                   </span>
                   <TextAreaField
                     rows={5}
-                    aria-label="工作台主机备注编辑"
+                    aria-label={t("ssh.workbench.notesAria")}
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
                   />
@@ -1026,7 +1027,7 @@ export function SSHWorkbenchView({
                         try {
                           await berthApi.saveSSHHost({ ...activeHost, note: noteDraft }, "");
                           await store.refreshSSH();
-                          store.showToast("已保存主机台账备注");
+                          store.showToast(t("ssh.workbench.notesSavedToast"));
                         } catch (err) {
                           setLocalError(classifyError(err as Error));
                         } finally {
@@ -1034,7 +1035,7 @@ export function SSHWorkbenchView({
                         }
                       }}
                     >
-                      保存备注
+                      {t("ssh.workbench.saveNotesBtn")}
                     </ActionButton>
                   </div>
                 </div>

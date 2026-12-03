@@ -1,4 +1,16 @@
 import type { SSHHostProbe, SSHHostView } from "../api/types";
+import { t } from "../i18n";
+
+export function splitInlineCode(text: string): Array<{ code: boolean; text: string }> {
+  const parts = text.split(/(`[^`]+`)/g);
+  return parts
+    .filter((p) => p.length > 0)
+    .map((p) =>
+      p.startsWith("`") && p.endsWith("`") && p.length >= 2
+        ? { code: true, text: p.slice(1, -1) }
+        : { code: false, text: p },
+    );
+}
 
 export function formatRemoteBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
@@ -22,15 +34,15 @@ export function formatMemSummary(probe?: SSHHostProbe): string {
     const totalG = (probe.mem_total_mb / 1024).toFixed(1);
     return `${usedG} / ${totalG} GiB`;
   }
-  return probe.connected ? "常驻通道在线" : "已采样";
+  return probe.connected ? t("ssh.fmt.channelOnline") : t("ssh.fmt.sampled");
 }
 
-/** 将远端 `uptime -p` 英文输出（如 `up 3 weeks, 1 hour, 2 minutes`）格式化为简洁中文，不泄漏英文原串。 */
+/** Format remote `uptime -p` output into concise localized duration without leaking raw English strings. */
 export function formatChineseUptime(raw?: string): string {
   if (!raw) return "";
   const cleaned = raw.trim().replace(/^up\s+/i, "").trim();
   if (!cleaned) return "";
-  if (/[\u4e00-\u9fa5]/.test(cleaned)) return cleaned;
+  if (/[\u4e00-\u9fa5]/.test(cleaned)) return cleaned; /* i18n-ignore */
 
   let totalDays = 0;
   let hours = 0;
@@ -51,10 +63,10 @@ export function formatChineseUptime(raw?: string): string {
 
   if (!matched) return cleaned;
   const parts: string[] = [];
-  if (totalDays > 0) parts.push(`${totalDays} 天`);
-  if (hours > 0) parts.push(`${hours} 小时`);
-  if (totalDays === 0 && minutes > 0) parts.push(`${minutes} 分钟`);
-  if (parts.length === 0) return "刚启动";
+  if (totalDays > 0) parts.push(t("ssh.fmt.uptimeDays", { count: totalDays }));
+  if (hours > 0) parts.push(t("ssh.fmt.uptimeHours", { count: hours }));
+  if (totalDays === 0 && minutes > 0) parts.push(t("ssh.fmt.uptimeMins", { count: minutes }));
+  if (parts.length === 0) return t("ssh.fmt.justStarted");
   return parts.slice(0, 2).join(" ");
 }
 
@@ -89,9 +101,9 @@ export function describeHostSecurity(host: SSHHostView, probe?: SSHHostProbe): H
     return {
       needsHardening: true,
       pendingPort,
-      badgeLabel: `待放行 :${pendingPort}`,
-      headline: `正在等待云安全组放行新端口 TCP ${pendingPort}`,
-      detail: `服务器内部已同时监听原端口 ${host.port} 与新端口 ${pendingPort}，放行安全组后即可一键收口切换。`,
+      badgeLabel: t("ssh.sec.pendingBadge", { port: pendingPort }),
+      headline: t("ssh.sec.pendingHeadline", { port: pendingPort }),
+      detail: t("ssh.sec.pendingDetail", { oldPort: host.port, newPort: pendingPort }),
     };
   }
   const hint = probe?.security_hint ?? "";
@@ -99,34 +111,34 @@ export function describeHostSecurity(host: SSHHostView, probe?: SSHHostProbe): H
     return {
       needsHardening: true,
       pendingPort: 0,
-      badgeLabel: "密码登录",
-      headline: "当前使用密码登录，建议一键切换为 Ed25519 密钥并关闭密码认证",
-      detail: "Berth 会先生成托管密钥并新建独立连接验证免密登录成功，再关闭 sshd 密码认证，避免误锁死。",
+      badgeLabel: t("ssh.sec.passwordBadge"),
+      headline: t("ssh.sec.passwordHeadline"),
+      detail: t("ssh.sec.passwordDetail"),
     };
   }
   if (hint === "password_auth_open" || probe?.sshd_password_auth === "yes") {
     return {
       needsHardening: true,
       pendingPort: 0,
-      badgeLabel: "允许密码暴破",
-      headline: "本机已使用密钥，但远端 sshd 仍允许密码登录",
-      detail: "关闭密码认证无需改动腾讯云/阿里云安全组，可立即拦截公网字典暴力破解（自动覆盖 50-cloud-init.conf）。",
+      badgeLabel: t("ssh.sec.pwdOpenBadge"),
+      headline: t("ssh.sec.pwdOpenHeadline"),
+      detail: t("ssh.sec.pwdOpenDetail"),
     };
   }
   if (host.port === 22 || hint === "default_port_22") {
     return {
       needsHardening: true,
       pendingPort: 0,
-      badgeLabel: "默认 22 端口",
-      headline: "已启用密钥认证，仍监听默认 22 端口（可选迁移高位端口）",
-      detail: "如需减少公网扫描噪音，可启用双端口过渡监听，待安全组放行且本机实连通过后再关闭 22 端口。",
+      badgeLabel: t("ssh.sec.port22Badge"),
+      headline: t("ssh.sec.port22Headline"),
+      detail: t("ssh.sec.port22Detail"),
     };
   }
   return {
     needsHardening: false,
     pendingPort: 0,
-    badgeLabel: `密钥 · :${host.port}`,
-    headline: `已完成 SSH 安全加固（密钥登录 · 端口 ${host.port}）`,
-    detail: "密码认证已关闭且运行在非默认高位端口。",
+    badgeLabel: t("ssh.sec.hardenedBadge", { port: host.port }),
+    headline: t("ssh.sec.hardenedHeadline", { port: host.port }),
+    detail: t("ssh.sec.hardenedDetail"),
   };
 }

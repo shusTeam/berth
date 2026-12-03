@@ -1,4 +1,5 @@
 import { FEEDBACK_MS } from "../ui/designTokens";
+import { t } from "../i18n";
 import {
   createContext,
   useCallback,
@@ -1032,7 +1033,7 @@ export function BerthStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const saveStatusLayout = useCallback((patch: Partial<StatusLayoutConfig>) => {
-    if (!statusLayoutDraft.current) return Promise.reject(new Error("设备监视设置尚未加载"));
+    if (!statusLayoutDraft.current) return Promise.reject(new Error(t("common.store.monitorNotLoaded")));
     const next = { ...statusLayoutDraft.current, ...patch };
     statusLayoutDirty.current = true;
     statusLayoutDraft.current = next;
@@ -1216,7 +1217,10 @@ export function BerthStoreProvider({ children }: { children: ReactNode }) {
         if (run.status === "failed") {
           setError({
             kind: "business",
-            message: `后台任务「${run.title}」失败：${run.error || "已自动逆序回滚全部变更"}`,
+            message: t("common.store.taskFailedWithError", {
+              title: run.title,
+              error: run.error || t("common.store.autoRolledBack"),
+            }),
             detail: run.error,
           });
         }
@@ -1225,9 +1229,9 @@ export function BerthStoreProvider({ children }: { children: ReactNode }) {
         setGithubAuth((prev) => {
           if (auth.state === "authorized" && !auth.device_flow?.active) {
             if (!prev?.has_delete_scope && auth.has_delete_scope && prev?.state === "authorized") {
-              showToast(`已获得 GitHub 远端仓库删除权限 (@${auth.username ?? ""})`);
+              showToast(t("common.store.ghDeleteScopeGranted", { username: auth.username ?? "" }));
             } else if (prev?.state !== "authorized") {
-              showToast(`GitHub 已授权 (@${auth.username ?? ""})`);
+              showToast(t("common.store.ghAuthorized", { username: auth.username ?? "" }));
             }
           }
           return auth;

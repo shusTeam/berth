@@ -1,0 +1,9 @@
+"CFBundleDisplayName" = "Berth";
+"CFBundleName" = "Berth";
+"NSDesktopFolderUsageDescription" = "当您管理存放在「桌面」的项目工作区、构建产物或安全清理项时，Berth 需要访问对应文件。";
+"NSDocumentsFolderUsageDescription" = "当您扫描存放在「文稿」的本地开发项目、规则配置或迁移目录时，Berth 需要访问对应文件。";
+"NSDownloadsFolderUsageDescription" = "当您主动从「下载」文件夹导入 SSH 私钥、配置或项目压缩包时，Berth 需要读取所选文件。";
+"NSRemovableVolumesUsageDescription" = "Berth 需要访问外置或可移动磁盘，以统计开发储存占用并检查缓存与工作区是否位于固态盘。";
+"NSNetworkVolumesUsageDescription" = "仅当您打开或纳管挂载在网络共享磁盘中的项目目录时，Berth 才需要访问网络卷。";
+"NSLocalNetworkUsageDescription" = "Berth 需要访问局域网以连接内网 SSH 远程主机，并检测本地及局域网开发服务端口。";
+"NSAppleEventsUsageDescription" = "当您点击在外部编辑器、终端或访达中打开项目目录时，Berth 会通过系统事件协同拉起目标应用。";

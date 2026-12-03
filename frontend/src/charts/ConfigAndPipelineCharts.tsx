@@ -1,7 +1,9 @@
 import type { JournalEntry, RestoreStage } from "../api/types";
+import { useI18n } from "../i18n";
 import { ActionButton, StageProgressBar, StatusBadge } from "../ui/primitives";
 
 export function RestorePipelineGraph({ stages }: { stages: RestoreStage[] }) {
+  const { t } = useI18n();
   const toneOf = (st: RestoreStage["status"]): "ok" | "starting" | "info" | "danger" | "neutral" => {
     if (st === "done") return "ok";
     if (st === "ready") return "info";
@@ -10,11 +12,11 @@ export function RestorePipelineGraph({ stages }: { stages: RestoreStage[] }) {
   };
 
   const statusText = (st: RestoreStage["status"]) => {
-    if (st === "done") return "已完成";
-    if (st === "ready") return "可执行";
-    if (st === "failed") return "失败";
-    if (st === "skipped") return "跳过";
-    return "待定";
+    if (st === "done") return t("common.chart.stage.done");
+    if (st === "ready") return t("common.chart.stage.ready");
+    if (st === "failed") return t("common.chart.stage.failed");
+    if (st === "skipped") return t("common.chart.stage.skipped");
+    return t("common.chart.stage.pending");
   };
 
   const doneCnt = stages.filter((s) => s.status === "done" || s.status === "skipped").length;
@@ -23,7 +25,7 @@ export function RestorePipelineGraph({ stages }: { stages: RestoreStage[] }) {
   return (
     <div className="skel-row-stack">
       {stages.length > 0 ? (
-        <StageProgressBar total={stages.length} done={doneCnt} warn={failCnt} label="新设备恢复阶段" />
+        <StageProgressBar total={stages.length} done={doneCnt} warn={failCnt} label={t("common.chart.restoreProgress")} />
       ) : null}
       <div className="sunken-groove">
         {stages.map((st, idx) => (
@@ -50,10 +52,11 @@ export function JournalTimelineChart({
   journals: JournalEntry[];
   onRollback: (entry: JournalEntry) => void;
 }) {
+  const { t } = useI18n();
   const shown = journals.slice(0, 12);
 
   if (shown.length === 0) {
-    return <span style={{ color: "var(--color-muted)" }}>暂无本地变更操作记录</span>;
+    return <span style={{ color: "var(--color-muted)" }}>{t("common.chart.noJournals")}</span>;
   }
 
   return (
@@ -61,7 +64,11 @@ export function JournalTimelineChart({
       {shown.map((j) => {
         const tone = j.status === "committed" ? "ok" : j.status === "rolled_back" ? "info" : "danger";
         const statusText =
-          j.status === "committed" ? "已提交" : j.status === "rolled_back" ? "已回滚" : "回滚异常";
+          j.status === "committed"
+            ? t("common.chart.journal.committed")
+            : j.status === "rolled_back"
+              ? t("common.chart.journal.rolledBack")
+              : t("common.chart.journal.rollbackError");
         return (
           <div key={j.operation_id} className="groove-row">
             <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)", minWidth: 0 }}>
@@ -69,7 +76,7 @@ export function JournalTimelineChart({
                 <StatusBadge tone={tone} label={statusText} />
                 <strong>{j.operation}</strong>
                 <span className="tabular-nums" style={{ fontSize: "var(--font-body)", color: "var(--color-muted)" }}>
-                  {j.steps.length} 步
+                  {t("common.chart.journal.steps", { count: j.steps.length })}
                 </span>
               </div>
               <span
@@ -86,7 +93,7 @@ export function JournalTimelineChart({
             </div>
             {j.status === "committed" ? (
               <ActionButton size="sm" onClick={() => onRollback(j)}>
-                逆序回滚
+                {t("common.chart.journal.rollback")}
               </ActionButton>
             ) : null}
           </div>

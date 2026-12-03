@@ -2,6 +2,7 @@ import { FONT_WEIGHT, MOTION_MS } from "../ui/designTokens";
 import { useMemo } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import { formatBytes, type TreemapNode } from "../api/viewModels";
+import { useI18n } from "../i18n";
 import { SwiftChart, swiftTooltipStyle, useSwiftPalette } from "./SwiftChart";
 
 export function StorageTreemap({
@@ -13,6 +14,7 @@ export function StorageTreemap({
   selectedIds: Set<string>;
   onLocateNode: (node: TreemapNode) => void;
 }) {
+  const { t, locale } = useI18n();
   const pal = useSwiftPalette();
 
   const { option, byId } = useMemo(() => {
@@ -57,11 +59,11 @@ export function StorageTreemap({
           const d = params.data ?? {};
           if (!d.nodeId) return "";
           const lockLine = d.locked
-            ? `<div style="color:${pal.orange};margin-top:3px">保护锁定：${d.lockReason}</div>`
-            : `<div style="color:${pal.green};margin-top:3px">${d.selected ? "已列入清理清单" : "点击定位清单"}</div>`;
+            ? `<div style="color:${pal.orange};margin-top:3px">${t("common.chart.treemapLocked", { reason: String(d.lockReason ?? "") })}</div>`
+            : `<div style="color:${pal.green};margin-top:3px">${d.selected ? t("common.chart.treemapSelected") : t("common.chart.treemapClickLocate")}</div>`;
           return `<div style="font-weight:${FONT_WEIGHT.strong};margin-bottom:3px">${d.name}</div>
             <div style="opacity:0.82">${d.sublabel}</div>
-            <div style="margin-top:3px">逻辑体积：<strong>${formatBytes(Number(d.bytes ?? 0))}</strong> · 预计释放：<strong>${typeof d.reclaim === "number" ? formatBytes(d.reclaim) : "未知"}</strong></div>
+            <div style="margin-top:3px">${t("common.chart.treemapLogicalSize")}<strong>${formatBytes(Number(d.bytes ?? 0))}</strong> · ${t("common.chart.treemapEstReclaim")}<strong>${typeof d.reclaim === "number" ? formatBytes(d.reclaim) : t("common.unknown")}</strong></div>
             ${lockLine}`;
         },
       },
@@ -101,7 +103,11 @@ export function StorageTreemap({
               if (bytes < 350 * 1024 * 1024) {
                 return "";
               }
-              const prefix = d.locked ? "受保护 · " : d.selected ? "已选 · " : "";
+              const prefix = d.locked
+                ? t("common.chart.treemapPrefixLocked")
+                : d.selected
+                  ? t("common.chart.treemapPrefixSelected")
+                  : "";
               return `{title|${prefix}${d.name ?? ""}}\n{size|${formatBytes(bytes)}}`;
             },
             rich: {
@@ -125,13 +131,13 @@ export function StorageTreemap({
     };
 
     return { option: opt, byId: map };
-  }, [nodes, pal, selectedIds]);
+  }, [nodes, pal, selectedIds, locale, t]);
 
   return (
     <SwiftChart
       option={option}
       heightVar="var(--chart-h-lg)"
-      ariaLabel="可回收空间分布矩形树图"
+      ariaLabel={t("common.chart.treemapAria")}
       onClickItem={(p) => {
         const id = String(p.data?.nodeId ?? "");
         const hit = byId.get(id);

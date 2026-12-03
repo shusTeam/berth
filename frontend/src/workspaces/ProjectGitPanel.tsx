@@ -8,6 +8,7 @@ import type {
   GitWorkspace,
   WorktreeInfo,
 } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { GitCommitViewer } from "../ui/GitCommitViewer";
 import { GitDiffView } from "../ui/GitDiffView";
@@ -149,12 +150,12 @@ function compactFileStatus(
 ): { code: string; tone: "ok" | "warn" | "danger" | "info" | "neutral"; title: string } {
   const idx = indexStatus.trim();
   const wt = worktreeStatus.trim();
-  if (idx === "?" || wt === "?") return { code: "?", tone: "info", title: "未跟踪新文件" };
-  if (idx === "A") return { code: "A", tone: "ok", title: "新增已暂存" };
-  if (idx === "D" || wt === "D") return { code: "D", tone: "danger", title: "已删除" };
-  if (idx === "R") return { code: "R", tone: "info", title: "重命名" };
-  if (idx === "M" && !wt) return { code: "M", tone: "ok", title: "修改已暂存" };
-  return { code: wt || idx || "M", tone: "warn", title: "已修改" };
+  if (idx === "?" || wt === "?") return { code: "?", tone: "info", title: t("projects.git.statusUntracked") };
+  if (idx === "A") return { code: "A", tone: "ok", title: t("projects.git.statusAdded") };
+  if (idx === "D" || wt === "D") return { code: "D", tone: "danger", title: t("projects.git.statusDeleted") };
+  if (idx === "R") return { code: "R", tone: "info", title: t("projects.git.statusRenamed") };
+  if (idx === "M" && !wt) return { code: "M", tone: "ok", title: t("projects.git.statusStagedMod") };
+  return { code: wt || idx || "M", tone: "warn", title: t("projects.git.statusModified") };
 }
 
 type GitSection = "status" | "history" | "worktrees" | "branches" | "stashes";
@@ -182,6 +183,7 @@ export function ProjectGitPanel({
   behind?: number;
   onChanged: () => Promise<void>;
 }) {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const { cacheGitWorkspace } = store;
   const cached = store.gitWorkspaceCache[path] ?? null;
@@ -438,7 +440,7 @@ export function ProjectGitPanel({
         data-selected={active ? "true" : undefined}
       >
         <Checkbox
-          label={isStaged ? `取消暂存 ${file.path}` : `暂存 ${file.path}`}
+          label={isStaged ? tr("projects.git.unstageFile", { path: file.path }) : tr("projects.git.stageFile", { path: file.path })}
           checked={isStaged}
           onChange={() =>
             void run(`${isStaged ? "unstage" : "stage"}:${file.path}`, async () => {
@@ -468,9 +470,17 @@ export function ProjectGitPanel({
         </Tooltip>
         <span className="st-file-actions">
           {!isStaged ? (
-            <IconButton icon="trash" label={`丢弃 ${file.path} 改动`} onClick={() => setDiscardTarget(file.path)} />
+            <IconButton
+              icon="trash"
+              label={tr("projects.git.discardFileTip", { path: file.path })}
+              onClick={() => setDiscardTarget(file.path)}
+            />
           ) : null}
-          <IconButton icon="external" label={`在编辑器打开 ${file.path}`} onClick={() => openFileInEditor(file.path)} />
+          <IconButton
+            icon="external"
+            label={tr("projects.git.openFileEditorTip", { path: file.path })}
+            onClick={() => openFileInEditor(file.path)}
+          />
         </span>
       </div>
     );
@@ -481,7 +491,7 @@ export function ProjectGitPanel({
       return <SkeletonPanel variant="git-workbench" detached={detached} />;
     }
     if (state && !state.is_git_repo) {
-      return <EmptyState summary="当前目录未初始化 Git 仓库" />;
+      return <EmptyState summary={tr("projects.git.notGitRepo")} />;
     }
     if (!state) {
       return <FeedbackBanner error={readError} onDismiss={() => setReadError(null)} />;
@@ -493,47 +503,49 @@ export function ProjectGitPanel({
       <div className="st-frame" data-detached={detached ? "true" : undefined}>
         <div className="st-toolbar">
           {activeBranch ? (
-            <TagPill tone="accent" label={activeBranch} title={`当前分支：${activeBranch} · 路径：${path}`} />
+            <TagPill tone="accent" label={activeBranch} title={tr("projects.git.branchPathTip", { branch: activeBranch, path })} />
           ) : null}
           {changedCount > 0 ? (
             <TagPill
               tone="neutral"
-              label={`${changedCount} 处改动`}
-              title={`已暂存 ${stagedFiles.length} 处 · 未暂存 ${unstagedFiles.length} 处`}
+              label={tr("projects.git.changedCountTag", { count: changedCount })}
+              title={tr("projects.git.changedCountTip", { staged: stagedFiles.length, unstaged: unstagedFiles.length })}
             />
           ) : (
-            <StatusBadge tone="ok" label="工作区干净" tooltip="没有未提交或未跟踪的本地文件改动" />
+            <StatusBadge tone="ok" label={tr("projects.git.cleanBadge")} tooltip={tr("projects.git.cleanTooltip")} />
           )}
           {ahead !== undefined || behind !== undefined ? (
             <Tooltip
               label={
                 ahead || behind
-                  ? `本地领先远端 ${ahead ?? 0} 个提交，落后远端 ${behind ?? 0} 个提交`
-                  : "本地分支与远端上游完全同步"
+                  ? tr("projects.git.aheadBehindTip", { ahead: ahead ?? 0, behind: behind ?? 0 })
+                  : tr("projects.git.syncedTip")
               }
             >
               <span className="collection-note tabular-nums">
-                {ahead || behind ? `领先 ${ahead ?? 0} · 落后 ${behind ?? 0}` : "已同步"}
+                {ahead || behind
+                  ? tr("projects.git.aheadBehindLabel", { ahead: ahead ?? 0, behind: behind ?? 0 })
+                  : tr("projects.git.syncedLabel")}
               </span>
             </Tooltip>
           ) : null}
           {unmanagedWtCount > 0 ? (
             <StatusBadge
               tone="warn"
-              label={`${unmanagedWtCount} 野工作树`}
-              tooltip={`检测到 ${unmanagedWtCount} 个未纳入 .berth-worktrees 受管目录的 Git 工作树`}
+              label={tr("projects.git.wildWorktreeBadge", { count: unmanagedWtCount })}
+              tooltip={tr("projects.git.wildWorktreeTip", { count: unmanagedWtCount })}
             />
           ) : null}
           <span className="toolbar-spacer" />
           {section === "history" ? (
             <SegmentedPicker
               size="sm"
-              ariaLabel="提交图谱范围"
+              ariaLabel={tr("projects.git.graphScopeAria")}
               value={graphScope}
               onChange={setGraphScope}
               options={[
-                { value: "all", label: "全部分支" },
-                { value: "current", label: "当前分支" },
+                { value: "all", label: tr("projects.git.graphScopeAll") },
+                { value: "current", label: tr("projects.git.graphScopeCurrent") },
               ]}
             />
           ) : null}
@@ -545,59 +557,59 @@ export function ProjectGitPanel({
           <ActionButton
             size="sm"
             variant="ghost"
-            title={behind ? `远端领先 ${behind} 个提交，点击快进拉取` : "从远端拉取最新提交"}
+            title={behind ? tr("projects.git.pullTipBehind", { behind }) : tr("projects.git.pullTipDefault")}
             busy={pending("pull")}
             disabled={busy && !pending("pull")}
-            disabledReason={busy && !pending("pull") ? "另一项 Git 操作正在执行，请稍候" : undefined}
+            disabledReason={busy && !pending("pull") ? tr("projects.git.busyReason") : undefined}
             onClick={() =>
               void run("pull", async () => {
                 const result = await berthApi.syncProjectGit(path, "pull");
                 await onChanged();
-                return result || "已快进拉取";
+                return result || tr("projects.git.toastPulled");
               })
             }
           >
-            拉取
+            {tr("projects.git.pullBtn")}
           </ActionButton>
           <ActionButton
             size="sm"
             variant={changedCount === 0 && (ahead ?? 0) > 0 ? "primary" : "secondary"}
-            title={(ahead ?? 0) > 0 ? `将本地领先的 ${ahead} 个提交推送到远端` : "推送当前分支到远端"}
+            title={(ahead ?? 0) > 0 ? tr("projects.git.pushTipAhead", { ahead: ahead ?? 0 }) : tr("projects.git.pushTipDefault")}
             busy={pending("push")}
             disabled={busy && !pending("push")}
-            disabledReason={busy && !pending("push") ? "另一项 Git 操作正在执行，请稍候" : undefined}
+            disabledReason={busy && !pending("push") ? tr("projects.git.busyReason") : undefined}
             onClick={() =>
               void run("push", async () => {
                 const result = await berthApi.syncProjectGit(path, "push");
                 await onChanged();
-                return result || "已推送";
+                return result || tr("projects.git.toastPushed");
               })
             }
           >
-            推送
+            {tr("projects.git.pushBtn")}
           </ActionButton>
           {!detached && !hidePopout ? (
             <ActionButton
               size="sm"
               variant="secondary"
               icon="external"
-              title={`在独立窗口打开 ${projectName || projectId || path} 的 Git 工作台`}
+              title={tr("projects.git.openGitWindowTip", { name: projectName || projectId || path })}
               onClick={() =>
                 void berthApi
                   .openGitWorkbenchWindow(projectId ?? "", path, activeBranch, projectName || projectId || path)
                   .catch((e) => {
                     const err = classifyError(e as Error);
                     setReadError(err);
-                    store.showToast(`打开 Git 窗口失败：${err.message}`);
+                    store.showToast(tr("projects.git.toastOpenGitFailed", { message: err.message }));
                   })
               }
             >
-              独立窗口
+              {tr("projects.git.detachedBtn")}
             </ActionButton>
           ) : null}
           <IconButton
             icon="refresh"
-            label="刷新 Git 状态"
+            label={tr("projects.git.refreshStatusLabel")}
             busy={pending("refresh")}
             onClick={() => void run("refresh", async () => "")}
           />
@@ -606,10 +618,10 @@ export function ProjectGitPanel({
         {readError ? <FeedbackBanner error={readError} onDismiss={() => setReadError(null)} /> : null}
 
         <div className="st-body">
-          <aside className="st-sidebar" aria-label="仓库导航">
+          <aside className="st-sidebar" aria-label={tr("projects.git.sidebarAria")}>
             <div className="st-side-group">
               <div className="st-side-group-head">
-                <span>工作区</span>
+                <span>{tr("projects.git.sideGroupWorkspace")}</span>
               </div>
               <button
                 type="button"
@@ -617,7 +629,7 @@ export function ProjectGitPanel({
                 data-active={section === "status" ? "true" : "false"}
                 onClick={() => setSection("status")}
               >
-                <span className="st-side-label">工作副本</span>
+                <span className="st-side-label">{tr("projects.git.sideWorkingCopy")}</span>
                 {changedCount > 0 ? <span className="st-side-count tabular-nums">{changedCount}</span> : null}
               </button>
               <button
@@ -626,22 +638,26 @@ export function ProjectGitPanel({
                 data-active={section === "history" ? "true" : "false"}
                 onClick={() => setSection("history")}
               >
-                <span className="st-side-label">提交历史</span>
+                <span className="st-side-label">{tr("projects.git.sideHistory")}</span>
                 {graphNodes.length > 0 ? <span className="st-side-count tabular-nums">{graphNodes.length}</span> : null}
               </button>
             </div>
 
             <div className="st-side-group">
               <div className="st-side-group-head">
-                <span>分支 ({localBranches.length})</span>
+                <span>{tr("projects.git.sideBranches", { count: localBranches.length })}</span>
                 <ActionButton size="sm" variant="ghost" onClick={() => setSection("branches")}>
-                  管理
+                  {tr("projects.git.manageBtn")}
                 </ActionButton>
               </div>
               {localBranches.slice(0, 8).map((br) => (
                 <Tooltip
                   key={br.name}
-                  label={br.is_current ? `当前分支：${br.name}（点击查看提交历史）` : `切换到分支 ${br.name}`}
+                  label={
+                    br.is_current
+                      ? tr("projects.git.tipCurrentBranch", { name: br.name })
+                      : tr("projects.git.tipCheckoutBranch", { name: br.name })
+                  }
                 >
                   <button
                     type="button"
@@ -654,14 +670,14 @@ export function ProjectGitPanel({
                         void run(`checkout:${br.name}`, async () => {
                           await berthApi.checkoutGitBranch(path, br.name, false, "");
                           await onChanged();
-                          return `已切换到分支 ${br.name}`;
+                          return tr("projects.git.toastCheckedOut", { name: br.name });
                         });
                       }
                     }}
                   >
                     <span className="status-dot" data-tone={br.is_current ? "ok" : undefined} />
                     <span className="st-side-label">{br.name}</span>
-                    {!br.is_current ? <span className="st-side-hover-hint">切换</span> : null}
+                    {!br.is_current ? <span className="st-side-hover-hint">{tr("projects.git.switchHoverHint")}</span> : null}
                   </button>
                 </Tooltip>
               ))}
@@ -669,15 +685,15 @@ export function ProjectGitPanel({
 
             <div className="st-side-group">
               <div className="st-side-group-head">
-                <span>工作树 ({worktrees.length})</span>
+                <span>{tr("projects.git.sideWorktrees", { count: worktrees.length })}</span>
                 <ActionButton size="sm" variant="ghost" onClick={() => setSection("worktrees")}>
-                  管理
+                  {tr("projects.git.manageBtn")}
                 </ActionButton>
               </div>
               {worktrees.slice(0, 5).map((wt) => (
                 <Tooltip
                   key={wt.path}
-                  label={`${wt.is_main ? "主工作区" : wt.slug}${wt.branch ? ` (${wt.branch})` : ""} · ${wt.path}`}
+                  label={`${wt.is_main ? tr("projects.git.mainWorkspace") : wt.slug}${wt.branch ? ` (${wt.branch})` : ""} · ${wt.path}`}
                 >
                   <button
                     type="button"
@@ -685,7 +701,7 @@ export function ProjectGitPanel({
                     data-active={section === "worktrees" ? "true" : "false"}
                     onClick={() => setSection("worktrees")}
                   >
-                    <span className="st-side-label">{wt.is_main ? "主工作区" : wt.slug}</span>
+                    <span className="st-side-label">{wt.is_main ? tr("projects.git.mainWorkspace") : wt.slug}</span>
                     {!wt.is_main && wt.slot > 0 ? <span className="st-side-count tabular-nums">#{wt.slot}</span> : null}
                   </button>
                 </Tooltip>
@@ -694,7 +710,7 @@ export function ProjectGitPanel({
 
             <div className="st-side-group">
               <div className="st-side-group-head">
-                <span>贮藏 ({stashes.length})</span>
+                <span>{tr("projects.git.sideStashes", { count: stashes.length })}</span>
               </div>
               <button
                 type="button"
@@ -702,7 +718,7 @@ export function ProjectGitPanel({
                 data-active={section === "stashes" ? "true" : "false"}
                 onClick={() => setSection("stashes")}
               >
-                <span className="st-side-label">全部贮藏</span>
+                <span className="st-side-label">{tr("projects.git.allStashes")}</span>
                 {stashes.length > 0 ? <span className="st-side-count tabular-nums">{stashes.length}</span> : null}
               </button>
             </div>
@@ -715,7 +731,7 @@ export function ProjectGitPanel({
                   <div className="st-files-col">
                     <div className="st-file-pane">
                       <div className="st-pane-head">
-                        <span>已暂存 ({stagedFiles.length})</span>
+                        <span>{tr("projects.git.stagedTitle", { count: stagedFiles.length })}</span>
                         {stagedFiles.length > 0 ? (
                           <ActionButton
                             size="sm"
@@ -724,17 +740,17 @@ export function ProjectGitPanel({
                             onClick={() =>
                               void run("unstageAll", async () => {
                                 await berthApi.unstageGitFiles(path, []);
-                                return "已全部取消暂存";
+                                return tr("projects.git.toastUnstagedAll");
                               })
                             }
                           >
-                            全部取消
+                            {tr("projects.git.unstageAllBtn")}
                           </ActionButton>
                         ) : null}
                       </div>
                       {stagedFiles.length === 0 ? (
                         <div className="st-file-list">
-                          <EmptyState summary="勾选下方文件即可暂存" />
+                          <EmptyState summary={tr("projects.git.stagedEmpty")} />
                         </div>
                       ) : (
                         <VirtualList
@@ -749,7 +765,7 @@ export function ProjectGitPanel({
 
                     <div className="st-file-pane">
                       <div className="st-pane-head">
-                        <span>未暂存 ({unstagedFiles.length})</span>
+                        <span>{tr("projects.git.unstagedTitle", { count: unstagedFiles.length })}</span>
                         {unstagedFiles.length > 0 ? (
                           <ActionButton
                             size="sm"
@@ -758,17 +774,23 @@ export function ProjectGitPanel({
                             onClick={() =>
                               void run("stageAll", async () => {
                                 await berthApi.stageGitFiles(path, []);
-                                return "已暂存全部改动";
+                                return tr("projects.git.toastStagedAll");
                               })
                             }
                           >
-                            全部暂存
+                            {tr("projects.git.stageAllBtn")}
                           </ActionButton>
                         ) : null}
                       </div>
                       {unstagedFiles.length === 0 ? (
                         <div className="st-file-list">
-                          <EmptyState summary={changedCount === 0 ? "工作区干净，暂无未提交改动" : "所有改动均已暂存"} />
+                          <EmptyState
+                            summary={
+                              changedCount === 0
+                                ? tr("projects.git.unstagedEmptyClean")
+                                : tr("projects.git.unstagedEmptyStaged")
+                            }
+                          />
                         </div>
                       ) : (
                         <VirtualList
@@ -802,7 +824,7 @@ export function ProjectGitPanel({
                                 })
                               }
                             >
-                              取消暂存
+                              {tr("projects.git.unstageBtn")}
                             </ActionButton>
                           ) : (
                             <ActionButton
@@ -815,7 +837,7 @@ export function ProjectGitPanel({
                                 })
                               }
                             >
-                              暂存此文件
+                              {tr("projects.git.stageThisBtn")}
                             </ActionButton>
                           )
                         ) : undefined
@@ -827,8 +849,8 @@ export function ProjectGitPanel({
                 <div className="st-commit-bar">
                   <div className="st-commit-input">
                     <TextField
-                      aria-label="提交说明"
-                      placeholder="输入提交说明（例如：feat: 优化项目独立窗口布局）"
+                      aria-label={tr("projects.git.commitMsgAria")}
+                      placeholder={tr("projects.git.commitMsgPlaceholder")}
                       value={message}
                       onChange={(e) => setMessage(e.target.value)}
                     />
@@ -841,11 +863,11 @@ export function ProjectGitPanel({
                     disabled={(stagedFiles.length === 0 && !amend) || !message.trim() || (busy && !pending("commit"))}
                     disabledReason={
                       busy && !pending("commit")
-                        ? "另一项 Git 操作正在执行，请稍候"
+                        ? tr("projects.git.busyReason")
                         : stagedFiles.length === 0 && !amend
-                          ? "请先勾选要暂存的文件（或勾选 Amend 修改上次提交）"
+                          ? tr("projects.git.commitNeedStagedReason")
                           : !message.trim()
-                            ? "请先输入提交说明后再提交"
+                            ? tr("projects.git.commitNeedMsgReason")
                             : undefined
                     }
                     onClick={() =>
@@ -854,11 +876,11 @@ export function ProjectGitPanel({
                         setMessage("");
                         setAmend(false);
                         await onChanged();
-                        return out || "已提交暂存改动";
+                        return out || tr("projects.git.toastCommitted");
                       })
                     }
                   >
-                    {amend ? "覆盖提交" : `提交 (${stagedFiles.length})`}
+                    {amend ? tr("projects.git.amendBtn") : tr("projects.git.commitCountBtn", { count: stagedFiles.length })}
                   </ActionButton>
                 </div>
               </>
@@ -873,13 +895,13 @@ export function ProjectGitPanel({
                   </div>
                 ) : graphLayout.length === 0 ? (
                   <div className="st-graph-scroll">
-                    <EmptyState summary="当前范围暂无提交历史" />
+                    <EmptyState summary={tr("projects.git.emptyHistory")} />
                   </div>
                 ) : (
                   <VirtualList
                     className="st-graph-scroll"
                     role="list"
-                    ariaLabel="Git 多分支提交拓扑"
+                    ariaLabel={tr("projects.git.graphListAria")}
                     items={graphLayout}
                     itemHeight={31}
                     hasMore={hasMoreGraph}
@@ -891,7 +913,9 @@ export function ProjectGitPanel({
                         <SkeletonPanel variant="git-graph" rows={2} />
                       ) : !hasMoreGraph && graphLayout.length >= GRAPH_PAGE_SIZE ? (
                         <div className="table-foot-row">
-                          <span className="collection-note tabular-nums">已加载全部 {graphLayout.length} 条提交</span>
+                          <span className="collection-note tabular-nums">
+                            {tr("projects.git.loadedAllCommits", { count: graphLayout.length })}
+                          </span>
                         </div>
                       ) : null
                     }
@@ -984,8 +1008,8 @@ export function ProjectGitPanel({
                               )}
                             </svg>
                             <Tooltip
-                              label={`${node.subject || "(无提交说明)"}${(node.refs ?? []).length > 0 ? ` [${(node.refs ?? []).join(", ")}]` : ""}`}
-                              shortcut={store.middleClickNewWindow ? "中键新窗" : undefined}
+                              label={`${node.subject || tr("projects.git.noCommitSubject")}${(node.refs ?? []).length > 0 ? ` [${(node.refs ?? []).join(", ")}]` : ""}`}
+                              shortcut={store.middleClickNewWindow ? tr("projects.common.middleClickNewWin") : undefined}
                             >
                               <span className="git-graph-main">
                                 {(node.refs ?? []).length > 0 ? (
@@ -997,11 +1021,13 @@ export function ProjectGitPanel({
                                     ))}
                                   </span>
                                 ) : null}
-                                <span className="git-graph-subject">{node.subject || "(无提交说明)"}</span>
+                                <span className="git-graph-subject">
+                                  {node.subject || tr("projects.git.noCommitSubject")}
+                                </span>
                               </span>
                             </Tooltip>
                             <span className="git-graph-meta">
-                              <Tooltip label={`完整提交哈希：${node.hash}`}>
+                              <Tooltip label={tr("projects.git.fullHashTip", { hash: node.hash })}>
                                 <span className="git-graph-hash">{node.short_hash || node.hash.slice(0, 7)}</span>
                               </Tooltip>
                               <span>{node.author}</span>
@@ -1016,8 +1042,10 @@ export function ProjectGitPanel({
                             />
                             <IconButton
                               icon="external"
-                              label={`在新窗口打开提交 ${node.short_hash || node.hash.slice(0, 7)} 对比`}
-                              shortcut={store.middleClickNewWindow ? "中键新窗" : undefined}
+                              label={tr("projects.git.openCommitDiffLabel", {
+                                shortHash: node.short_hash || node.hash.slice(0, 7),
+                              })}
+                              shortcut={store.middleClickNewWindow ? tr("projects.common.middleClickNewWin") : undefined}
                               onClick={() =>
                                 void berthApi
                                   .openGitDiffWindow(path, node.hash, node.subject)
@@ -1051,7 +1079,7 @@ export function ProjectGitPanel({
             {section === "worktrees" ? (
               <div className="st-section-scroll">
                 <SurfacePanel
-                  title="新建受管工作树"
+                  title={tr("projects.git.newManagedWtPanel")}
                   actions={
                     <ActionButton
                       size="sm"
@@ -1060,28 +1088,32 @@ export function ProjectGitPanel({
                       onClick={() =>
                         void run("pruneWt", async () => {
                           await berthApi.pruneProjectWorktrees(worktreeKey);
-                          return "已清理失效工作树记录";
+                          return tr("projects.git.toastPrunedWt");
                         })
                       }
                     >
-                      清理失效记录
+                      {tr("projects.git.pruneWtBtn")}
                     </ActionButton>
                   }
                 >
                   <div className="toolbar-row">
                     <TextField
-                      aria-label="新工作树分支名"
-                      placeholder="分支名（例如 feat/oauth）"
+                      aria-label={tr("projects.git.wtBranchAria")}
+                      placeholder={tr("projects.git.wtBranchPlaceholder")}
                       value={newWtBranch}
                       onChange={(e) => setNewWtBranch(e.target.value)}
                     />
                     <TextField
-                      aria-label="目录代号（可选）"
-                      placeholder="目录代号（可选）"
+                      aria-label={tr("projects.git.wtSlugPlaceholder")}
+                      placeholder={tr("projects.git.wtSlugPlaceholder")}
                       value={newWtSlug}
                       onChange={(e) => setNewWtSlug(e.target.value)}
                     />
-                    <Checkbox label="新建分支" checked={newWtCreateBranch} onChange={setNewWtCreateBranch} />
+                    <Checkbox
+                      label={tr("projects.git.wtCreateBranchLabel")}
+                      checked={newWtCreateBranch}
+                      onChange={setNewWtCreateBranch}
+                    />
                     <ActionButton
                       size="sm"
                       variant="primary"
@@ -1089,9 +1121,9 @@ export function ProjectGitPanel({
                       disabled={!newWtBranch.trim() || (busy && !pending("createWt"))}
                       disabledReason={
                         busy && !pending("createWt")
-                          ? "另一项 Git 操作正在执行，请稍候"
+                          ? tr("projects.git.busyReason")
                           : !newWtBranch.trim()
-                            ? "请先填写工作树要检出或新建的分支名"
+                            ? tr("projects.git.wtNeedBranchReason")
                             : undefined
                       }
                       onClick={() =>
@@ -1104,11 +1136,11 @@ export function ProjectGitPanel({
                           setNewWtBranch("");
                           setNewWtSlug("");
                           await onChanged();
-                          return `已创建受管 Worktree ${wt.slug}（槽位 #${wt.slot}）`;
+                          return tr("projects.git.toastCreatedWt", { slug: wt.slug, slot: wt.slot });
                         })
                       }
                     >
-                      创建工作树
+                      {tr("projects.git.createWtBtn")}
                     </ActionButton>
                   </div>
                 </SurfacePanel>
@@ -1117,11 +1149,11 @@ export function ProjectGitPanel({
                 {outcome("removeWt")}
                 {outcome("pruneWt")}
 
-                <SurfacePanel title={`全部工作树 (${worktrees.length})`} flush>
+                <SurfacePanel title={tr("projects.git.allWorktreesTitle", { count: worktrees.length })} flush>
                   {wtLoading && worktrees.length === 0 ? (
                     <SkeletonPanel variant="table" rows={2} />
                   ) : worktrees.length === 0 ? (
-                    <EmptyState summary="未发现 Git 工作树" />
+                    <EmptyState summary={tr("projects.git.emptyWorktrees")} />
                   ) : (
                     worktrees.map((wt) => (
                       <ListRow
@@ -1133,15 +1165,29 @@ export function ProjectGitPanel({
                           />
                         }
                         title={
-                          <Tooltip label={`${wt.is_main ? "主工作区" : wt.slug} · 分支 ${wt.branch || "HEAD"} · ${wt.path}`}>
-                            <span>{wt.is_main ? `主工作区 · ${wt.branch || "HEAD"}` : `${wt.slug} · ${wt.branch || "HEAD"}`}</span>
+                          <Tooltip
+                            label={tr("projects.git.wtTooltip", {
+                              label: wt.is_main ? tr("projects.git.mainWorkspace") : wt.slug,
+                              branch: wt.branch || "HEAD",
+                              path: wt.path,
+                            })}
+                          >
+                            <span>
+                              {wt.is_main
+                                ? tr("projects.git.wtMainTitle", { branch: wt.branch || "HEAD" })
+                                : `${wt.slug} · ${wt.branch || "HEAD"}`}
+                            </span>
                           </Tooltip>
                         }
                         meta={
                           <span className="tabular-nums">
-                            {wt.is_main ? "主仓库" : wt.managed ? `受管 · 槽位 #${wt.slot}` : "野工作树"}
-                            {wt.dirty_count > 0 ? ` · ${wt.dirty_count} 未提交` : ""}
-                            {wt.unpushed_count > 0 ? ` · ${wt.unpushed_count} 未推送` : ""}
+                            {wt.is_main
+                              ? tr("projects.git.wtMainRepo")
+                              : wt.managed
+                                ? tr("projects.git.wtManagedSlot", { slot: wt.slot })
+                                : tr("projects.git.wtUnmanaged")}
+                            {wt.dirty_count > 0 ? tr("projects.git.wtDirtyMeta", { count: wt.dirty_count }) : ""}
+                            {wt.unpushed_count > 0 ? tr("projects.git.wtUnpushedMeta", { count: wt.unpushed_count }) : ""}
                           </span>
                         }
                         detail={<PathChip path={wt.path} />}
@@ -1155,34 +1201,34 @@ export function ProjectGitPanel({
                             <ActionButton
                               size="sm"
                               variant="ghost"
-                              title={`在系统文件管理器打开 ${wt.path}`}
+                              title={tr("projects.git.openInExplorerTip", { path: wt.path })}
                               onClick={() =>
                                 void berthApi
                                   .openDirectory(wt.path)
                                   .catch((e) => setReadError(classifyError(e as Error)))
                               }
                             >
-                              目录
+                              {tr("projects.git.dirShortBtn")}
                             </ActionButton>
                             {wt.is_main ? (
                               <ActionButton
                                 size="sm"
                                 variant="ghost"
                                 disabled
-                                disabledReason="主工作区为仓库主目录，不可作为工作树移除"
+                                disabledReason={tr("projects.git.wtMainCannotDelete")}
                               >
-                                删除
+                                {tr("projects.common.delete")}
                               </ActionButton>
                             ) : (
                               <ActionButton
                                 size="sm"
                                 variant="ghost"
                                 disabled={busy && !pending("removeWt")}
-                                disabledReason={busy && !pending("removeWt") ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                                disabledReason={busy && !pending("removeWt") ? tr("projects.git.busyReason") : undefined}
                                 title={
                                   wt.dirty_count > 0 || wt.unpushed_count > 0
-                                    ? "存在未提交或未推送改动，默认受护栏拦截保护"
-                                    : `安全移除工作树 ${wt.slug}`
+                                    ? tr("projects.git.wtProtectedTip")
+                                    : tr("projects.git.wtSafeRemoveTip", { slug: wt.slug })
                                 }
                                 onClick={() => {
                                   setRemoveWtTarget(wt);
@@ -1190,7 +1236,7 @@ export function ProjectGitPanel({
                                   setRemoveWtForce(false);
                                 }}
                               >
-                                删除
+                                {tr("projects.common.delete")}
                               </ActionButton>
                             )}
                           </span>
@@ -1204,11 +1250,11 @@ export function ProjectGitPanel({
 
             {section === "branches" ? (
               <div className="st-section-scroll">
-                <SurfacePanel title="新建并切换分支">
+                <SurfacePanel title={tr("projects.git.newBranchPanel")}>
                   <div className="toolbar-row">
                     <TextField
-                      aria-label="新分支名"
-                      placeholder="输入新分支名（例如 fix/login-timeout）"
+                      aria-label={tr("projects.git.newBranchAria")}
+                      placeholder={tr("projects.git.newBranchPlaceholder")}
                       value={newBranchName}
                       onChange={(e) => setNewBranchName(e.target.value)}
                     />
@@ -1219,9 +1265,9 @@ export function ProjectGitPanel({
                       disabled={!newBranchName.trim() || (busy && !pending("newBranch"))}
                       disabledReason={
                         busy && !pending("newBranch")
-                          ? "另一项 Git 操作正在执行，请稍候"
+                          ? tr("projects.git.busyReason")
                           : !newBranchName.trim()
-                            ? "请先输入新分支名称"
+                            ? tr("projects.git.needBranchNameReason")
                             : undefined
                       }
                       onClick={() =>
@@ -1230,18 +1276,18 @@ export function ProjectGitPanel({
                           await berthApi.checkoutGitBranch(path, target, true, "");
                           setNewBranchName("");
                           await onChanged();
-                          return `已新建并切换到分支 ${target}`;
+                          return tr("projects.git.toastCreatedSwitchedBranch", { name: target });
                         })
                       }
                     >
-                      新建并切换
+                      {tr("projects.git.createSwitchBtn")}
                     </ActionButton>
                   </div>
                 </SurfacePanel>
                 {outcome("newBranch")}
-                <SurfacePanel title={`本地分支 (${localBranches.length})`} flush>
+                <SurfacePanel title={tr("projects.git.localBranchesTitle", { count: localBranches.length })} flush>
                   {localBranches.length === 0 ? (
-                    <EmptyState summary="未读取到本地分支" />
+                    <EmptyState summary={tr("projects.git.emptyLocalBranches")} />
                   ) : (
                     localBranches.map((br) => (
                       <ListRow
@@ -1251,7 +1297,13 @@ export function ProjectGitPanel({
                             <span>{br.name}</span>
                           </Tooltip>
                         }
-                        meta={br.is_current ? "当前分支" : br.upstream ? `跟踪 ${br.upstream}` : "本地"}
+                        meta={
+                          br.is_current
+                            ? tr("projects.git.currentBranchMeta")
+                            : br.upstream
+                              ? tr("projects.git.trackingMeta", { upstream: br.upstream })
+                              : tr("projects.git.localMeta")
+                        }
                         detail={
                           br.subject ? (
                             <Tooltip label={`${br.short_hash ? `${br.short_hash} · ` : ""}${br.subject}`}>
@@ -1263,7 +1315,7 @@ export function ProjectGitPanel({
                         }
                         status={
                           br.is_current ? (
-                            <StatusBadge tone="ok" label="HEAD" tooltip="当前检出的活动分支，不可直接删除" />
+                            <StatusBadge tone="ok" label="HEAD" tooltip={tr("projects.git.headBadgeTip")} />
                           ) : undefined
                         }
                         actions={
@@ -1273,30 +1325,30 @@ export function ProjectGitPanel({
                                 size="sm"
                                 variant="ghost"
                                 disabled={busy}
-                                disabledReason={busy ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                                disabledReason={busy ? tr("projects.git.busyReason") : undefined}
                                 onClick={() =>
                                   void run(`checkout:${br.name}`, async () => {
                                     await berthApi.checkoutGitBranch(path, br.name, false, "");
                                     await onChanged();
-                                    return `已切换到分支 ${br.name}`;
+                                    return tr("projects.git.toastCheckedOut", { name: br.name });
                                   })
                                 }
                               >
-                                切换
+                                {tr("projects.git.switchHoverHint")}
                               </ActionButton>
                               <ActionButton
                                 size="sm"
                                 variant="ghost"
                                 disabled={busy}
-                                disabledReason={busy ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                                disabledReason={busy ? tr("projects.git.busyReason") : undefined}
                                 onClick={() =>
                                   void run(`delbr:${br.name}`, async () => {
                                     await berthApi.deleteGitBranch(path, br.name, false);
-                                    return `已删除分支 ${br.name}`;
+                                    return tr("projects.git.toastDeletedBranch", { name: br.name });
                                   })
                                 }
                               >
-                                删除
+                                {tr("projects.common.delete")}
                               </ActionButton>
                             </span>
                           ) : undefined
@@ -1307,7 +1359,7 @@ export function ProjectGitPanel({
                 </SurfacePanel>
 
                 {remoteBranches.length > 0 ? (
-                  <SurfacePanel title={`远端分支 (${remoteBranches.length})`} flush>
+                  <SurfacePanel title={tr("projects.git.remoteBranchesTitle", { count: remoteBranches.length })} flush>
                     {remoteBranches.map((br) => (
                       <ListRow
                         key={br.name}
@@ -1316,7 +1368,7 @@ export function ProjectGitPanel({
                             <span>{br.name}</span>
                           </Tooltip>
                         }
-                        meta="远端跟踪"
+                        meta={tr("projects.git.remoteTrackingMeta")}
                         detail={
                           br.subject ? (
                             <Tooltip label={`${br.short_hash ? `${br.short_hash} · ` : ""}${br.subject}`}>
@@ -1331,16 +1383,16 @@ export function ProjectGitPanel({
                             size="sm"
                             variant="ghost"
                             disabled={busy}
-                            disabledReason={busy ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                            disabledReason={busy ? tr("projects.git.busyReason") : undefined}
                             onClick={() =>
                               void run(`checkout:${br.name}`, async () => {
                                 await berthApi.checkoutGitBranch(path, br.name, false, "");
                                 await onChanged();
-                                return `已检出 ${br.name}`;
+                                return tr("projects.git.toastCheckedOutRemote", { name: br.name });
                               })
                             }
                           >
-                            检出
+                            {tr("projects.git.checkoutBtn")}
                           </ActionButton>
                         }
                       />
@@ -1352,15 +1404,19 @@ export function ProjectGitPanel({
 
             {section === "stashes" ? (
               <div className="st-section-scroll">
-                <SurfacePanel title="新建贮藏（Stash）">
+                <SurfacePanel title={tr("projects.git.newStashPanel")}>
                   <div className="toolbar-row">
                     <TextField
-                      aria-label="贮藏备注"
-                      placeholder="贮藏说明（可选）"
+                      aria-label={tr("projects.git.stashMsgAria")}
+                      placeholder={tr("projects.git.stashMsgPlaceholder")}
                       value={stashMessage}
                       onChange={(e) => setStashMessage(e.target.value)}
                     />
-                    <Checkbox label="包含未跟踪文件" checked={stashUntracked} onChange={setStashUntracked} />
+                    <Checkbox
+                      label={tr("projects.git.stashIncludeUntracked")}
+                      checked={stashUntracked}
+                      onChange={setStashUntracked}
+                    />
                     <ActionButton
                       size="sm"
                       variant="primary"
@@ -1368,9 +1424,9 @@ export function ProjectGitPanel({
                       disabled={changedCount === 0 || (busy && !pending("stashCreate"))}
                       disabledReason={
                         busy && !pending("stashCreate")
-                          ? "另一项 Git 操作正在执行，请稍候"
+                          ? tr("projects.git.busyReason")
                           : changedCount === 0
-                            ? "当前工作区干净，没有可贮藏的改动"
+                            ? tr("projects.git.stashCleanReason")
                             : undefined
                       }
                       onClick={() =>
@@ -1378,24 +1434,24 @@ export function ProjectGitPanel({
                           await berthApi.stashGitChanges(path, stashMessage.trim(), stashUntracked);
                           setStashMessage("");
                           await onChanged();
-                          return "已保存当前改动到贮藏";
+                          return tr("projects.git.toastStashed");
                         })
                       }
                     >
-                      贮藏改动
+                      {tr("projects.git.stashBtn")}
                     </ActionButton>
                   </div>
                 </SurfacePanel>
                 {outcome("stashCreate")}
-                <SurfacePanel title={`贮藏列表 (${stashes.length})`} flush>
+                <SurfacePanel title={tr("projects.git.stashListTitle", { count: stashes.length })} flush>
                   {stashes.length === 0 ? (
-                    <EmptyState summary="当前没有贮藏条目" />
+                    <EmptyState summary={tr("projects.git.emptyStashes")} />
                   ) : (
                     stashes.map((st) => (
                       <ListRow
                         key={st.ref}
                         title={
-                          <Tooltip label={`${st.ref} · ${st.message || "无备注"}`}>
+                          <Tooltip label={`${st.ref} · ${st.message || tr("projects.git.noStashNote")}`}>
                             <span>{st.message || st.ref}</span>
                           </Tooltip>
                         }
@@ -1406,48 +1462,48 @@ export function ProjectGitPanel({
                             <ActionButton
                               size="sm"
                               variant="ghost"
-                              title="恢复改动到工作区并移除此贮藏记录"
+                              title={tr("projects.git.stashPopTip")}
                               disabled={busy}
-                              disabledReason={busy ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                              disabledReason={busy ? tr("projects.git.busyReason") : undefined}
                               onClick={() =>
                                 void run(`stashPop:${st.ref}`, async () => {
                                   await berthApi.applyGitStash(path, st.ref, "pop");
                                   await onChanged();
-                                  return `已弹出并应用 ${st.ref}`;
+                                  return tr("projects.git.toastStashPopped", { ref: st.ref });
                                 })
                               }
                             >
-                              弹出
+                              {tr("projects.git.stashPopBtn")}
                             </ActionButton>
                             <ActionButton
                               size="sm"
                               variant="ghost"
-                              title="恢复改动到工作区并保留此贮藏记录"
+                              title={tr("projects.git.stashApplyTip")}
                               disabled={busy}
-                              disabledReason={busy ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                              disabledReason={busy ? tr("projects.git.busyReason") : undefined}
                               onClick={() =>
                                 void run(`stashApply:${st.ref}`, async () => {
                                   await berthApi.applyGitStash(path, st.ref, "apply");
                                   await onChanged();
-                                  return `已应用 ${st.ref}`;
+                                  return tr("projects.git.toastStashApplied", { ref: st.ref });
                                 })
                               }
                             >
-                              应用
+                              {tr("projects.git.stashApplyBtn")}
                             </ActionButton>
                             <ActionButton
                               size="sm"
                               variant="ghost"
                               disabled={busy}
-                              disabledReason={busy ? "另一项 Git 操作正在执行，请稍候" : undefined}
+                              disabledReason={busy ? tr("projects.git.busyReason") : undefined}
                               onClick={() =>
                                 void run(`stashDrop:${st.ref}`, async () => {
                                   await berthApi.applyGitStash(path, st.ref, "drop");
-                                  return `已删除 ${st.ref}`;
+                                  return tr("projects.git.toastStashDropped", { ref: st.ref });
                                 })
                               }
                             >
-                              删除
+                              {tr("projects.common.delete")}
                             </ActionButton>
                           </span>
                         }
@@ -1468,10 +1524,10 @@ export function ProjectGitPanel({
       <ConfirmDialog
         open={Boolean(discardTarget)}
         danger
-        title="丢弃文件改动"
+        title={tr("projects.git.discardDialogTitle")}
         items={discardTarget ? [discardTarget] : []}
-        consequence="已跟踪文件将恢复到 HEAD 版本；未跟踪的新文件将移入系统回收站。"
-        confirmLabel="丢弃改动"
+        consequence={tr("projects.git.discardDialogConsequence")}
+        confirmLabel={tr("projects.git.discardDialogConfirm")}
         onCancel={() => setDiscardTarget(null)}
         onConfirm={() => {
           if (!discardTarget) return;
@@ -1484,7 +1540,7 @@ export function ProjectGitPanel({
               setFileDiff(null);
             }
             await onChanged();
-            return `已丢弃 ${target} 的改动`;
+            return tr("projects.git.toastDiscarded", { path: target });
           });
         }}
       />
@@ -1492,10 +1548,10 @@ export function ProjectGitPanel({
       <ConfirmDialog
         open={Boolean(removeWtTarget)}
         danger
-        title="删除 Git Worktree"
+        title={tr("projects.git.removeWtDialogTitle")}
         items={removeWtTarget ? [`${removeWtTarget.slug} (${removeWtTarget.branch})`, removeWtTarget.path] : []}
-        consequence="将先安全解除共享依赖目录链接（绝不删除主工作区文件），再移除该工作树并清理记录。"
-        confirmLabel="删除工作树"
+        consequence={tr("projects.git.removeWtDialogConsequence")}
+        confirmLabel={tr("projects.git.removeWtDialogConfirm")}
         onCancel={() => setRemoveWtTarget(null)}
         onConfirm={() => {
           if (!removeWtTarget) return;
@@ -1505,18 +1561,18 @@ export function ProjectGitPanel({
             await berthApi.removeProjectWorktree(worktreeKey, target.path, removeWtDeleteBranch, removeWtForce);
             await loadWorktrees();
             await onChanged();
-            return `已删除 Worktree ${target.slug}`;
+            return tr("projects.git.toastRemovedWt", { slug: target.slug });
           });
         }}
       >
         <div className="workspace-stack">
           <Checkbox
-            label="同时删除对应的本地分支"
+            label={tr("projects.git.removeWtDeleteBranch")}
             checked={removeWtDeleteBranch}
             onChange={setRemoveWtDeleteBranch}
           />
           <Checkbox
-            label="强制删除（忽略未提交/未推送拦截，谨慎勾选）"
+            label={tr("projects.git.removeWtForce")}
             checked={removeWtForce}
             onChange={setRemoveWtForce}
           />
@@ -1536,7 +1592,7 @@ export function ProjectGitPanel({
 
   return (
     <>
-      <Disclosure title="Git 与工作树" onOpenChange={setOpen}>
+      <Disclosure title={tr("projects.git.panelDisclosureTitle")} onOpenChange={setOpen}>
         {renderWorkbenchBody()}
       </Disclosure>
       {dialogs}

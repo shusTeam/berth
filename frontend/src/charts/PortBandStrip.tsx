@@ -1,14 +1,23 @@
 import type { PortBandOccupancy, PortSlot } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { moveWithin } from "../ui/useChartPreview";
 
-export const portStates: Record<PortSlot["kind"], string> = {
-  managed: "受管",
-  starting: "端口已通",
-  unregistered: "未登记",
-  external: "外部监听",
-  conflict: "冲突",
-  reserved: "预留",
-};
+export function getPortStateLabel(kind: PortSlot["kind"]): string {
+  switch (kind) {
+    case "managed":
+      return t("common.port.state.managed");
+    case "starting":
+      return t("common.port.state.starting");
+    case "unregistered":
+      return t("common.port.state.unregistered");
+    case "external":
+      return t("common.port.state.external");
+    case "conflict":
+      return t("common.port.state.conflict");
+    case "reserved":
+      return t("common.port.state.reserved");
+  }
+}
 
 export function listenerKey(slot: PortSlot) {
   const owner = slot.container_id || slot.container_name
@@ -39,15 +48,16 @@ export function PortBandStrip({
   driftPorts?: ReadonlySet<number>;
   onSelectSlot: (slot: PortSlot) => void;
 }) {
+  const { t } = useI18n();
   const activeBands = bands.filter((b) => b.slots.length > 0);
   const idleBands = bands.filter((b) => b.slots.length === 0);
 
   if (activeBands.length === 0) {
-    return <div className="port-idle-footnote">当前配置端口段均无活跃监听或预留端口</div>;
+    return <div className="port-idle-footnote">{t("common.port.noActiveBands")}</div>;
   }
 
   return (
-    <section className="port-band-strip" aria-label="活跃开发端口分布">
+    <section className="port-band-strip" aria-label={t("common.port.stripAria")}>
       <div className="port-band-list">
         {activeBands.map(({ band, slots }) => (
           <div className="port-band-active-row" key={band.id}>
@@ -76,7 +86,7 @@ export function PortBandStrip({
                     className="port-chip ctrl-focus"
                     data-state={chipState}
                     data-selected={selectedKey === key ? "true" : undefined}
-                    aria-label={`:${slot.port} ${slot.owner_label} (${portStates[slot.kind]})`}
+                    aria-label={`:${slot.port} ${slot.owner_label} (${getPortStateLabel(slot.kind)})`}
                     onClick={() => onSelectSlot(slot)}
                   >
                     <span className="port-chip-dot" aria-hidden="true" />
@@ -91,7 +101,9 @@ export function PortBandStrip({
       </div>
       {idleBands.length > 0 ? (
         <div className="port-idle-footnote">
-          空闲端口段：{idleBands.map(({ band }) => `${band.label} (${band.start}–${band.end})`).join(" · ")}
+          {t("common.port.idleBandsPrefix", {
+            list: idleBands.map(({ band }) => `${band.label} (${band.start}–${band.end})`).join(" · "),
+          })}
         </div>
       ) : null}
     </section>

@@ -10,6 +10,7 @@ import type {
   UnregisteredService,
 } from "../api/types";
 import { describeGateStatus, describeService, translateBoundRole, translateGateViolationCode } from "../api/viewModels";
+import { t, useI18n } from "../i18n";
 import { serviceControlKey, useBerthStore } from "../state/BerthStore";
 import { CopyPill } from "../ui/CopyPill";
 import { MorphIcon } from "../ui/MorphIcon";
@@ -101,15 +102,15 @@ function suggestOverridePort(basePort?: number): string {
 function translateWorkloadKind(kind?: string): string {
   switch (kind) {
     case "listener":
-      return "监听端口";
+      return t("projects.window.workloadListener");
     case "worker":
-      return "守护进程";
+      return t("projects.window.workloadWorker");
     case "test":
-      return "测试监视";
+      return t("projects.window.workloadTest");
     case "build":
-      return "构建监视";
+      return t("projects.window.workloadBuild");
     default:
-      return "开发进程";
+      return t("projects.window.workloadDev");
   }
 }
 
@@ -131,6 +132,7 @@ export function ProjectWindowApp({
   embedded?: boolean;
   onTabChange?: (tab: ProjectWindowTab) => void;
 }) {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const [tab, setTabState] = useState<ProjectWindowTab>(() => normalizeTab(initialTab) ?? "services");
   const setTab = (next: ProjectWindowTab) => {
@@ -254,7 +256,7 @@ export function ProjectWindowApp({
   );
   const defaultEditorId = store.openersOverview?.preference.defaults?.editor ?? editors[0]?.id ?? "zed";
   const chosenEditor = store.openersOverview?.preference.project_overrides?.[projectId]?.editor ?? defaultEditorId;
-  const chosenEditorLabel = editors.find((e) => e.id === chosenEditor)?.label ?? "编辑器";
+  const chosenEditorLabel = editors.find((e) => e.id === chosenEditor)?.label ?? tr("projects.fleet.editorFallback");
   const dbPluginReady = store.pluginCapability("dbview").state === "ready";
   const latestRelRun = useMemo(
     () => store.runs.find((r) => r.project_id === projectId && r.category === "release"),
@@ -331,7 +333,7 @@ export function ProjectWindowApp({
       .then((overview) => {
         store.acceptOpenersOverview(overview);
         if (overview.preference.project_overrides?.[proj.id]?.editor !== editorId) {
-          throw new Error("项目默认编辑器已被更高优先级的配置覆盖");
+          throw new Error(tr("projects.window.editorOverrideError"));
         }
         if (launch) {
           return berthApi.launchOpener(editorId, proj.id, proj.local_path);
@@ -340,7 +342,11 @@ export function ProjectWindowApp({
       })
       .then(() => {
         setOpenerMenuOpen(false);
-        store.showToast(launch ? `已用 ${editorLabel} 打开 ${proj.name}，并设为默认` : `已将 ${editorLabel} 设为本项目默认编辑器`);
+        store.showToast(
+          launch
+            ? tr("projects.window.toastEditorOpened", { editor: editorLabel, name: proj.name })
+            : tr("projects.window.toastEditorSet", { editor: editorLabel }),
+        );
       })
       .catch((error) => setLocalError(classifyError(error as Error)))
       .finally(() => setSavingEditor(false));
@@ -364,16 +370,19 @@ export function ProjectWindowApp({
   const tabSwitcher = (
     <SegmentedPicker
       size="sm"
-      ariaLabel={`${title} 窗口页签`}
+      ariaLabel={tr("projects.window.tabSwitcherAria", { title })}
       value={tab}
       onChange={setTab}
       options={[
-        { value: "services", label: `服务${svcs.length ? ` ${svcs.length}` : ""}${unregProcs.length ? ` +${unregProcs.length}` : ""}` },
+        {
+          value: "services",
+          label: `${tr("projects.window.tabServices")}${svcs.length ? ` ${svcs.length}` : ""}${unregProcs.length ? ` +${unregProcs.length}` : ""}`,
+        },
         { value: "git", label: "Git" },
-        { value: "actions", label: "动作" },
-        { value: "release", label: "发版" },
-        { value: "config", label: "配置" },
-        { value: "dbview", label: "数据库" },
+        { value: "actions", label: tr("projects.window.tabActions") },
+        { value: "release", label: tr("projects.window.tabRelease") },
+        { value: "config", label: tr("projects.window.tabConfig") },
+        { value: "dbview", label: tr("projects.window.tabDb") },
       ]}
     />
   );
@@ -383,7 +392,7 @@ export function ProjectWindowApp({
       <ActionButton
         size="sm"
         variant="ghost"
-        title={`在 ${chosenEditorLabel} 中打开 ${project.local_path}`}
+        title={tr("projects.window.openInEditorTitle", { editor: chosenEditorLabel, path: project.local_path })}
         onClick={() =>
           void berthApi
             .launchOpener(chosenEditor, project.id, project.local_path)
@@ -395,7 +404,7 @@ export function ProjectWindowApp({
       <ActionButton
         size="sm"
         variant="ghost"
-        title="切换打开方式（编辑器 / 终端）"
+        title={tr("projects.window.switchOpenerTitle")}
         expanded={openerMenuOpen}
         disabled={savingEditor}
         onClick={() => setOpenerMenuOpen((cur) => !cur)}
@@ -417,7 +426,7 @@ export function ProjectWindowApp({
             .catch((e) => setLocalError(classifyError(e as Error)));
         }}
       >
-        {project.running_count > 0 ? "停止" : "启动"}
+        {project.running_count > 0 ? tr("projects.common.stop") : tr("projects.common.start")}
       </ActionButton>
     </>
   ) : undefined;
@@ -449,7 +458,7 @@ export function ProjectWindowApp({
               <StatusBadge
                 tone="info"
                 label={project.git.branch}
-                tooltip={`当前分支：${project.git.branch} · 目录：${project.local_path}`}
+                tooltip={tr("projects.fleet.branchDirTip", { branch: project.git.branch, path: project.local_path })}
               />
             ) : undefined
           }
@@ -473,7 +482,7 @@ export function ProjectWindowApp({
             <SunkenGroove>
               <div className="groove-row">
                 <div className="toolbar-row">
-                  <span className="collection-note">编辑器</span>
+                  <span className="collection-note">{tr("projects.fleet.editorFallback")}</span>
                   {editors.map((ed) => (
                     <ActionButton
                       key={ed.id}
@@ -483,10 +492,10 @@ export function ProjectWindowApp({
                       onClick={() => setProjectEditorAndOpen(project, ed.id, ed.label, true)}
                     >
                       {ed.label}
-                      {ed.id === defaultEditorId ? " · 默认" : ""}
+                      {ed.id === defaultEditorId ? tr("projects.window.defaultSuffix") : ""}
                     </ActionButton>
                   ))}
-                  {terminals.length > 0 ? <span className="collection-note">终端</span> : null}
+                  {terminals.length > 0 ? <span className="collection-note">{tr("projects.window.terminalLabel")}</span> : null}
                   {terminals.map((term) => (
                     <ActionButton
                       key={term.id}
@@ -497,7 +506,7 @@ export function ProjectWindowApp({
                           .launchOpener(term.id, project.id, project.local_path)
                           .then(() => {
                             setOpenerMenuOpen(false);
-                            store.showToast(`已在 ${term.label} 打开 ${project.name}`);
+                            store.showToast(tr("projects.window.toastOpenedInTerm", { term: term.label, name: project.name }));
                           })
                           .catch((e) => setLocalError(classifyError(e as Error)))
                       }
@@ -511,7 +520,7 @@ export function ProjectWindowApp({
                   variant="ghost"
                   onClick={() => store.navigate({ workspace: "plugins", pluginsTab: "openers" })}
                 >
-                  管理打开方式
+                  {tr("projects.window.manageOpeners")}
                 </ActionButton>
               </div>
             </SunkenGroove>
@@ -520,7 +529,7 @@ export function ProjectWindowApp({
 
         {!project ? (
           store.fleet ? (
-            <EmptyState summary={`未找到项目 ${projectId}，可能已被移除或归档`} />
+            <EmptyState summary={tr("projects.window.notFound", { id: projectId })} />
           ) : (
             <SkeletonPanel
               variant={
@@ -565,7 +574,7 @@ export function ProjectWindowApp({
                         )
                       }
                     >
-                      {serviceEditor?.mode === "add" ? "收起表单" : "+ 新增服务"}
+                      {serviceEditor?.mode === "add" ? tr("projects.window.collapseForm") : tr("projects.window.addServiceBtn")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -577,7 +586,7 @@ export function ProjectWindowApp({
                         loadCandidates(project.local_path);
                       }}
                     >
-                      候选脚本
+                      {tr("projects.window.suggestBtn")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -588,7 +597,7 @@ export function ProjectWindowApp({
                           .catch((e) => setLocalError(classifyError(e as Error)))
                       }
                     >
-                      打开目录
+                      {tr("projects.common.openDir")}
                     </ActionButton>
                   </div>
 
@@ -605,12 +614,12 @@ export function ProjectWindowApp({
                           <SunkenGroove>
                             <div className="groove-row">
                               <span className="collection-note">
-                                端口冲突或命中系统保留端口段，可为 {svcName} 临时指定可用端口启动
+                                {tr("projects.window.reservedPortHint", { name: svcName })}
                               </span>
                               <TextField
                                 type="number"
-                                aria-label={`${svcName} 覆盖端口`}
-                                placeholder="新端口（如 15173）"
+                                aria-label={tr("projects.window.overridePortAria", { name: svcName })}
+                                placeholder={tr("projects.window.overridePortPlaceholder")}
                                 value={draftVal}
                                 onChange={(e) =>
                                   setOverridePortDrafts((cur) => ({ ...cur, [draftKey]: e.target.value }))
@@ -623,7 +632,7 @@ export function ProjectWindowApp({
                                 onClick={() => {
                                   const nextPort = Number.parseInt(draftVal.trim(), 10);
                                   if (!Number.isInteger(nextPort) || nextPort <= 0 || nextPort > 65535) {
-                                    setLocalError({ kind: "business", message: "请输入有效端口号（1-65535）" });
+                                    setLocalError({ kind: "business", message: tr("projects.window.invalidPortRange") });
                                     return;
                                   }
                                   setBusyKey(`override:${draftKey}`);
@@ -634,12 +643,12 @@ export function ProjectWindowApp({
                                       store.dismissServiceError(key);
                                       return store.refreshRuntime(false, snap);
                                     })
-                                    .then(() => store.showToast(`已用端口 :${nextPort} 启动 ${svcName}`))
+                                    .then(() => store.showToast(tr("projects.window.toastStartedWithPort", { port: nextPort, name: svcName })))
                                     .catch((e) => setLocalError(classifyError(e as Error)))
                                     .finally(() => setBusyKey(null));
                                 }}
                               >
-                                用覆盖端口启动
+                                {tr("projects.window.startWithOverride")}
                               </ActionButton>
                             </div>
                           </SunkenGroove>
@@ -657,14 +666,14 @@ export function ProjectWindowApp({
                             <div className="groove-section-body">
                               <strong>
                                 {activeServiceEditor.mode === "edit"
-                                  ? `编辑服务 · ${activeServiceEditor.name}`
-                                  : "新增受管服务"}
+                                  ? tr("projects.window.editServiceTitle", { name: activeServiceEditor.name })
+                                  : tr("projects.window.addServiceTitle")}
                               </strong>
                               <div className="host-form-grid">
                                 <div className="host-form-field">
-                                  <span className="host-form-label">服务名</span>
+                                  <span className="host-form-label">{tr("projects.window.serviceNameLabel")}</span>
                                   <TextField
-                                    aria-label="服务名"
+                                    aria-label={tr("projects.window.serviceNameLabel")}
                                     placeholder="web / api"
                                     disabled={activeServiceEditor.mode === "edit"}
                                     value={activeServiceEditor.name}
@@ -674,10 +683,10 @@ export function ProjectWindowApp({
                                   />
                                 </div>
                                 <div className="host-form-field">
-                                  <span className="host-form-label">端口（可选）</span>
+                                  <span className="host-form-label">{tr("projects.window.servicePortOptional")}</span>
                                   <TextField
                                     type="number"
-                                    aria-label="服务端口"
+                                    aria-label={tr("projects.window.servicePortAria")}
                                     placeholder="5173"
                                     value={activeServiceEditor.port}
                                     onChange={(e) =>
@@ -686,9 +695,9 @@ export function ProjectWindowApp({
                                   />
                                 </div>
                                 <div className="host-form-field host-form-span">
-                                  <span className="host-form-label">启动命令</span>
+                                  <span className="host-form-label">{tr("projects.window.startCommandLabel")}</span>
                                   <TextField
-                                    aria-label="启动命令"
+                                    aria-label={tr("projects.window.startCommandLabel")}
                                     placeholder="pnpm --dir frontend dev"
                                     value={activeServiceEditor.command}
                                     onChange={(e) =>
@@ -697,9 +706,9 @@ export function ProjectWindowApp({
                                   />
                                 </div>
                                 <div className="host-form-field">
-                                  <span className="host-form-label">工作子目录（可选）</span>
+                                  <span className="host-form-label">{tr("projects.window.subdirOptional")}</span>
                                   <TextField
-                                    aria-label="工作子目录"
+                                    aria-label={tr("projects.window.subdirAria")}
                                     placeholder="frontend"
                                     value={activeServiceEditor.workingSubdir}
                                     onChange={(e) =>
@@ -708,9 +717,9 @@ export function ProjectWindowApp({
                                   />
                                 </div>
                                 <div className="host-form-field">
-                                  <span className="host-form-label">前置安装命令（可选，多条用 ; 分隔）</span>
+                                  <span className="host-form-label">{tr("projects.window.setupCmdOptional")}</span>
                                   <TextField
-                                    aria-label="前置安装命令"
+                                    aria-label={tr("projects.window.setupCmdAria")}
                                     placeholder="pnpm install"
                                     value={activeServiceEditor.setupCommand}
                                     onChange={(e) =>
@@ -719,27 +728,27 @@ export function ProjectWindowApp({
                                   />
                                 </div>
                               </div>
-                              <SettingRow title="TCP 就绪探测" description="启动后自动探测端口监听就绪">
+                              <SettingRow title={tr("projects.window.readyTcpTitle")} description={tr("projects.window.readyTcpDesc")}>
                                 <Switch
-                                  label="TCP 就绪探测"
+                                  label={tr("projects.window.readyTcpTitle")}
                                   checked={activeServiceEditor.readyTcp}
                                   onChange={(next) =>
                                     setServiceEditor((cur) => (cur ? { ...cur, readyTcp: next } : cur))
                                   }
                                 />
                               </SettingRow>
-                              <SettingRow title="后台免抢焦点" description="Windows 下隐藏子进程控制台窗口">
+                              <SettingRow title={tr("projects.window.noActivateTitle")} description={tr("projects.window.noActivateDesc")}>
                                 <Switch
-                                  label="后台免抢焦点"
+                                  label={tr("projects.window.noActivateTitle")}
                                   checked={activeServiceEditor.noActivate}
                                   onChange={(next) =>
                                     setServiceEditor((cur) => (cur ? { ...cur, noActivate: next } : cur))
                                   }
                                 />
                               </SettingRow>
-                              <SettingRow title="失败自动重启" description="进程异常退出后由守护器拉起">
+                              <SettingRow title={tr("projects.window.autoRestartTitle")} description={tr("projects.window.autoRestartDesc")}>
                                 <Switch
-                                  label="失败自动重启"
+                                  label={tr("projects.window.autoRestartTitle")}
                                   checked={activeServiceEditor.autoRestart}
                                   onChange={(next) =>
                                     setServiceEditor((cur) => (cur ? { ...cur, autoRestart: next } : cur))
@@ -748,7 +757,7 @@ export function ProjectWindowApp({
                               </SettingRow>
                               <div className="host-form-footer">
                                 <ActionButton size="sm" variant="ghost" onClick={() => setServiceEditor(null)}>
-                                  取消
+                                  {tr("projects.common.cancel")}
                                 </ActionButton>
                                 <ActionButton
                                   size="sm"
@@ -757,9 +766,9 @@ export function ProjectWindowApp({
                                   disabled={!activeServiceEditor.name.trim() || !activeServiceEditor.command.trim()}
                                   disabledReason={
                                     !activeServiceEditor.name.trim()
-                                      ? "请先填写服务名"
+                                      ? tr("projects.window.reasonNoServiceName")
                                       : !activeServiceEditor.command.trim()
-                                        ? "请先填写启动命令"
+                                        ? tr("projects.window.reasonNoCommand")
                                         : undefined
                                   }
                                   onClick={() => {
@@ -767,7 +776,7 @@ export function ProjectWindowApp({
                                     if (!draft) return;
                                     const portNum = draft.port.trim() ? Number.parseInt(draft.port.trim(), 10) : 0;
                                     if (draft.port.trim() && (!Number.isInteger(portNum) || portNum <= 0 || portNum > 65535)) {
-                                      setLocalError({ kind: "business", message: "服务端口须为 1-65535 的整数" });
+                                      setLocalError({ kind: "business", message: tr("projects.window.invalidServicePort") });
                                       return;
                                     }
                                     const spec: ServiceSpecInput = {
@@ -787,13 +796,13 @@ export function ProjectWindowApp({
                                       .then(() => Promise.all([store.refreshFleet(true), store.refreshRuntime(true)]))
                                       .then(() => {
                                         setServiceEditor(null);
-                                        store.showToast(`已保存服务 ${svcName}`);
+                                        store.showToast(tr("projects.window.toastSavedService", { name: svcName }));
                                       })
                                       .catch((e) => setLocalError(classifyError(e as Error)))
                                       .finally(() => setBusyKey(null));
                                   }}
                                 >
-                                  保存服务
+                                  {tr("projects.window.saveServiceBtn")}
                                 </ActionButton>
                               </div>
                             </div>
@@ -804,14 +813,14 @@ export function ProjectWindowApp({
                   })()}
 
                   {candidates.length > 0 ? (
-                    <SurfacePanel title={`检测到的候选启动脚本 (${candidates.length})`} flush>
+                    <SurfacePanel title={tr("projects.window.candidatesTitle", { count: candidates.length })} flush>
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>候选服务</th>
-                            <th>来源 / 子目录</th>
-                            <th className="col-num">端口</th>
-                            <th className="col-actions">操作</th>
+                            <th>{tr("projects.window.colCandidateSvc")}</th>
+                            <th>{tr("projects.window.colSourceSubdir")}</th>
+                            <th className="col-num">{tr("projects.common.port")}</th>
+                            <th className="col-actions">{tr("projects.common.actions")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -830,7 +839,7 @@ export function ProjectWindowApp({
                                   <Tooltip
                                     label={
                                       cand.working_subdir
-                                        ? `${cand.command}（子目录：${cand.working_subdir}）`
+                                        ? tr("projects.window.candSubdirTip", { cmd: cand.command, dir: cand.working_subdir })
                                         : cand.command
                                     }
                                   >
@@ -858,12 +867,12 @@ export function ProjectWindowApp({
                                           .saveProjectService(project.id, project.local_path, cand.name, buildSpec(), true)
                                           .then(() => store.controlServices("start", project.id, cand.name))
                                           .then(() => Promise.all([store.refreshFleet(true), store.refreshRuntime(true)]))
-                                          .then(() => store.showToast(`已保存并拉起 ${cand.name}`))
+                                          .then(() => store.showToast(tr("projects.window.toastSavedStartedCand", { name: cand.name })))
                                           .catch((e) => setLocalError(classifyError(e as Error)))
                                           .finally(() => setBusyKey(null));
                                       }}
                                     >
-                                      保存并启动
+                                      {tr("projects.window.saveAndStartBtn")}
                                     </ActionButton>
                                     <ActionButton
                                       size="sm"
@@ -875,12 +884,12 @@ export function ProjectWindowApp({
                                         void berthApi
                                           .saveProjectService(project.id, project.local_path, cand.name, buildSpec(), true)
                                           .then(() => Promise.all([store.refreshFleet(true), store.refreshRuntime(true)]))
-                                          .then(() => store.showToast(`已添加服务 ${cand.name}`))
+                                          .then(() => store.showToast(tr("projects.window.toastAddedCand", { name: cand.name })))
                                           .catch((e) => setLocalError(classifyError(e as Error)))
                                           .finally(() => setBusyKey(null));
                                       }}
                                     >
-                                      仅添加
+                                      {tr("projects.window.addOnlyBtn")}
                                     </ActionButton>
                                   </span>
                                 </td>
@@ -898,14 +907,15 @@ export function ProjectWindowApp({
 
                   <InlineConfirmRow
                     open={Boolean(deleteServiceName)}
-                    label="删除受管服务确认"
+                    label={tr("projects.window.deleteServiceLabel")}
                     message={
                       <>
-                        确认从项目配置中删除受管服务{" "}
-                        <strong>{deleteServiceName ?? lastDeleteServiceNameRef.current ?? ""}</strong>？（不删除项目代码文件）
+                        {tr("projects.window.deleteServiceMsgBefore")}{" "}
+                        <strong>{deleteServiceName ?? lastDeleteServiceNameRef.current ?? ""}</strong>
+                        {tr("projects.window.deleteServiceMsgAfter")}
                       </>
                     }
-                    confirmLabel="确认删除"
+                    confirmLabel={tr("projects.window.confirmDeleteBtn")}
                     danger
                     busy={Boolean(deleteServiceName && busyKey === `delsvc:${deleteServiceName}`)}
                     onCancel={() => {
@@ -926,7 +936,7 @@ export function ProjectWindowApp({
                           }
                           return Promise.all([store.refreshRuntime(true), store.refreshFleet(true)]);
                         })
-                        .then(() => store.showToast(`已删除服务 ${targetName}`))
+                        .then(() => store.showToast(tr("projects.window.toastDeletedService", { name: targetName })))
                         .catch((e) => setDeleteServiceError(classifyError(e as Error)))
                         .finally(() => setBusyKey(null));
                     }}
@@ -934,17 +944,17 @@ export function ProjectWindowApp({
                   <FeedbackBanner error={deleteServiceError} onDismiss={() => setDeleteServiceError(null)} />
 
                   {svcs.length === 0 && !(busyKey === "suggest" && candidates.length === 0) ? (
-                    <EmptyState summary="尚未在项目 TOML 中声明受管服务，可点击「候选脚本」或「+ 新增服务」" />
+                    <EmptyState summary={tr("projects.window.emptyServices")} />
                   ) : svcs.length > 0 ? (
                     <div className="surface-card">
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>服务</th>
-                            <th className="col-center">状态</th>
-                            <th className="col-num">端口</th>
-                            <th className="col-num">内存</th>
-                            <th className="col-actions">操作</th>
+                            <th>{tr("projects.window.colService")}</th>
+                            <th className="col-center">{tr("projects.common.status")}</th>
+                            <th className="col-num">{tr("projects.common.port")}</th>
+                            <th className="col-num">{tr("projects.common.memory")}</th>
+                            <th className="col-actions">{tr("projects.common.actions")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -959,7 +969,7 @@ export function ProjectWindowApp({
                                   <Tooltip
                                     label={
                                       svc.working_dir
-                                        ? `${svc.command}（工作目录：${svc.working_dir}）`
+                                        ? tr("projects.window.svcWorkdirTip", { cmd: svc.command, dir: svc.working_dir })
                                         : svc.command
                                     }
                                   >
@@ -974,7 +984,7 @@ export function ProjectWindowApp({
                                     <CopyPill
                                       label={`:${svc.port}`}
                                       value={`http://localhost:${svc.port}`}
-                                      title={`点击在浏览器打开 http://localhost:${svc.port}`}
+                                      title={tr("projects.fleet.openBrowserUrlTip", { port: svc.port })}
                                       onActivate={() =>
                                         void berthApi
                                           .openLocalURL(svc.port!)
@@ -1003,16 +1013,16 @@ export function ProjectWindowApp({
                                       <ActionButton
                                         size="sm"
                                         variant={selected ? "secondary" : "ghost"}
-                                        title={`查看 ${svc.name} 实时日志`}
-                                        shortcut={store.middleClickNewWindow ? "中键新窗" : undefined}
+                                        title={tr("projects.window.viewLiveLogsTip", { name: svc.name })}
+                                        shortcut={store.middleClickNewWindow ? tr("projects.common.middleClickNewWin") : undefined}
                                         onClick={() => setLogTarget({ project_id: project.id, name: svc.name })}
                                       >
-                                        日志
+                                        {tr("projects.window.logsBtn")}
                                       </ActionButton>
                                     </span>
                                     <IconButton
                                       icon="external"
-                                      label={`在新窗口打开 ${svc.name} 日志`}
+                                      label={tr("projects.window.openLogsWindowLabel", { name: svc.name })}
                                       onClick={() =>
                                         void berthApi
                                           .openServiceLogWindow(project.id, svc.name, "", true)
@@ -1030,7 +1040,7 @@ export function ProjectWindowApp({
                                               .catch((e) => setLocalError(classifyError(e as Error)))
                                           }
                                         >
-                                          重启
+                                          {tr("projects.common.restart")}
                                         </ActionButton>
                                         <ActionButton
                                           size="sm"
@@ -1041,7 +1051,7 @@ export function ProjectWindowApp({
                                               .catch((e) => setLocalError(classifyError(e as Error)))
                                           }
                                         >
-                                          停止
+                                          {tr("projects.common.stop")}
                                         </ActionButton>
                                       </>
                                     ) : (
@@ -1055,7 +1065,7 @@ export function ProjectWindowApp({
                                             .catch((e) => setLocalError(classifyError(e as Error)));
                                         }}
                                       >
-                                        启动
+                                        {tr("projects.common.start")}
                                       </ActionButton>
                                     )}
                                     <ActionButton
@@ -1075,7 +1085,7 @@ export function ProjectWindowApp({
                                         })
                                       }
                                     >
-                                      编辑
+                                      {tr("projects.common.edit")}
                                     </ActionButton>
                                     <ActionButton
                                       size="sm"
@@ -1085,7 +1095,7 @@ export function ProjectWindowApp({
                                         setDeleteServiceName(svc.name);
                                       }}
                                     >
-                                      删除
+                                      {tr("projects.common.delete")}
                                     </ActionButton>
                                   </span>
                                 </td>
@@ -1106,13 +1116,15 @@ export function ProjectWindowApp({
                             <div className="groove-section-body">
                               <div className="groove-row">
                                 <span>
-                                  停止并接管进程{" "}
+                                  {tr("projects.window.adoptRestartLead")}{" "}
                                   <strong>
                                     {activeAdoptTarget.short_label || activeAdoptTarget.identity.name || "process"} (PID{" "}
                                     {activeAdoptTarget.identity.pid})
                                   </strong>
-                                  {activeAdoptTarget.ports.length > 0 ? ` · 端口 :${activeAdoptTarget.ports[0]}` : ""}
-                                  ：将先停止当前未登记进程并释放端口，写入服务配置后立即由 Berth 托管重启。
+                                  {activeAdoptTarget.ports.length > 0
+                                    ? tr("projects.window.adoptRestartPort", { port: activeAdoptTarget.ports[0] })
+                                    : ""}
+                                  {tr("projects.window.adoptRestartTail")}
                                 </span>
                                 <span className="toolbar-spacer" />
                                 <ActionButton
@@ -1124,7 +1136,7 @@ export function ProjectWindowApp({
                                     setAdoptRestartError(null);
                                   }}
                                 >
-                                  取消
+                                  {tr("projects.common.cancel")}
                                 </ActionButton>
                                 <ActionButton
                                   size="sm"
@@ -1152,12 +1164,12 @@ export function ProjectWindowApp({
                                         setAdoptRestartTarget(null);
                                         return Promise.all([store.refreshRuntime(false, snap), store.refreshFleet(true)]);
                                       })
-                                      .then(() => store.showToast(`已停止并接管 ${svcName}`))
+                                      .then(() => store.showToast(tr("projects.window.toastAdoptRestarted", { name: svcName })))
                                       .catch((e) => setAdoptRestartError(classifyError(e as Error)))
                                       .finally(() => setBusyKey(null));
                                   }}
                                 >
-                                  确认接管并重启
+                                  {tr("projects.window.confirmAdoptRestartBtn")}
                                 </ActionButton>
                               </div>
                               <FeedbackBanner error={adoptRestartError} onDismiss={() => setAdoptRestartError(null)} />
@@ -1173,11 +1185,11 @@ export function ProjectWindowApp({
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>未登记进程 ({unregProcs.length})</th>
-                            <th className="col-center">类型</th>
-                            <th className="col-num">端口</th>
-                            <th className="col-num">内存</th>
-                            <th className="col-actions">操作</th>
+                            <th>{tr("projects.window.unregTitle", { count: unregProcs.length })}</th>
+                            <th className="col-center">{tr("projects.window.colKind")}</th>
+                            <th className="col-num">{tr("projects.common.port")}</th>
+                            <th className="col-num">{tr("projects.common.memory")}</th>
+                            <th className="col-actions">{tr("projects.common.actions")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1199,7 +1211,7 @@ export function ProjectWindowApp({
                                         key={port}
                                         label={`:${port}`}
                                         value={`http://localhost:${port}`}
-                                        title={`点击在浏览器打开 http://localhost:${port}`}
+                                        title={tr("projects.fleet.openBrowserUrlTip", { port })}
                                         onActivate={() =>
                                           void berthApi
                                             .openLocalURL(port)
@@ -1224,7 +1236,7 @@ export function ProjectWindowApp({
                                       setAdoptRestartTarget(u);
                                     }}
                                   >
-                                    停止并接管
+                                    {tr("projects.window.stopAdoptBtn")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -1242,12 +1254,12 @@ export function ProjectWindowApp({
                                           u.ports[0] ?? 0,
                                         )
                                         .then(() => Promise.all([store.refreshRuntime(true), store.refreshFleet(true)]))
-                                        .then(() => store.showToast(`已收编 ${svcName} 为受管服务`))
+                                        .then(() => store.showToast(tr("projects.window.toastAdoptedService", { name: svcName })))
                                         .catch((e) => setLocalError(classifyError(e as Error)))
                                         .finally(() => setBusyKey(null));
                                     }}
                                   >
-                                    收编为服务
+                                    {tr("projects.window.adoptBtn")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -1258,12 +1270,12 @@ export function ProjectWindowApp({
                                       void berthApi
                                         .stopUnregistered(u.identity)
                                         .then((snap) => store.refreshRuntime(false, snap))
-                                        .then(() => store.showToast(`已停止进程 PID ${u.identity.pid}`))
+                                        .then(() => store.showToast(tr("projects.window.toastStoppedPid", { pid: u.identity.pid })))
                                         .catch((e) => setLocalError(classifyError(e as Error)))
                                         .finally(() => setBusyKey(null));
                                     }}
                                   >
-                                    停止
+                                    {tr("projects.common.stop")}
                                   </ActionButton>
                                 </span>
                               </td>
@@ -1321,7 +1333,7 @@ export function ProjectWindowApp({
                 <SunkenGroove>
                   <div className="groove-row">
                     <span className="toolbar-row">
-                      <strong>部署目标主机</strong>
+                      <strong>{tr("projects.window.deployTargetHosts")}</strong>
                       {boundHosts.length > 0 ? (
                         boundHosts.map((bh) => (
                           <StatusBadge
@@ -1331,19 +1343,19 @@ export function ProjectWindowApp({
                           />
                         ))
                       ) : (
-                        <span className="collection-note">尚未绑定默认主机，可在远程主机库关联本项目</span>
+                        <span className="collection-note">{tr("projects.window.noBoundHosts")}</span>
                       )}
                     </span>
                     <span className="toolbar-spacer" />
                     {allHosts.length > 0 ? (
                       <Select
-                        label="选择发版目标主机"
+                        label={tr("projects.window.selectReleaseHost")}
                         value={effectiveRelHostId}
                         options={[
-                          { value: "", label: "按项目默认主机" },
+                          { value: "", label: tr("projects.window.defaultProjectHost") },
                           ...allHosts.map((h) => ({
                             value: h.id,
-                            label: `${h.name} (${h.host})${h.project_id === project.id ? " · 已绑定" : ""}`,
+                            label: `${h.name} (${h.host})${h.project_id === project.id ? tr("projects.window.hostBoundSuffix") : ""}`,
                           })),
                         ]}
                         onChange={setRelHostId}
@@ -1357,20 +1369,20 @@ export function ProjectWindowApp({
                         store.navigate({ workspace: "hosts", hostsTab: "vault" });
                       }}
                     >
-                      前往主机库
+                      {tr("projects.window.goHostVault")}
                     </ActionButton>
                   </div>
 
                   <div className="groove-row">
                     <span className="toolbar-row">
-                      <span className="collection-note">发版模板：</span>
+                      <span className="collection-note">{tr("projects.window.releaseTemplateLabel")}</span>
                       <Select
-                        label="远程发版模板类型"
+                        label={tr("projects.window.releaseTemplateAria")}
                         value={relTemplateKind}
                         options={[
-                          { value: "systemd_binary", label: "编译二进制 + 原子上传 + 健康核验" },
-                          { value: "docker_compose", label: "Docker 镜像流式免仓库加载 + Compose 更新" },
-                          { value: "static_site", label: "前端静态构建产物 + SFTP 同步重载" },
+                          { value: "systemd_binary", label: tr("projects.window.tplSystemd") },
+                          { value: "docker_compose", label: tr("projects.window.tplDocker") },
+                          { value: "static_site", label: tr("projects.window.tplStatic") },
                         ]}
                         onChange={setRelTemplateKind}
                       />
@@ -1386,12 +1398,12 @@ export function ProjectWindowApp({
                           void berthApi
                             .generateProjectReleaseTemplate(project.id, relTemplateKind, hostList)
                             .then((toml) => actionApi.save(project.id, "action", "release", toml))
-                            .then(() => store.showToast("已生成并保存项目远程发版流水线"))
+                            .then(() => store.showToast(tr("projects.window.toastGeneratedRelease")))
                             .catch((e) => setLocalError(classifyError(e as Error)))
                             .finally(() => setBusyKey(null));
                         }}
                       >
-                        生成发版配置
+                        {tr("projects.window.generateReleaseBtn")}
                       </ActionButton>
                     </span>
                     <span className="toolbar-spacer" />
@@ -1401,29 +1413,29 @@ export function ProjectWindowApp({
                         variant={rollbackOpen ? "secondary" : "ghost"}
                         onClick={() => setRollbackOpen((cur) => !cur)}
                       >
-                        {rollbackOpen ? "收起回滚" : "回滚上一版本"}
+                        {rollbackOpen ? tr("projects.window.collapseRollback") : tr("projects.window.rollbackPrevBtn")}
                       </ActionButton>
                     ) : null}
                   </div>
                 </SunkenGroove>
 
                 <InlineCollapse open={rollbackOpen}>
-                  <SurfacePanel title="回滚远端上一版本">
+                  <SurfacePanel title={tr("projects.window.rollbackRemoteTitle")}>
                     <div className="workspace-stack">
                       <div className="toolbar-row">
                         <TextField
                           type="text"
                           style={{ flex: 1, minWidth: 0 }}
-                          aria-label="远端生产目标路径"
-                          placeholder="远端产物路径（如 /opt/app/server）"
+                          aria-label={tr("projects.window.remoteArtifactPathAria")}
+                          placeholder={tr("projects.window.remoteArtifactPathPlaceholder")}
                           value={rollbackPath}
                           onChange={(e) => setRollbackPath(e.target.value)}
                         />
                         <TextField
                           type="text"
                           style={{ flex: 1, minWidth: 0 }}
-                          aria-label="回滚后重启命令"
-                          placeholder="可选重启命令（如 systemctl restart app）"
+                          aria-label={tr("projects.window.rollbackRestartAria")}
+                          placeholder={tr("projects.window.rollbackRestartPlaceholder")}
                           value={rollbackCmd}
                           onChange={(e) => setRollbackCmd(e.target.value)}
                         />
@@ -1433,9 +1445,9 @@ export function ProjectWindowApp({
                           disabled={!effectiveRelHostId || !rollbackPath.trim()}
                           disabledReason={
                             !effectiveRelHostId
-                              ? "请先选择回滚目标主机"
+                              ? tr("projects.window.reasonNoRollbackHost")
                               : !rollbackPath.trim()
-                                ? "请先填写远端产物目标路径"
+                                ? tr("projects.window.reasonNoRollbackPath")
                                 : undefined
                           }
                           busy={busyKey === "relrb"}
@@ -1450,14 +1462,14 @@ export function ProjectWindowApp({
                                 true,
                               )
                               .then((run) => {
-                                store.showToast(`已启动线上回滚任务：${run.title}`);
+                                store.showToast(tr("projects.window.toastRollbackStarted", { title: run.title }));
                                 return store.refreshActivityData();
                               })
                               .catch((e) => setLocalError(classifyError(e as Error)))
                               .finally(() => setBusyKey(null));
                           }}
                         >
-                          立即回滚
+                          {tr("projects.window.rollbackNowBtn")}
                         </ActionButton>
                       </div>
                     </div>
@@ -1466,7 +1478,7 @@ export function ProjectWindowApp({
 
                 <SunkenGroove>
                   <div className="groove-row">
-                    <strong>远程发版流水线</strong>
+                    <strong>{tr("projects.window.remotePipelineTitle")}</strong>
                     <span className="toolbar-spacer" />
                     <ActionButton
                       size="sm"
@@ -1481,17 +1493,17 @@ export function ProjectWindowApp({
                           .finally(() => setBusyKey(null));
                       }}
                     >
-                      预演发版计划
+                      {tr("projects.window.previewReleaseBtn")}
                     </ActionButton>
                   </div>
                   {relPreview ? (
                     <div className="groove-row">
                       <span className="toolbar-row">
-                        <span className="collection-note">计划摘要</span>
+                        <span className="collection-note">{tr("projects.window.planDigestLabel")}</span>
                         <CopyPill
                           label={relPreview.plan.digest.slice(0, 12)}
                           value={relPreview.plan.digest}
-                          title={`点击复制完整计划摘要：${relPreview.plan.digest}`}
+                          title={tr("projects.window.copyPlanDigestTip", { digest: relPreview.plan.digest })}
                         />
                       </span>
                       <span className="toolbar-spacer" />
@@ -1513,14 +1525,14 @@ export function ProjectWindowApp({
                               },
                             })
                             .then((run) => {
-                              store.showToast(`已启动发版任务 ${run.title}`);
+                              store.showToast(tr("projects.window.toastReleaseStarted", { title: run.title }));
                               return store.refreshActivityData();
                             })
                             .catch((e) => setLocalError(classifyError(e as Error)))
                             .finally(() => setBusyKey(null));
                         }}
                       >
-                        确认并执行发版
+                        {tr("projects.window.confirmStartReleaseBtn")}
                       </ActionButton>
                     </div>
                   ) : null}
@@ -1531,9 +1543,9 @@ export function ProjectWindowApp({
                     <table className="data-table">
                       <thead>
                         <tr>
-                          <th>最近发版步骤</th>
-                          <th className="col-center">状态</th>
-                          <th className="col-num">耗时</th>
+                          <th>{tr("projects.window.recentReleaseSteps")}</th>
+                          <th className="col-center">{tr("projects.common.status")}</th>
+                          <th className="col-num">{tr("projects.window.colDuration")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1555,14 +1567,14 @@ export function ProjectWindowApp({
                                 }
                                 label={
                                   step.status === "succeeded"
-                                    ? "完成"
+                                    ? tr("projects.window.stepSucceeded")
                                     : step.status === "failed"
-                                      ? "失败"
+                                      ? tr("projects.window.stepFailed")
                                       : step.status === "running"
-                                        ? "进行中"
+                                        ? tr("projects.window.stepRunning")
                                         : step.status === "skipped"
-                                          ? "沿用上次"
-                                          : "待执行"
+                                          ? tr("projects.window.stepSkipped")
+                                          : tr("projects.window.stepPending")
                                 }
                               />
                             </td>
@@ -1579,7 +1591,7 @@ export function ProjectWindowApp({
                 {latestRelRun && latestRelRun.status === "failed" ? (
                   <SunkenGroove>
                     <div className="groove-row">
-                      <strong>上次发版停在失败步（未发出半成品）</strong>
+                      <strong>{tr("projects.window.failedStepNotice")}</strong>
                       <span className="toolbar-spacer" />
                       <ActionButton
                         size="sm"
@@ -1596,14 +1608,14 @@ export function ProjectWindowApp({
                               confirm: { confirmed: true },
                             })
                             .then(() => {
-                              store.showToast("已从失败步骤续跑，未变步骤自动沿用上次通过结果");
+                              store.showToast(tr("projects.window.toastResumedRelease"));
                               return store.refreshActivityData();
                             })
                             .catch((e) => setLocalError(classifyError(e as Error)))
                             .finally(() => setBusyKey(null));
                         }}
                       >
-                        从失败步骤继续
+                        {tr("projects.window.resumeFromFailedBtn")}
                       </ActionButton>
                     </div>
                     {latestRelRun.compact_error ? (
@@ -1617,7 +1629,7 @@ export function ProjectWindowApp({
             {tab === "config" ? (
               <div className={embedded ? "workspace-stack" : "project-window-tab-scroll"}>
                 <SunkenGroove>
-                  <SettingRow title="本地目录" description={<PathChip path={project.local_path} />}>
+                  <SettingRow title={tr("projects.window.localDirTitle")} description={<PathChip path={project.local_path} />}>
                     <ActionButton
                       size="sm"
                       variant="ghost"
@@ -1625,13 +1637,13 @@ export function ProjectWindowApp({
                         void berthApi.openDirectory(project.local_path).catch((e) => setLocalError(classifyError(e as Error)))
                       }
                     >
-                      打开目录
+                      {tr("projects.common.openDir")}
                     </ActionButton>
                   </SettingRow>
                   {editors.length > 0 ? (
-                    <SettingRow title="本项目默认编辑器">
+                    <SettingRow title={tr("projects.window.defaultEditorRow")}>
                       <Select
-                        label="项目默认编辑器"
+                        label={tr("projects.window.defaultEditorLabel")}
                         value={chosenEditor}
                         disabled={savingEditor}
                         onChange={(nextId) => {
@@ -1650,7 +1662,7 @@ export function ProjectWindowApp({
                   <SunkenGroove>
                     <div className="workspace-stack">
                       <div className="groove-row">
-                        <strong>项目门禁契约</strong>
+                        <strong>{tr("projects.window.gateContractTitle")}</strong>
                         {gateReport ? (
                           <StatusBadge
                             tone={describeGateStatus(gateReport.status).tone}
@@ -1665,7 +1677,7 @@ export function ProjectWindowApp({
                           busy={busyKey === "gate"}
                           onClick={() => loadProjectGate(project, true)}
                         >
-                          刷新门禁
+                          {tr("projects.window.refreshGateBtn")}
                         </ActionButton>
                       </div>
 
@@ -1673,19 +1685,19 @@ export function ProjectWindowApp({
                         <div className="groove-inline-meta">
                           <div className="toolbar-row">
                             <span className="collection-note">
-                              允许端口：
+                              {tr("projects.window.allowedPortsLabel")}
                               {(gateReport.allowed_ports ?? []).length > 0
                                 ? (gateReport.allowed_ports ?? []).map((port) => `:${port}`).join(", ")
-                                : "未限制"}
+                                : tr("projects.window.unrestrictedPorts")}
                             </span>
                             {gateReport.bound_resources.length > 0 ? (
                               <span className="collection-note">
-                                · 绑定容器：
+                                {tr("projects.window.boundContainersLabel")}
                                 {gateReport.bound_resources
                                   .map(
                                     (r) => `${r.name}(${translateBoundRole(r.role)}${r.port ? ` :${r.port}` : ""})`,
                                   )
-                                  .join("、")}
+                                  .join(tr("projects.common.listSep"))}
                               </span>
                             ) : null}
                           </div>
@@ -1695,10 +1707,10 @@ export function ProjectWindowApp({
                               <table className="data-table">
                                 <thead>
                                   <tr>
-                                    <th>违规项</th>
-                                    <th>说明</th>
-                                    <th>建议</th>
-                                    <th className="col-center">级别</th>
+                                    <th>{tr("projects.window.colViolation")}</th>
+                                    <th>{tr("projects.window.colSummary")}</th>
+                                    <th>{tr("projects.window.colSuggestion")}</th>
+                                    <th className="col-center">{tr("projects.window.colSeverity")}</th>
                                   </tr>
                                 </thead>
                                 <tbody>
@@ -1710,7 +1722,7 @@ export function ProjectWindowApp({
                                       <td className="col-center">
                                         <StatusBadge
                                           tone={v.severity === "blocked" ? "danger" : "warn"}
-                                          label={v.severity === "blocked" ? "拦截" : "警告"}
+                                          label={v.severity === "blocked" ? tr("projects.common.blocked") : tr("projects.common.warn")}
                                         />
                                       </td>
                                     </tr>
@@ -1719,34 +1731,34 @@ export function ProjectWindowApp({
                               </table>
                             </div>
                           ) : (
-                            <span className="collection-note">当前无门禁违规项</span>
+                            <span className="collection-note">{tr("projects.window.noViolations")}</span>
                           )}
                         </div>
                       ) : (
                         <div className="groove-inline-meta">
-                          <span className="collection-note">尚未配置门禁契约，可在下方填写后保存</span>
+                          <span className="collection-note">{tr("projects.window.noGateConfigured")}</span>
                         </div>
                       )}
 
-                      <SettingRow title="本地预览地址" description="用于门禁连通性检查与一键打开">
+                      <SettingRow title={tr("projects.window.previewUrlTitle")} description={tr("projects.window.previewUrlDesc")}>
                         <TextField
-                          aria-label="预览地址"
+                          aria-label={tr("projects.window.previewUrlAria")}
                           placeholder="http://localhost:5173"
                           value={gateDraft.previewUrl}
                           onChange={(e) => setGateDraft((cur) => ({ ...cur, previewUrl: e.target.value }))}
                         />
                       </SettingRow>
-                      <SettingRow title="固定端口列表" description="多个端口以逗号分隔">
+                      <SettingRow title={tr("projects.window.fixedPortsTitle")} description={tr("projects.window.fixedPortsDesc")}>
                         <TextField
-                          aria-label="固定端口"
+                          aria-label={tr("projects.window.fixedPortsAria")}
                           placeholder="3000, 5173"
                           value={gateDraft.fixedPorts}
                           onChange={(e) => setGateDraft((cur) => ({ ...cur, fixedPorts: e.target.value }))}
                         />
                       </SettingRow>
-                      <SettingRow title="严格固定端口（禁止自动漂移）" description="未在允许范围监听端口时拦截">
+                      <SettingRow title={tr("projects.window.strictPortsTitle")} description={tr("projects.window.strictPortsDesc")}>
                         <Switch
-                          label="禁止端口漂移"
+                          label={tr("projects.window.disallowPortDriftLabel")}
                           checked={gateDraft.disallowPortDrift}
                           onChange={(next) => setGateDraft((cur) => ({ ...cur, disallowPortDrift: next }))}
                         />
@@ -1770,12 +1782,12 @@ export function ProjectWindowApp({
                                 loadProjectGate(project, true);
                                 return Promise.all([store.refreshFleet(true), store.refreshRuntime(true)]);
                               })
-                              .then(() => store.showToast(`已保存 ${project.name} 门禁契约`))
+                              .then(() => store.showToast(tr("projects.window.toastSavedGate", { name: project.name })))
                               .catch((e) => setLocalError(classifyError(e as Error)))
                               .finally(() => setBusyKey(null));
                           }}
                         >
-                          保存门禁契约
+                          {tr("projects.window.saveGateBtn")}
                         </ActionButton>
                       </div>
                     </div>
@@ -1794,7 +1806,7 @@ export function ProjectWindowApp({
                   hidePopout={embedded}
                 />
               ) : (
-                <PluginHint pluginId="dbview" feature="项目数据库速览" />
+                <PluginHint pluginId="dbview" feature={tr("projects.window.dbPluginFeature")} />
               )
             ) : null}
           </div>

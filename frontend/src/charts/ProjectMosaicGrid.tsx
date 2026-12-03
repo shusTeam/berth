@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import type { ProjectSummary } from "../api/types";
 import { formatBytes } from "../api/viewModels";
+import { useI18n } from "../i18n";
 import { SurfacePanel } from "../ui/primitives";
 import { SwiftChart, swiftTooltipStyle, useSwiftPalette } from "./SwiftChart";
 
@@ -15,6 +16,7 @@ export function FleetOverviewCharts({
   onSelectProject: (proj: ProjectSummary) => void;
   onFilterByChart?: (kind: "all" | "dirty") => void;
 }) {
+  const { t, locale } = useI18n();
   const pal = useSwiftPalette();
 
   const { statusOption, barOption, topArtProjects } = useMemo(() => {
@@ -52,17 +54,17 @@ export function FleetOverviewCharts({
           label: {
             show: true,
             position: "center",
-            formatter: `{total|${projects.length}}\n{sub|本机仓库}`,
+            formatter: `{total|${projects.length}}\n{sub|${t("common.chart.fleetLocalRepos")}}`,
             rich: {
               total: { color: pal.text, fontSize: 23, fontWeight: FONT_WEIGHT.strong, lineHeight: 27 },
               sub: { color: pal.muted, fontSize: 11, lineHeight: 15 },
             },
           },
           data: [
-            { name: `工作区干净 (${cleanCnt})`, value: cleanCnt, itemStyle: { color: pal.green } },
-            { name: `含未提交改动 (${dirtyCnt})`, value: dirtyCnt, itemStyle: { color: pal.orange } },
-            { name: `含未推送提交 (${unpushedCnt})`, value: unpushedCnt, itemStyle: { color: pal.blue } },
-            ...(nonGitCnt > 0 ? [{ name: `非 Git 目录 (${nonGitCnt})`, value: nonGitCnt, itemStyle: { color: pal.muted } }] : []),
+            { name: t("common.chart.fleetClean", { count: cleanCnt }), value: cleanCnt, filterKind: "all", itemStyle: { color: pal.green } },
+            { name: t("common.chart.fleetDirty", { count: dirtyCnt }), value: dirtyCnt, filterKind: "dirty", itemStyle: { color: pal.orange } },
+            { name: t("common.chart.fleetUnpushed", { count: unpushedCnt }), value: unpushedCnt, filterKind: "dirty", itemStyle: { color: pal.blue } },
+            ...(nonGitCnt > 0 ? [{ name: t("common.chart.fleetNonGit", { count: nonGitCnt }), value: nonGitCnt, filterKind: "all", itemStyle: { color: pal.muted } }] : []),
           ],
         },
       ],
@@ -82,7 +84,7 @@ export function FleetOverviewCharts({
         axisPointer: { type: "shadow" },
         formatter: (params: Array<{ name: string; value: number }>) => {
           const item = params[0];
-          return item ? `<strong>${item.name}</strong>：${formatBytes(item.value)}` : "";
+          return item ? `<strong>${item.name}</strong>${t("common.colon")}${formatBytes(item.value)}` : "";
         },
       },
       xAxis: {
@@ -118,18 +120,23 @@ export function FleetOverviewCharts({
     };
 
     return { statusOption: stOpt, barOption: bOpt, topArtProjects: withArt };
-  }, [pal, projects]);
+  }, [pal, projects, locale, t]);
 
   return (
     <div className="split-grid-2">
-      <SurfacePanel title="仓库状态">
+      <SurfacePanel title={t("common.chart.fleetStatusTitle")}>
         <SwiftChart
           option={statusOption}
           heightVar="var(--chart-h-sm)"
-          ariaLabel="仓库状态环图"
+          ariaLabel={t("common.chart.fleetStatusAria")}
           onClickItem={(p) => {
             if (!onFilterByChart) return;
-            if (p.name?.includes("未提交") || p.name?.includes("未推送")) {
+            const kind = p.data?.filterKind;
+            if (
+              kind === "dirty" ||
+              p.name?.includes(t("common.chart.fleetDirtyToken")) ||
+              p.name?.includes(t("common.chart.fleetUnpushedToken"))
+            ) {
               onFilterByChart("dirty");
             } else {
               onFilterByChart("all");
@@ -137,16 +144,16 @@ export function FleetOverviewCharts({
           }}
         />
       </SurfacePanel>
-      <SurfacePanel title="构建产物体积">
+      <SurfacePanel title={t("common.chart.fleetArtifactsTitle")}>
         {topArtProjects.length === 0 ? (
           <div style={{ color: "var(--color-muted)", padding: "var(--space-6) 0" }}>
-            当前扫描仓库均无大型构建产物残留。
+            {t("common.chart.fleetArtifactsEmpty")}
           </div>
         ) : (
           <SwiftChart
             option={barOption}
             heightVar="var(--chart-h-sm)"
-            ariaLabel="构建产物体积排行柱状图"
+            ariaLabel={t("common.chart.fleetArtifactsAria")}
             onClickItem={(param) => {
               const hit = topArtProjects.find((p) => p.name === param.name);
               if (hit) onSelectProject(hit);

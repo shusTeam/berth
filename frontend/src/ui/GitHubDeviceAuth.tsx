@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../api/client";
 import type { DeviceFlowPurpose, DeviceFlowSession } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { AuthCard } from "./AuthCard";
 import { ActionButton } from "./primitives";
 import { VerifyCode } from "./VerifyCode";
@@ -25,8 +26,8 @@ function remainingText(expiresAt: string | undefined, now: number): string | nul
   if (!expiresAt) return null;
   const left = Date.parse(expiresAt) - now;
   if (Number.isNaN(left)) return null;
-  if (left <= 0) return "验证码即将失效";
-  return `验证码约剩 ${Math.ceil(left / 60000)} 分钟有效`;
+  if (left <= 0) return t("common.ghAuth.codeExpiring");
+  return t("common.ghAuth.codeValidMins", { mins: Math.ceil(left / 60000) });
 }
 
 /**
@@ -43,6 +44,7 @@ export function GitHubDeviceAuth({
   onCancel,
   onAuthorized,
 }: GitHubDeviceAuthProps) {
+  const { t } = useI18n();
   const active = session && session.purpose === purpose ? session : null;
   const waiting = Boolean(active && active.active && active.status === "waiting");
   const code = waiting ? active?.user_code : undefined;
@@ -90,14 +92,14 @@ export function GitHubDeviceAuth({
   };
 
   const dismiss = () => setLocalError(null);
-  const cancelButton = <ActionButton size="sm" variant="ghost" onClick={cancel}>取消</ActionButton>;
+  const cancelButton = <ActionButton size="sm" variant="ghost" onClick={cancel}>{t("common.cancel")}</ActionButton>;
 
   if (waiting) {
     const uri = active?.verification_uri;
     return (
       <AuthCard
         state="pending"
-        summary={code ? "等待在浏览器完成授权" : "正在获取验证码"}
+        summary={code ? t("common.ghAuth.waitingBrowser") : t("common.ghAuth.fetchingCode")}
         detail={code ? remainingText(active?.expires_at, now) ?? undefined : undefined}
         error={localError}
         onDismissError={dismiss}
@@ -107,14 +109,14 @@ export function GitHubDeviceAuth({
             size="sm"
             variant="secondary"
             icon="external"
-            title={`在浏览器打开 ${uri}`}
+            title={t("common.ghAuth.openInBrowser", { uri })}
             onClick={() => void berthApi.openExternalURL(uri).catch((e) => setLocalError(classifyError(e as Error)))}
           >
             {uri}
           </ActionButton>
         ) : null}
       >
-        {code ? <><span>在浏览器中输入以下代码</span><VerifyCode value={code} size="display" label="验证码" autoCopy /></> : null}
+        {code ? <><span>{t("common.ghAuth.enterCodePrompt")}</span><VerifyCode value={code} size="display" label={t("common.ghAuth.codeLabel")} autoCopy /></> : null}
       </AuthCard>
     );
   }
@@ -124,11 +126,11 @@ export function GitHubDeviceAuth({
     return (
       <AuthCard
         state={expired ? "expired" : "failed"}
-        summary={active.error || (expired ? "验证码已过期，请重新获取验证码" : "授权未完成，请重新获取验证码")}
+        summary={active.error || (expired ? t("common.ghAuth.expiredSummary") : t("common.ghAuth.failedSummary"))}
         error={localError}
         onDismissError={dismiss}
         secondary={cancelButton}
-        primary={<ActionButton size="sm" variant="primary" icon="refresh" busy={busy} onClick={start}>重新获取验证码</ActionButton>}
+        primary={<ActionButton size="sm" variant="primary" icon="refresh" busy={busy} onClick={start}>{t("common.ghAuth.retryCode")}</ActionButton>}
       />
     );
   }

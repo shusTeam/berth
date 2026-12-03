@@ -1,17 +1,17 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { actionApi, berthApi, classifyError, type StructuredUIError } from "../api/client";
-import type { PlacementItem, PlacementOldCacheMode, RelocationPlan, StorageWorkspaceRaw } from "../api/types";
+import type { MacPermissionsSnapshot, PlacementItem, PlacementOldCacheMode, RelocationPlan, StorageWorkspaceRaw } from "../api/types";
 import {
   buildRecycleTreemapNodes,
   buildUnifiedRecycleItems,
   formatBytes,
   formatRelativeTime,
-  RECYCLE_GROUP_LABELS,
   type RecycleGroupKey,
   type RecycleItem,
 } from "../api/viewModels";
 import { StorageTreemap } from "../charts/StorageTreemap";
 import { VolumeOverview } from "../charts/VolumeOverview";
+import { t, useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { AnchoredMenu, menuAnchor, type AnchoredMenuItem, type MenuAnchorPoint } from "../ui/AnchoredMenu";
 import {
@@ -50,52 +50,93 @@ type PlacementAction = "accept" | "decline" | "wsl";
 type CategoryFilter = "all" | "safe" | RecycleGroupKey;
 type UsageCategoryKey = "project-data" | "tool-data" | "applications" | "personal" | "system" | "trash";
 
+const ALL_VOLUMES_VALUE = "__all__";
 const RECYCLE_GROUPS: readonly RecycleGroupKey[] = ["cache", "artifact", "docker", "toolchain", "backup"];
+const USAGE_CATEGORY_KEYS: readonly UsageCategoryKey[] = [
+  "project-data",
+  "tool-data",
+  "applications",
+  "personal",
+  "system",
+  "trash",
+];
 
-const RECYCLE_CATEGORY_META: Record<
-  RecycleGroupKey,
-  { label: string; icon: IconName; tone: IconTileTone; summaryHint: string }
-> = {
-  cache: {
-    label: "开发工具缓存",
-    icon: "storage",
-    tone: "teal",
-    summaryHint: "包管理器与构建缓存，工具需要时会自动重建",
-  },
-  artifact: {
-    label: "构建产物",
-    icon: "code",
-    tone: "indigo",
-    summaryHint: "项目构建输出目录，运行中或含未保护改动已拦截",
-  },
-  docker: {
-    label: "Docker 容器与镜像卷",
-    icon: "layers",
-    tone: "blue",
-    summaryHint: "未引用镜像、BuildKit 缓存与未挂载数据卷",
-  },
-  toolchain: {
-    label: "工具链旧版",
-    icon: "terminal",
-    tone: "orange",
-    summaryHint: "保留当前激活版本，仅建议清理多余旧副本",
-  },
-  backup: {
-    label: "历史备份",
-    icon: "folder",
-    tone: "neutral",
-    summaryHint: "目录迁移留存备份，确认无误后可移入回收站",
-  },
-};
+function getRecycleGroupLabel(key: RecycleGroupKey): string {
+  switch (key) {
+    case "cache":
+      return t("storage.recycleGroup.cache");
+    case "artifact":
+      return t("storage.recycleGroup.artifact");
+    case "docker":
+      return t("storage.recycleGroup.docker");
+    case "toolchain":
+      return t("storage.recycleGroup.toolchain");
+    case "backup":
+      return t("storage.recycleGroup.backup");
+  }
+}
 
-const USAGE_CATEGORY_LABELS: Record<UsageCategoryKey, string> = {
-  "project-data": "项目数据",
-  "tool-data": "工具数据",
-  applications: "应用程序",
-  personal: "个人文稿",
-  system: "系统数据",
-  trash: "回收站",
-};
+function getRecycleCategoryMeta(key: RecycleGroupKey): {
+  label: string;
+  icon: IconName;
+  tone: IconTileTone;
+  summaryHint: string;
+} {
+  switch (key) {
+    case "cache":
+      return {
+        label: t("storage.recycleMeta.cacheLabel"),
+        icon: "storage",
+        tone: "teal",
+        summaryHint: t("storage.recycleMeta.cacheHint"),
+      };
+    case "artifact":
+      return {
+        label: t("storage.recycleMeta.artifactLabel"),
+        icon: "code",
+        tone: "indigo",
+        summaryHint: t("storage.recycleMeta.artifactHint"),
+      };
+    case "docker":
+      return {
+        label: t("storage.recycleMeta.dockerLabel"),
+        icon: "layers",
+        tone: "blue",
+        summaryHint: t("storage.recycleMeta.dockerHint"),
+      };
+    case "toolchain":
+      return {
+        label: t("storage.recycleMeta.toolchainLabel"),
+        icon: "terminal",
+        tone: "orange",
+        summaryHint: t("storage.recycleMeta.toolchainHint"),
+      };
+    case "backup":
+      return {
+        label: t("storage.recycleMeta.backupLabel"),
+        icon: "folder",
+        tone: "neutral",
+        summaryHint: t("storage.recycleMeta.backupHint"),
+      };
+  }
+}
+
+function getUsageCategoryLabel(key: UsageCategoryKey): string {
+  switch (key) {
+    case "project-data":
+      return t("storage.usageCat.projectData");
+    case "tool-data":
+      return t("storage.usageCat.toolData");
+    case "applications":
+      return t("storage.usageCat.applications");
+    case "personal":
+      return t("storage.usageCat.personal");
+    case "system":
+      return t("storage.usageCat.system");
+    case "trash":
+      return t("storage.usageCat.trash");
+  }
+}
 
 /** 放置问题行的主动作：环境变量类改写缓存位置，.wslconfig 修段落，联接与运行目录走迁移预检。 */
 function placementPrimaryAction(item: PlacementItem): PlacementAction | "relocate" | null {
@@ -113,19 +154,20 @@ function placementConfirmMessage(
   oldCacheMode: PlacementOldCacheMode = "keep",
 ): string {
   if (action === "wsl") {
-    return `将 ${(item.details ?? []).join("、") || "实验设置"} 移入 .wslconfig 的 [experimental] 段落（原文件写入操作记录，可回滚）`;
+    const details = (item.details ?? []).join(t("storage.placement.listSep")) || t("storage.placement.experimentalSettings");
+    return t("storage.placement.confirmWsl", { details });
   }
   if (action === "accept") {
     const dest = item.target_path || hotRoot;
     if (oldCacheMode === "migrate") {
-      return `将 ${item.label} 的用户环境变量改到 ${dest}，并复制旧缓存到新盘后将旧目录移入回收站，重启相关工具后生效`;
+      return t("storage.placement.confirmMigrate", { label: item.label, dest });
     }
     if (oldCacheMode === "trash") {
-      return `将 ${item.label} 的用户环境变量改到 ${dest}，并将旧缓存直接移入回收站，重启相关工具后生效`;
+      return t("storage.placement.confirmTrash", { label: item.label, dest });
     }
-    return `将 ${item.label} 的用户环境变量改到 ${dest}，已有缓存不搬动，重启相关工具后生效`;
+    return t("storage.placement.confirmKeep", { label: item.label, dest });
   }
-  return `记录 ${item.label} 保持原位，之后不再提示迁移`;
+  return t("storage.placement.confirmDecline", { label: item.label });
 }
 
 function extractMount(rawPath?: string): string {
@@ -136,9 +178,21 @@ function extractMount(rawPath?: string): string {
 }
 
 function normalizeMountLabel(mount?: string): string {
-  if (!mount) return "全部卷";
+  if (
+    !mount ||
+    mount === ALL_VOLUMES_VALUE ||
+    mount === t("storage.common.allVolumes") ||
+    mount === t("common.allVolumes")
+  ) {
+    return ALL_VOLUMES_VALUE;
+  }
   if (mount.length >= 2 && mount[1] === ":") return mount.slice(0, 2).toUpperCase();
   return mount;
+}
+
+function isGlobalMountLabel(mount?: string): boolean {
+  if (!mount) return true;
+  return !/^[A-Z]:$/i.test(mount) && !mount.startsWith("/");
 }
 
 function normalizePathKey(raw?: string): string {
@@ -156,7 +210,7 @@ function normalizeCategoryFilter(raw: string): CategoryFilter {
 }
 
 function isUsageCategoryKey(raw: string): raw is UsageCategoryKey {
-  return raw in USAGE_CATEGORY_LABELS;
+  return (USAGE_CATEGORY_KEYS as readonly string[]).includes(raw);
 }
 
 function baseDirName(rawPath: string, fallback: string): string {
@@ -176,20 +230,20 @@ function estimatePlacementBytes(item: PlacementItem, storage: StorageWorkspaceRa
 }
 
 function buildPlacementTooltip(item: PlacementItem): string | undefined {
-  const detailReason = [item.note, ...(item.details ?? [])].filter(Boolean).join("；");
+  const detailReason = [item.note, ...(item.details ?? [])].filter(Boolean).join("; ");
   if (item.pending_restart) {
-    return "环境变量或透明联接已写入，重启相关开发工具或终端后新缓存将落入固态盘";
+    return t("storage.placement.tipPendingRestart");
   }
   if (item.problem && item.decision !== "declined") {
     return (
       detailReason ||
       (item.kind === "wslconfig"
-        ? ".wslconfig 实验性配置未放在 [experimental] 段落，WSL 启动时会忽略该项"
-        : "高频随机读写缓存落在机械硬盘（HDD）会显著拖慢依赖安装、编译与热更新，建议迁至固态盘（SSD）")
+        ? t("storage.placement.tipWslProblem")
+        : t("storage.placement.tipHddProblem"))
     );
   }
   if (item.decision === "declined") {
-    return "已记录保持原位，不再提示迁移";
+    return t("storage.placement.tipDeclined");
   }
   return detailReason || undefined;
 }
@@ -198,11 +252,17 @@ function buildPlacementCaption(item: PlacementItem): string {
   const pathText = item.real_path || item.current_path || "";
   const mount = extractMount(pathText);
   const targetMount = item.target_path ? extractMount(item.target_path) : "";
-  if (item.pending_restart) return "待重启相关工具后生效";
+  if (item.pending_restart) return t("storage.placement.captionPendingRestart");
   if (item.problem && item.decision !== "declined") {
-    return `${mount} ${item.media ? item.media.toUpperCase() : "低速盘"}${targetMount && targetMount !== "—" ? ` → 建议迁至 ${targetMount}` : " · 建议迁移"}`;
+    const media = item.media ? item.media.toUpperCase() : t("storage.placement.lowSpeedDisk");
+    return targetMount && targetMount !== "—"
+      ? t("storage.placement.captionProblemTarget", { mount, media, target: targetMount })
+      : t("storage.placement.captionProblemMove", { mount, media });
   }
-  return `${mount}${item.media ? ` · ${item.media.toUpperCase()}` : ""} · 已就位`;
+  return t("storage.placement.captionInPlace", {
+    mount,
+    mediaSuffix: item.media ? ` · ${item.media.toUpperCase()}` : "",
+  });
 }
 
 async function executeRecycleBatch(items: RecycleItem[]): Promise<{ backupCount: number; standardCount: number }> {
@@ -279,6 +339,7 @@ function SpacePlacementPane({
   storage: StorageWorkspaceRaw;
   targetId: string;
 }) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
   const item = useMemo(
     () => (storage.placement.items ?? []).find((it) => it.id === targetId) ?? null,
@@ -313,14 +374,14 @@ function SpacePlacementPane({
     if (!item || (pendingAction !== "accept" && pendingAction !== "decline")) return;
     lastAcceptConfirmRef.current = {
       message: placementConfirmMessage(item, pendingAction, storage.placement.hot_root, oldCacheMode),
-      confirmLabel: pendingAction === "accept" ? "改到固态盘" : "保持原位",
+      confirmLabel: pendingAction === "accept" ? tr("storage.placement.btnToSsd") : tr("storage.placement.btnKeepPlace"),
     };
-  }, [item, pendingAction, storage.placement.hot_root, oldCacheMode]);
+  }, [item, pendingAction, storage.placement.hot_root, oldCacheMode, locale, tr]);
 
   if (!item) {
     return (
-      <SurfacePanel title="目录放置治理">
-        <EmptyState summary="未找到对应的目录放置项" />
+      <SurfacePanel title={tr("storage.placement.panelTitle")}>
+        <EmptyState summary={tr("storage.placement.notFound")} />
       </SurfacePanel>
     );
   }
@@ -337,17 +398,17 @@ function SpacePlacementPane({
     const mode: PlacementOldCacheMode = action === "accept" && item.kind === "env" ? oldCacheMode : "keep";
     const acceptToast =
       mode === "migrate"
-        ? `已将 ${item.label} 迁至固态盘并回收旧缓存，重启相关工具后生效`
+        ? tr("storage.placement.toastMigrated", { label: item.label })
         : mode === "trash"
-          ? `已把 ${item.label} 改到固态盘并将旧缓存移入回收站，重启相关工具后生效`
-          : `已把 ${item.label} 改到固态盘，重启相关工具后生效`;
+          ? tr("storage.placement.toastTrashed", { label: item.label })
+          : tr("storage.placement.toastAccepted", { label: item.label });
 
     const request =
       action === "wsl"
-        ? berthApi.fixWSLConfig().then(() => "已修复 .wslconfig，重启 WSL 后生效")
+        ? berthApi.fixWSLConfig().then(() => tr("storage.placement.toastFixedWsl"))
         : action === "accept"
           ? berthApi.applyPlacement([item.id], [], "", 0, mode).then(() => acceptToast)
-          : berthApi.applyPlacement([], [item.id], "", 0).then(() => `已记录 ${item.label} 保持原位`);
+          : berthApi.applyPlacement([], [item.id], "", 0).then(() => tr("storage.placement.toastDeclined", { label: item.label }));
 
     void request
       .then(async (message) => {
@@ -407,7 +468,7 @@ function SpacePlacementPane({
                   void berthApi.openDirectory(pathText).catch((err) => setError(classifyError(err as Error)))
                 }
               >
-                打开目录
+                {tr("storage.common.openDir")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -415,11 +476,11 @@ function SpacePlacementPane({
                 onClick={() => {
                   void navigator.clipboard
                     .writeText(pathText)
-                    .then(() => store.showToast("已复制目录路径"))
+                    .then(() => store.showToast(tr("storage.common.toastCopiedDirPath")))
                     .catch(() => undefined);
                 }}
               >
-                复制路径
+                {tr("storage.common.copyPath")}
               </ActionButton>
             </div>
           ) : undefined
@@ -427,25 +488,31 @@ function SpacePlacementPane({
       >
         <div className="workspace-stack">
           {pathText ? (
-            <SettingRow title="当前路径" hint={`所在卷 ${extractMount(pathText)} · ${item.media ? item.media.toUpperCase() : "未知介质"}`}>
+            <SettingRow
+              title={tr("storage.placement.rowCurrentPath")}
+              hint={tr("storage.placement.rowCurrentPathHint", {
+                mount: extractMount(pathText),
+                media: item.media ? item.media.toUpperCase() : tr("storage.placement.unknownMedia"),
+              })}
+            >
               <PathChip path={pathText} maxChars={48} />
             </SettingRow>
           ) : null}
 
           {recommendedTarget && item.kind !== "wslconfig" ? (
-            <SettingRow title="推荐热盘路径" hint="目标为高速固态盘根目录">
+            <SettingRow title={tr("storage.placement.rowHotTarget")} hint={tr("storage.placement.rowHotTargetHint")}>
               <PathChip path={recommendedTarget} maxChars={48} />
             </SettingRow>
           ) : null}
 
           {matchedBytes !== null ? (
-            <SettingRow title="当前占用体积" hint="已归类目录扫描统计">
+            <SettingRow title={tr("storage.placement.rowOccupiedSize")} hint={tr("storage.placement.rowOccupiedSizeHint")}>
               <strong className="tabular-nums">{formatBytes(matchedBytes)}</strong>
             </SettingRow>
           ) : null}
 
           {reasonText ? (
-            <SettingRow title="原因与风险提示" hint="所有写入均记录操作日志并支持回滚">
+            <SettingRow title={tr("storage.placement.rowReason")} hint={tr("storage.placement.rowReasonHint")}>
               <span className="collection-note">{reasonText}</span>
             </SettingRow>
           ) : null}
@@ -453,19 +520,19 @@ function SpacePlacementPane({
       </SurfacePanel>
 
       {primary === "accept" ? (
-        <SurfacePanel title="环境变量切盘与旧缓存处理">
+        <SurfacePanel title={tr("storage.placement.envPanelTitle")}>
           <div className="workspace-stack">
             <div className="toolbar-row">
-              <span className="collection-note">旧缓存处置方式</span>
+              <span className="collection-note">{tr("storage.placement.oldCacheModeLabel")}</span>
               <SegmentedPicker<PlacementOldCacheMode>
-                ariaLabel="旧缓存处置方式"
+                ariaLabel={tr("storage.placement.oldCacheModeLabel")}
                 size="sm"
                 value={oldCacheMode}
                 onChange={setOldCacheMode}
                 options={[
-                  { value: "keep", label: "仅改环境变量（保留旧目录）" },
-                  { value: "migrate", label: "迁至新盘并回收旧目录" },
-                  { value: "trash", label: "改环境变量并回收旧缓存" },
+                  { value: "keep", label: tr("storage.placement.modeKeep") },
+                  { value: "migrate", label: tr("storage.placement.modeMigrate") },
+                  { value: "trash", label: tr("storage.placement.modeTrash") },
                 ]}
               />
             </div>
@@ -477,7 +544,7 @@ function SpacePlacementPane({
                 busy={busy}
                 onClick={() => setPendingAction("accept")}
               >
-                改到固态盘
+                {tr("storage.placement.btnToSsd")}
               </ActionButton>
               <ActionButton
                 variant="ghost"
@@ -485,7 +552,7 @@ function SpacePlacementPane({
                 disabled={busy}
                 onClick={() => setPendingAction("decline")}
               >
-                不迁
+                {tr("storage.placement.btnDecline")}
               </ActionButton>
             </div>
 
@@ -501,9 +568,9 @@ function SpacePlacementPane({
               confirmLabel={
                 pendingAction === "accept" || pendingAction === "decline"
                   ? pendingAction === "accept"
-                    ? "改到固态盘"
-                    : "保持原位"
-                  : (lastAcceptConfirmRef.current?.confirmLabel ?? "确认")
+                    ? tr("storage.placement.btnToSsd")
+                    : tr("storage.placement.btnKeepPlace")
+                  : (lastAcceptConfirmRef.current?.confirmLabel ?? tr("storage.common.confirm"))
               }
               onConfirm={() => {
                 if (pendingAction === "accept" || pendingAction === "decline") {
@@ -517,7 +584,7 @@ function SpacePlacementPane({
       ) : null}
 
       {primary === "wsl" ? (
-        <SurfacePanel title="修复 .wslconfig 段落">
+        <SurfacePanel title={tr("storage.placement.wslPanelTitle")}>
           <div className="workspace-stack">
             <div className="toolbar-row">
               <ActionButton
@@ -526,7 +593,7 @@ function SpacePlacementPane({
                 busy={busy}
                 onClick={() => setPendingAction("wsl")}
               >
-                修复
+                {tr("storage.placement.btnFix")}
               </ActionButton>
             </div>
 
@@ -535,7 +602,7 @@ function SpacePlacementPane({
               danger={false}
               busy={busy}
               message={placementConfirmMessage(item, "wsl", storage.placement.hot_root)}
-              confirmLabel="修复"
+              confirmLabel={tr("storage.placement.btnFix")}
               onConfirm={() => runPlacementAction("wsl")}
               onCancel={() => setPendingAction(null)}
             />
@@ -545,11 +612,11 @@ function SpacePlacementPane({
 
       {primary === "relocate" ? (
         <SurfacePanel
-          title="透明联接迁移预演"
-          meta="原位置保留透明联接，旧目录备份保留 7 天"
+          title={tr("storage.placement.relocPreviewTitle")}
+          meta={tr("storage.placement.relocPreviewMeta")}
         >
           <div className="workspace-stack">
-            <SettingRow title="目标目录" hint="迁往固态盘后的实际存储目录">
+            <SettingRow title={tr("storage.placement.targetDirTitle")} hint={tr("storage.placement.targetDirHint")}>
               <DirectoryPicker
                 value={targetDir}
                 onChange={(val) => {
@@ -557,18 +624,18 @@ function SpacePlacementPane({
                   setRelocPlan(null);
                   setError(null);
                 }}
-                label="更改…"
-                placeholder="选择固态盘目标目录…"
-                title="选择目标目录"
+                label={tr("storage.placement.btnChange")}
+                placeholder={tr("storage.placement.targetDirPlaceholder")}
+                title={tr("storage.placement.targetDirPickerTitle")}
                 disabled={busy || busyPlan}
               />
             </SettingRow>
 
             {relocPlan ? (
               <div className="reloc-plan-summary">
-                <StatusBadge tone="ok" label="预检通过" />
+                <StatusBadge tone="ok" label={tr("storage.placement.planPassed")} />
                 <span className="collection-note">
-                  将复制 {relocPlan.source} → {relocPlan.destination} 并创建透明联接。
+                  {tr("storage.placement.planSummary", { source: relocPlan.source, destination: relocPlan.destination })}
                 </span>
               </div>
             ) : null}
@@ -576,7 +643,7 @@ function SpacePlacementPane({
             <div className="toolbar-row">
               {relocPlan ? (
                 <ActionButton variant="primary" size="sm" busy={busy} onClick={runStartRelocation}>
-                  开始迁移
+                  {tr("storage.placement.btnStartReloc")}
                 </ActionButton>
               ) : (
                 <ActionButton
@@ -584,10 +651,10 @@ function SpacePlacementPane({
                   size="sm"
                   busy={busyPlan}
                   disabled={!targetDir.trim()}
-                  disabledReason={!targetDir.trim() ? "请先选择目标目录" : undefined}
+                  disabledReason={!targetDir.trim() ? tr("storage.placement.selectTargetFirst") : undefined}
                   onClick={runRelocPlan}
                 >
-                  迁移预检
+                  {tr("storage.placement.btnPreflight")}
                 </ActionButton>
               )}
               <ActionButton
@@ -596,7 +663,7 @@ function SpacePlacementPane({
                 disabled={busy || busyPlan}
                 onClick={() => setPendingAction("decline")}
               >
-                不迁
+                {tr("storage.placement.btnDecline")}
               </ActionButton>
             </div>
 
@@ -605,7 +672,7 @@ function SpacePlacementPane({
               danger={false}
               busy={busy}
               message={placementConfirmMessage(item, "decline", storage.placement.hot_root)}
-              confirmLabel="保持原位"
+              confirmLabel={tr("storage.placement.btnKeepPlace")}
               onConfirm={() => runPlacementAction("decline")}
               onCancel={() => setPendingAction(null)}
             />
@@ -614,18 +681,24 @@ function SpacePlacementPane({
       ) : null}
 
       {primary === null ? (
-        <SurfacePanel title="当前状态">
+        <SurfacePanel title={tr("storage.placement.statusPanelTitle")}>
           <div className="toolbar-row">
             <StatusBadge
               tone={item.pending_restart ? "info" : "ok"}
-              label={item.pending_restart ? "待重启生效" : item.decision === "declined" ? "已记录保持原位" : "已就位"}
+              label={
+                item.pending_restart
+                  ? tr("storage.placement.badgePendingRestart")
+                  : item.decision === "declined"
+                    ? tr("storage.placement.badgeDeclined")
+                    : tr("storage.placement.badgeInPlace")
+              }
             />
             <span className="collection-note">
               {item.pending_restart
-                ? "请重启关联终端或开发工具使新路径生效"
+                ? tr("storage.placement.descPendingRestart")
                 : item.decision === "declined"
-                  ? "已按您的决定保留当前路径，不再提示迁移"
-                  : "当前目录已位于高速存储介质，无需处理"}
+                  ? tr("storage.placement.descDeclined")
+                  : tr("storage.placement.descInPlace")}
             </span>
           </div>
         </SurfacePanel>
@@ -635,6 +708,7 @@ function SpacePlacementPane({
 }
 
 function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const disks = useMemo(
     () => (Array.isArray(store.volumes) ? store.volumes : Array.isArray(storage.placement.disks) ? storage.placement.disks : []),
@@ -656,10 +730,10 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
 
   const describeMountMedia = (rawPath: string) => {
     const mount = extractMount(rawPath);
-    if (mount === "—") return "未选择";
+    if (mount === "—") return tr("storage.common.notSelected");
     const hit = disks.find((d) => extractMount(d.mount) === mount);
     if (!hit || hit.media === "unknown") return mount;
-    return `${mount} ${hit.media === "ssd" ? "固态盘" : "机械盘"}`;
+    return `${mount} ${hit.media === "ssd" ? tr("storage.common.ssd") : tr("storage.common.hdd")}`;
   };
 
   const runPlan = () => {
@@ -695,16 +769,16 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
       <FeedbackBanner error={relocError} onDismiss={() => setRelocError(null)} />
 
       <SurfacePanel
-        title="自定义目录无损迁移"
-        meta="原位置保留透明联接，旧目录备份保留 7 天并可一键回滚"
+        title={tr("storage.relocate.panelTitle")}
+        meta={tr("storage.relocate.panelMeta")}
       >
         <div className="workspace-stack">
-          <div className="reloc-sheet-flow" aria-label="迁移流向预览">
+          <div className="reloc-sheet-flow" aria-label={tr("storage.relocate.flowAria")}>
             <div className="reloc-flow-node">
               <IconTile icon="folder" tone="orange" />
               <div className="reloc-flow-copy">
                 <Tooltip label={(relocPlan?.source || srcTrim) || undefined}>
-                  <strong>{baseDirName(relocPlan?.source || srcTrim, "选择源目录")}</strong>
+                  <strong>{baseDirName(relocPlan?.source || srcTrim, tr("storage.relocate.pickSource"))}</strong>
                 </Tooltip>
                 <small className="tabular-nums">{describeMountMedia(relocPlan?.source || srcTrim)}</small>
               </div>
@@ -716,14 +790,14 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
               <IconTile icon="storage" tone="blue" />
               <div className="reloc-flow-copy">
                 <Tooltip label={(relocPlan?.destination || dstTrim) || undefined}>
-                  <strong>{baseDirName(relocPlan?.destination || dstTrim, "选择目标位置")}</strong>
+                  <strong>{baseDirName(relocPlan?.destination || dstTrim, tr("storage.relocate.pickDest"))}</strong>
                 </Tooltip>
                 <small className="tabular-nums">{describeMountMedia(relocPlan?.destination || dstTrim)}</small>
               </div>
             </div>
           </div>
 
-          <SettingRow title="源目录" hint="需要迁出的低速盘或占用过大目录">
+          <SettingRow title={tr("storage.relocate.sourceTitle")} hint={tr("storage.relocate.sourceHint")}>
             <DirectoryPicker
               value={srcDir}
               onChange={(val) => {
@@ -731,14 +805,14 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
                 setRelocPlan(null);
                 setRelocError(null);
               }}
-              label="选择…"
-              placeholder="选择需要迁出的源目录…"
-              title="选择源目录"
+              label={tr("storage.relocate.btnSelect")}
+              placeholder={tr("storage.relocate.sourcePlaceholder")}
+              title={tr("storage.relocate.pickSource")}
               disabled={busyReloc || busyPlan}
             />
           </SettingRow>
 
-          <SettingRow title="目标目录" hint="迁移后的实际存储路径">
+          <SettingRow title={tr("storage.placement.targetDirTitle")} hint={tr("storage.relocate.destHint")}>
             <DirectoryPicker
               value={dstDir}
               onChange={(val) => {
@@ -746,30 +820,33 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
                 setRelocPlan(null);
                 setRelocError(null);
               }}
-              label="更改…"
-              placeholder="选择固态盘目标目录…"
-              title="选择目标目录"
+              label={tr("storage.placement.btnChange")}
+              placeholder={tr("storage.placement.targetDirPlaceholder")}
+              title={tr("storage.placement.targetDirPickerTitle")}
               disabled={busyReloc || busyPlan}
             />
           </SettingRow>
 
           {relocPlan ? (
             <div className="reloc-plan-summary">
-              <StatusBadge tone="ok" label="预检通过" />
+              <StatusBadge tone="ok" label={tr("storage.placement.planPassed")} />
               <span className="collection-note">
-                将复制 {relocPlan.source} → {relocPlan.destination} 并创建透明联接
-                {relocPlan.backup ? `（备份路径：${relocPlan.backup}）` : ""}。
+                {tr("storage.relocate.planSummary", {
+                  source: relocPlan.source,
+                  destination: relocPlan.destination,
+                  backupPart: relocPlan.backup ? tr("storage.relocate.backupPart", { backup: relocPlan.backup }) : "",
+                })}
               </span>
             </div>
           ) : missingSubdirHint ? (
-            <span className="collection-note">将按所选目标路径创建联接。</span>
+            <span className="collection-note">{tr("storage.relocate.subdirHint")}</span>
           ) : null}
 
           <div className="toolbar-row">
             {relocPlan ? (
               <>
                 <ActionButton variant="primary" size="sm" busy={busyReloc} onClick={startReloc}>
-                  开始迁移
+                  {tr("storage.placement.btnStartReloc")}
                 </ActionButton>
                 <ActionButton
                   variant="ghost"
@@ -777,7 +854,7 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
                   disabled={busyReloc}
                   onClick={() => setRelocPlan(null)}
                 >
-                  重新预检
+                  {tr("storage.relocate.btnReplan")}
                 </ActionButton>
               </>
             ) : (
@@ -788,14 +865,14 @@ function SpaceRelocatePane({ storage }: { storage: StorageWorkspaceRaw }) {
                 disabled={!srcTrim || !dstTrim}
                 disabledReason={
                   !srcTrim
-                    ? "请先选择需要迁出的源目录"
+                    ? tr("storage.relocate.reasonNoSource")
                     : !dstTrim
-                      ? "请先选择固态盘目标目录"
+                      ? tr("storage.relocate.reasonNoDest")
                       : undefined
                 }
                 onClick={runPlan}
               >
-                迁移预检
+                {tr("storage.placement.btnPreflight")}
               </ActionButton>
             )}
           </div>
@@ -814,6 +891,7 @@ function SpaceCategoryPane({
   targetId: string;
   mountFilter?: string;
 }) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
   const isUsageCategory = isUsageCategoryKey(targetId);
   const [groupFilter, setGroupFilter] = useState<CategoryFilter>(() => normalizeCategoryFilter(targetId));
@@ -844,15 +922,15 @@ function SpaceCategoryPane({
     [store.volumes, storage.placement.disks],
   );
   const mountOptions = useMemo(
-    () => ["全部卷", ...Array.from(new Set(disks.map((d) => normalizeMountLabel(d.mount))))],
+    () => [ALL_VOLUMES_VALUE, ...Array.from(new Set(disks.map((d) => normalizeMountLabel(d.mount))))],
     [disks],
   );
 
-  const allItems = useMemo(() => buildUnifiedRecycleItems(storage), [storage]);
+  const allItems = useMemo(() => buildUnifiedRecycleItems(storage), [storage, locale]);
 
   const mountScopedItems = useMemo(() => {
-    if (activeMount === "全部卷") return allItems;
-    return allItems.filter((item) => item.mount === "全部卷" || item.mount === activeMount);
+    if (activeMount === ALL_VOLUMES_VALUE) return allItems;
+    return allItems.filter((item) => item.mount === activeMount || isGlobalMountLabel(item.mount));
   }, [allItems, activeMount]);
 
   const groupCounts = useMemo(
@@ -897,7 +975,7 @@ function SpaceCategoryPane({
     return (storage.volume_usage ?? [])
       .filter((u) => {
         if (u.category !== targetId) return false;
-        if (activeMount !== "全部卷" && normalizeMountLabel(u.mount) !== activeMount) return false;
+      if (activeMount !== ALL_VOLUMES_VALUE && normalizeMountLabel(u.mount) !== activeMount) return false;
         if (!q) return true;
         return (u.source ?? "").toLowerCase().includes(q) || u.mount.toLowerCase().includes(q);
       })
@@ -930,9 +1008,9 @@ function SpaceCategoryPane({
       setConfirmTrash(false);
       await store.refreshStorage(true);
       if (backupCount > 0 && standardCount === 0) {
-        store.showToast(`已将 ${backupCount} 项迁移备份移入回收站`);
+        store.showToast(tr("storage.category.toastBackupsOnly", { count: backupCount }));
       } else if (backupCount > 0) {
-        store.showToast(`已清理 ${backupCount} 项迁移备份，并启动其余 ${standardCount} 项回收任务`);
+        store.showToast(tr("storage.category.toastMixed", { backupCount, standardCount }));
       }
     } catch (err) {
       const failure = classifyError(err as Error);
@@ -944,12 +1022,12 @@ function SpaceCategoryPane({
   };
 
   const paneTitle = isUsageCategory
-    ? USAGE_CATEGORY_LABELS[targetId as UsageCategoryKey]
+    ? getUsageCategoryLabel(targetId as UsageCategoryKey)
     : groupFilter === "all"
-      ? "全部可回收空间"
+      ? tr("storage.category.titleAll")
       : groupFilter === "safe"
-        ? "可安全回收空间"
-        : RECYCLE_CATEGORY_META[groupFilter].label;
+        ? tr("storage.category.titleSafe")
+        : getRecycleCategoryMeta(groupFilter).label;
 
   return (
     <div className="workspace-stack">
@@ -959,45 +1037,51 @@ function SpaceCategoryPane({
         title={paneTitle}
         meta={
           isUsageCategory
-            ? `${usageEntries.length} 条目录归因`
-            : `${filteredItems.length} 项 · 预计可释放 ${formatBytes(filteredItems.filter((i) => i.grade !== "skip").reduce((s, i) => s + i.bytes, 0))}`
+            ? tr("storage.category.metaUsage", { count: usageEntries.length })
+            : tr("storage.category.metaRecycle", {
+                count: filteredItems.length,
+                size: formatBytes(filteredItems.filter((i) => i.grade !== "skip").reduce((s, i) => s + i.bytes, 0)),
+              })
         }
       >
         <div className="workspace-stack">
           <div className="toolbar-row">
             <SearchField
-              label="搜索空间与回收明细"
-              placeholder="按名称、路径或说明筛选…"
+              label={tr("storage.category.searchLabel")}
+              placeholder={tr("storage.category.searchPlaceholder")}
               value={searchQuery}
               onChange={setSearchQuery}
             />
             {mountOptions.length > 2 ? (
               <SegmentedPicker
                 size="sm"
-                ariaLabel="按磁盘卷筛选"
+                ariaLabel={tr("storage.common.filterByVolumeAria")}
                 value={activeMount}
                 onChange={setActiveMount}
-                options={mountOptions.map((m) => ({ value: m, label: m }))}
+                options={mountOptions.map((m) => ({
+                  value: m,
+                  label: m === ALL_VOLUMES_VALUE ? tr("storage.common.allVolumes") : m,
+                }))}
               />
             ) : null}
           </div>
 
           {!isUsageCategory ? (
             <FilterChipBar<CategoryFilter>
-              ariaLabel="切换回收分类"
+              ariaLabel={tr("storage.category.chipBarAria")}
               value={groupFilter}
               onChange={(next) => {
                 setGroupFilter(next);
                 setSelectedIds(new Set());
               }}
               items={[
-                { value: "all", label: "全部", count: groupCounts.all },
-                { value: "safe", label: "安全项", count: groupCounts.safe },
-                { value: "cache", label: RECYCLE_GROUP_LABELS.cache, count: groupCounts.cache },
-                { value: "artifact", label: RECYCLE_GROUP_LABELS.artifact, count: groupCounts.artifact },
-                { value: "docker", label: RECYCLE_GROUP_LABELS.docker, count: groupCounts.docker },
-                { value: "toolchain", label: RECYCLE_GROUP_LABELS.toolchain, count: groupCounts.toolchain },
-                { value: "backup", label: RECYCLE_GROUP_LABELS.backup, count: groupCounts.backup },
+                { value: "all", label: tr("storage.common.all"), count: groupCounts.all },
+                { value: "safe", label: tr("storage.category.chipSafe"), count: groupCounts.safe },
+                { value: "cache", label: getRecycleGroupLabel("cache"), count: groupCounts.cache },
+                { value: "artifact", label: getRecycleGroupLabel("artifact"), count: groupCounts.artifact },
+                { value: "docker", label: getRecycleGroupLabel("docker"), count: groupCounts.docker },
+                { value: "toolchain", label: getRecycleGroupLabel("toolchain"), count: groupCounts.toolchain },
+                { value: "backup", label: getRecycleGroupLabel("backup"), count: groupCounts.backup },
               ]}
             />
           ) : null}
@@ -1005,13 +1089,14 @@ function SpaceCategoryPane({
       </SurfacePanel>
 
       {isUsageCategory ? (
-        <SurfacePanel title="目录分布明细" flush>
+        <SurfacePanel title={tr("storage.category.usagePanelTitle")} flush>
           {usageEntries.length === 0 ? (
-            <EmptyState summary="该卷下暂无此类目录明细" />
+            <EmptyState summary={tr("storage.category.usageEmpty")} />
           ) : (
-            <div role="list" aria-label={`${paneTitle} 目录明细`}>
+            <div role="list" aria-label={tr("storage.category.usageListAria", { title: paneTitle })}>
               {usageEntries.map((entry, idx) => {
                 const sourcePath = entry.source || entry.mount;
+                const normMount = normalizeMountLabel(entry.mount);
                 return (
                   <ListRow
                     key={`${entry.mount}:${sourcePath}:${idx}`}
@@ -1020,8 +1105,10 @@ function SpaceCategoryPane({
                     title={baseDirName(sourcePath, entry.mount)}
                     meta={
                       <span className="tabular-nums">
-                        {normalizeMountLabel(entry.mount)}
-                        {entry.status && entry.status !== "complete" ? ` · 部分统计 (${entry.status})` : ""}
+                        {normMount === ALL_VOLUMES_VALUE ? tr("storage.common.allVolumes") : normMount}
+                        {entry.status && entry.status !== "complete"
+                          ? tr("storage.category.partialScan", { status: entry.status })
+                          : ""}
                       </span>
                     }
                     detail={<PathChip path={sourcePath} maxChars={44} />}
@@ -1030,27 +1117,32 @@ function SpaceCategoryPane({
                       entry.source ? (
                         <IconButton
                           icon="menu"
-                          label={`目录 ${sourcePath} 操作`}
+                          label={tr("storage.category.dirMenuLabel", { name: sourcePath })}
                           expanded={rowMenu?.id === `usage:${idx}`}
                           onClick={(e) =>
-                            openMenu(e, `usage:${idx}`, `目录 ${baseDirName(sourcePath, entry.mount)} 操作`, [
-                              {
-                                label: "打开所在目录",
-                                action: () =>
-                                  void berthApi
-                                    .openDirectory(sourcePath)
-                                    .catch((err) => setLocalError(classifyError(err as Error))),
-                              },
-                              {
-                                label: "复制路径",
-                                action: () => {
-                                  void navigator.clipboard
-                                    .writeText(sourcePath)
-                                    .then(() => store.showToast("已复制路径"))
-                                    .catch(() => undefined);
+                            openMenu(
+                              e,
+                              `usage:${idx}`,
+                              tr("storage.category.dirMenuLabel", { name: baseDirName(sourcePath, entry.mount) }),
+                              [
+                                {
+                                  label: tr("storage.common.openParentDir"),
+                                  action: () =>
+                                    void berthApi
+                                      .openDirectory(sourcePath)
+                                      .catch((err) => setLocalError(classifyError(err as Error))),
                                 },
-                              },
-                            ])
+                                {
+                                  label: tr("storage.common.copyPath"),
+                                  action: () => {
+                                    void navigator.clipboard
+                                      .writeText(sourcePath)
+                                      .then(() => store.showToast(tr("storage.common.toastCopiedPath")))
+                                      .catch(() => undefined);
+                                  },
+                                },
+                              ],
+                            )
                           }
                         />
                       ) : undefined
@@ -1064,21 +1156,21 @@ function SpaceCategoryPane({
       ) : (
         <>
           <SurfacePanel
-            title="清理清单"
+            title={tr("storage.category.recyclePanelTitle")}
             actions={
               <div className="toolbar-row">
                 {safeItems.length > 0 ? (
                   <ActionButton
                     size="sm"
                     variant="primary"
-                    title="移入系统回收站而非直接抹除，工具链需要时会自动重建"
+                    title={tr("storage.category.selectAllSafeTip")}
                     onClick={() => {
                       const next = new Set(selectedIds);
                       for (const s of safeItems) next.add(s.id);
                       setSelectedIds(next);
                     }}
                   >
-                    全选安全项 ({safeItems.length} · {formatBytes(safeBytes)})
+                    {tr("storage.category.selectAllSafeBtn", { count: safeItems.length, size: formatBytes(safeBytes) })}
                   </ActionButton>
                 ) : null}
                 {selectedItems.length > 0 ? (
@@ -1088,7 +1180,7 @@ function SpaceCategoryPane({
                     disabled={busyTrash}
                     onClick={() => setSelectedIds(new Set())}
                   >
-                    清空选择
+                    {tr("storage.category.clearSelectionBtn")}
                   </ActionButton>
                 ) : null}
               </div>
@@ -1096,9 +1188,9 @@ function SpaceCategoryPane({
             flush
           >
             {filteredItems.length === 0 ? (
-              <EmptyState summary="当前筛选条件下没有可回收项" />
+              <EmptyState summary={tr("storage.category.emptyRecycle")} />
             ) : (
-              <div role="list" aria-label={`${paneTitle} 明细清单`}>
+              <div role="list" aria-label={tr("storage.category.recycleListAria", { title: paneTitle })}>
                 {filteredItems.map((row) => {
                   const skipped = row.grade === "skip";
                   const checked = selectedIds.has(row.id);
@@ -1106,16 +1198,16 @@ function SpaceCategoryPane({
                     ...(row.path
                       ? [
                           {
-                            label: "复制路径",
+                            label: tr("storage.common.copyPath"),
                             action: () => {
                               void navigator.clipboard
                                 .writeText(row.path)
-                                .then(() => store.showToast("已复制路径"))
+                                .then(() => store.showToast(tr("storage.common.toastCopiedPath")))
                                 .catch(() => undefined);
                             },
                           },
                           {
-                            label: "打开所在目录",
+                            label: tr("storage.common.openParentDir"),
                             action: () =>
                               void berthApi
                                 .openDirectory(row.path)
@@ -1126,7 +1218,7 @@ function SpaceCategoryPane({
                     ...(!skipped
                       ? [
                           {
-                            label: checked ? "取消选中" : "选中待回收",
+                            label: checked ? tr("storage.category.menuUnselect") : tr("storage.category.menuSelect"),
                             dividerBefore: Boolean(row.path),
                             action: () => toggleItem(row.id, !checked),
                           },
@@ -1141,12 +1233,12 @@ function SpaceCategoryPane({
                       selected={checked}
                       leading={
                         <Checkbox
-                          label={`选择 ${row.title}`}
+                          label={tr("storage.category.checkboxLabel", { title: row.title })}
                           checked={checked}
                           disabled={skipped}
                           disabledReason={
                             skipped
-                              ? row.note || "该路径所属 Git 仓库有未提交或未推送改动，已安全拦截清理"
+                              ? row.note || tr("storage.category.skipDefaultReason")
                               : undefined
                           }
                           onChange={(next) => toggleItem(row.id, next)}
@@ -1157,15 +1249,21 @@ function SpaceCategoryPane({
                       meta={
                         <StatusBadge
                           tone={skipped ? "neutral" : row.grade === "safe" ? "ok" : "warn"}
-                          label={skipped ? "已跳过" : row.grade === "safe" ? "可安全回收" : "需确认"}
+                          label={
+                            skipped
+                              ? tr("storage.category.badgeSkipped")
+                              : row.grade === "safe"
+                                ? tr("storage.category.badgeSafe")
+                                : tr("storage.category.badgeWarn")
+                          }
                           tooltip={
                             skipped
                               ? row.note
-                                ? `安全拦截：${row.note}`
-                                : "检测到未提交或未推送 Git 改动或资源占用，已拦截清理"
+                                ? tr("storage.category.tipSkipWithNote", { note: row.note })
+                                : tr("storage.category.tipSkipDefault")
                               : row.grade === "safe"
-                                ? "移入系统回收站而非直接抹除，工具链需要时会自动重建"
-                                : row.note || "清理后需重新拉取或核对无业务数据，执行时统一移入系统回收站"
+                                ? tr("storage.category.selectAllSafeTip")
+                                : row.note || tr("storage.category.tipWarnDefault")
                           }
                         />
                       }
@@ -1180,15 +1278,15 @@ function SpaceCategoryPane({
                         menuItems.length > 0 ? (
                           <IconButton
                             icon="menu"
-                            label={`回收项 ${row.title} 操作`}
+                            label={tr("storage.category.itemMenuLabel", { title: row.title })}
                             expanded={rowMenu?.id === row.id}
-                            onClick={(e) => openMenu(e, row.id, `回收项 ${row.title} 操作`, menuItems)}
+                            onClick={(e) => openMenu(e, row.id, tr("storage.category.itemMenuLabel", { title: row.title }), menuItems)}
                           />
                         ) : undefined
                       }
                       onContextMenu={
                         menuItems.length > 0
-                          ? (e) => openMenu(e, row.id, `回收项 ${row.title} 操作`, menuItems)
+                          ? (e) => openMenu(e, row.id, tr("storage.category.itemMenuLabel", { title: row.title }), menuItems)
                           : undefined
                       }
                     />
@@ -1202,14 +1300,14 @@ function SpaceCategoryPane({
             <div className="toolbar-row">
               <span className="collection-note tabular-nums">
                 {selectedItems.length > 0
-                  ? `已选 ${selectedItems.length} 项 · 预计释放 ${formatBytes(selectedBytes)}`
-                  : "勾选需要清理的目录或缓存（统一移入系统回收站）"}
+                  ? tr("storage.category.selectedSummary", { count: selectedItems.length, size: formatBytes(selectedBytes) })
+                  : tr("storage.category.unselectedSummary")}
               </span>
               {selectedWarnCount > 0 ? (
                 <StatusBadge
                   tone="warn"
-                  label={`${selectedWarnCount} 项需确认`}
-                  tooltip="所选项含需确认级别缓存或容器卷，请核对无业务数据后再移入回收站"
+                  label={tr("storage.category.warnBadge", { count: selectedWarnCount })}
+                  tooltip={tr("storage.category.warnBadgeTip")}
                 />
               ) : null}
               <span className="toolbar-spacer" />
@@ -1219,14 +1317,14 @@ function SpaceCategoryPane({
                 disabled={busyTrash || selectedItems.length === 0}
                 disabledReason={
                   selectedItems.length === 0
-                    ? "请先勾选至少一项待回收目录或缓存"
+                    ? tr("storage.category.reasonEmpty")
                     : busyTrash
-                      ? "正在执行回收任务"
+                      ? tr("storage.category.reasonBusy")
                       : undefined
                 }
                 onClick={() => setConfirmTrash(true)}
               >
-                移入系统回收站/废纸篓
+                {tr("storage.category.btnMoveToTrash")}
               </ActionButton>
             </div>
           </SurfacePanel>
@@ -1234,10 +1332,15 @@ function SpaceCategoryPane({
           <ConfirmDialog
             open={confirmTrash}
             danger
-            title={`移入回收站 · ${selectedItems.length} 项`}
+            title={tr("storage.category.confirmTitle", { count: selectedItems.length })}
             items={[]}
-            consequence={`预计释放 ${formatBytes(selectedBytes)}。文件将移入系统回收站${selectedItems.some((item) => item.actionKind === "docker-volume") ? "，请确认所选 Docker 卷无业务数据" : ""}。`}
-            confirmLabel="移入回收站"
+            consequence={tr("storage.category.confirmConsequence", {
+              size: formatBytes(selectedBytes),
+              dockerNote: selectedItems.some((item) => item.actionKind === "docker-volume")
+                ? tr("storage.category.confirmDockerNote")
+                : "",
+            })}
+            confirmLabel={tr("storage.category.confirmLabel")}
             busy={busyTrash}
             error={trashError}
             onCancel={() => {
@@ -1274,6 +1377,7 @@ export function SpaceWorkspace({
   detached?: boolean;
   initialTab?: "volumes" | "recycle";
 } = {}) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
   const { setSpaceTab, refreshStorage } = store;
 
@@ -1283,19 +1387,35 @@ export function SpaceWorkspace({
     void refreshStorage(false);
   }, [detached, initialTab, setSpaceTab, refreshStorage]);
 
-  const [mountFilter, setMountFilter] = useState("全部卷");
+  const [mountFilter, setMountFilter] = useState(ALL_VOLUMES_VALUE);
   const [showHealthyPlacements, setShowHealthyPlacements] = useState(false);
   const [confirmSafeTrash, setConfirmSafeTrash] = useState(false);
   const [safeTrashBusy, setSafeTrashBusy] = useState(false);
   const [safeTrashError, setSafeTrashError] = useState<StructuredUIError | null>(null);
   const [localError, setLocalError] = useState<StructuredUIError | null>(null);
   const [rowMenu, setRowMenu] = useState<{ id: string; label: string; anchor: MenuAnchorPoint; items: AnchoredMenuItem[] } | null>(null);
+  const [macPerms, setMacPerms] = useState<MacPermissionsSnapshot | null>(null);
   const [detachedFocus, setDetachedFocus] = useState<{
     mode: "placement" | "relocate" | "category";
     targetId: string;
     mountFilter?: string;
     title: string;
   } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof berthApi.getMacPermissions === "function") {
+      void berthApi
+        .getMacPermissions()
+        .then((res) => {
+          if (active && res) setMacPerms(res);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const openMenu = (event: MouseEvent<HTMLElement>, id: string, label: string, items: AnchoredMenuItem[]) => {
     event.preventDefault();
@@ -1308,11 +1428,11 @@ export function SpaceWorkspace({
     [store.volumes, storage?.placement.disks],
   );
   const usage = useMemo(() => storage?.volume_usage ?? [], [storage?.volume_usage]);
-  const allItems = useMemo(() => buildUnifiedRecycleItems(storage), [storage]);
+  const allItems = useMemo(() => buildUnifiedRecycleItems(storage), [storage, locale]);
 
   const mountScopedItems = useMemo(() => {
-    if (mountFilter === "全部卷") return allItems;
-    return allItems.filter((item) => item.mount === "全部卷" || item.mount === mountFilter);
+    if (mountFilter === ALL_VOLUMES_VALUE) return allItems;
+    return allItems.filter((item) => item.mount === mountFilter || isGlobalMountLabel(item.mount));
   }, [allItems, mountFilter]);
 
   const treemapNodes = useMemo(() => buildRecycleTreemapNodes(mountScopedItems), [mountScopedItems]);
@@ -1323,7 +1443,7 @@ export function SpaceWorkspace({
     .reduce((sum, it) => sum + it.bytes, 0);
 
   const mountOptions = useMemo(
-    () => ["全部卷", ...Array.from(new Set(disks.map((d) => normalizeMountLabel(d.mount))))],
+    () => [ALL_VOLUMES_VALUE, ...Array.from(new Set(disks.map((d) => normalizeMountLabel(d.mount))))],
     [disks],
   );
 
@@ -1353,21 +1473,22 @@ export function SpaceWorkspace({
   };
 
   const openRelocatePane = () => {
+    const dockTitle = tr("storage.relocate.dockTitle");
     if (detached) {
-      setDetachedFocus({ mode: "relocate", targetId: "custom", title: "自定义迁移目录" });
+      setDetachedFocus({ mode: "relocate", targetId: "custom", title: dockTitle });
       return;
     }
     store.focusRightDock({
       entityType: "space-relocate",
       entityId: "custom",
-      title: "自定义迁移目录",
+      title: dockTitle,
       workspace: "space",
       forceOpen: true,
     });
   };
 
   const openCategoryPane = (categoryId: string, title: string, mount?: string) => {
-    const cleanMount = mount && mount !== "全部卷" ? normalizeMountLabel(mount) : undefined;
+    const cleanMount = mount && mount !== ALL_VOLUMES_VALUE ? normalizeMountLabel(mount) : undefined;
     if (detached) {
       setDetachedFocus({ mode: "category", targetId: categoryId, mountFilter: cleanMount, title });
       return;
@@ -1413,9 +1534,9 @@ export function SpaceWorkspace({
       setConfirmSafeTrash(false);
       await store.refreshStorage(true);
       if (backupCount > 0 && standardCount === 0) {
-        store.showToast(`已将 ${backupCount} 项迁移备份移入回收站`);
+        store.showToast(tr("storage.category.toastBackupsOnly", { count: backupCount }));
       } else if (backupCount > 0) {
-        store.showToast(`已清理 ${backupCount} 项迁移备份，并启动其余 ${standardCount} 项安全回收任务`);
+        store.showToast(tr("storage.workspace.toastSafeMixed", { backupCount, standardCount }));
       }
     } catch (err) {
       const failure = classifyError(err as Error);
@@ -1440,25 +1561,30 @@ export function SpaceWorkspace({
       ...(pathText
         ? [
             {
-              label: "打开目录",
+              label: tr("storage.common.openDir"),
               action: () =>
                 void berthApi
                   .openDirectory(pathText)
                   .catch((err) => setLocalError(classifyError(err as Error))),
             },
             {
-              label: "复制路径",
+              label: tr("storage.common.copyPath"),
               action: () => {
                 void navigator.clipboard
                   .writeText(pathText)
-                  .then(() => store.showToast("已复制目录路径"))
+                  .then(() => store.showToast(tr("storage.common.toastCopiedDirPath")))
                   .catch(() => undefined);
               },
             },
           ]
         : []),
       {
-        label: primary === "wsl" ? "查看并修复" : primary ? "打开右侧治理面板" : "查看详情",
+        label:
+          primary === "wsl"
+            ? tr("storage.workspace.menuInspectFix")
+            : primary
+              ? tr("storage.workspace.menuOpenRightPane")
+              : tr("storage.workspace.menuViewDetails"),
         dividerBefore: Boolean(pathText),
         action: () => openPlacementPane(item),
       },
@@ -1481,22 +1607,32 @@ export function SpaceWorkspace({
             {primary === null ? (
               <StatusBadge
                 tone={item.pending_restart ? "info" : "neutral"}
-                label={item.pending_restart ? "待重启" : item.decision === "declined" ? "已保持" : "已就位"}
+                label={
+                  item.pending_restart
+                    ? tr("storage.workspace.badgePending")
+                    : item.decision === "declined"
+                      ? tr("storage.workspace.badgeKept")
+                      : tr("storage.placement.badgeInPlace")
+                }
               />
             ) : (
               <ActionButton size="sm" onClick={() => openPlacementPane(item)}>
-                {primary === "wsl" ? "去修复" : primary === "relocate" ? "迁移预检" : "去治理"}
+                {primary === "wsl"
+                  ? tr("storage.workspace.btnFix")
+                  : primary === "relocate"
+                    ? tr("storage.placement.btnPreflight")
+                    : tr("storage.workspace.btnGovern")}
               </ActionButton>
             )}
             <IconButton
               icon="menu"
-              label={`目录 ${item.label} 操作`}
+              label={tr("storage.workspace.placementMenuLabel", { label: item.label })}
               expanded={rowMenu?.id === `place:${item.id}`}
-              onClick={(e) => openMenu(e, `place:${item.id}`, `目录 ${item.label} 操作`, menuItems)}
+              onClick={(e) => openMenu(e, `place:${item.id}`, tr("storage.workspace.placementMenuLabel", { label: item.label }), menuItems)}
             />
           </>
         }
-        onContextMenu={(e) => openMenu(e, `place:${item.id}`, `目录 ${item.label} 操作`, menuItems)}
+        onContextMenu={(e) => openMenu(e, `place:${item.id}`, tr("storage.workspace.placementMenuLabel", { label: item.label }), menuItems)}
       />
     );
   };
@@ -1511,12 +1647,12 @@ export function SpaceWorkspace({
     bytes: number;
     targetGroup: string;
   }[] = [
-    { key: "cache", label: "开发工具缓存", icon: "storage", tone: "teal", bytes: sumRecycle("cache"), targetGroup: "cache" },
-    { key: "artifact", label: "构建产物", icon: "code", tone: "indigo", bytes: sumRecycle("artifact"), targetGroup: "artifact" },
-    { key: "docker", label: "Docker 镜像与卷", icon: "layers", tone: "blue", bytes: sumRecycle("docker"), targetGroup: "docker" },
-    { key: "toolchain", label: "旧版本工具链", icon: "terminal", tone: "orange", bytes: sumRecycle("toolchain"), targetGroup: "toolchain" },
-    { key: "backup", label: "目录迁移备份", icon: "folder", tone: "neutral", bytes: sumRecycle("backup"), targetGroup: "backup" },
-    { key: "project-data", label: "项目数据", icon: "fleet", tone: "indigo", bytes: sumUsage("project-data"), targetGroup: "project-data" },
+    { key: "cache", label: tr("storage.recycleMeta.cacheLabel"), icon: "storage", tone: "teal", bytes: sumRecycle("cache"), targetGroup: "cache" },
+    { key: "artifact", label: tr("storage.recycleMeta.artifactLabel"), icon: "code", tone: "indigo", bytes: sumRecycle("artifact"), targetGroup: "artifact" },
+    { key: "docker", label: tr("storage.userCat.dockerLabel"), icon: "layers", tone: "blue", bytes: sumRecycle("docker"), targetGroup: "docker" },
+    { key: "toolchain", label: tr("storage.userCat.toolchainLabel"), icon: "terminal", tone: "orange", bytes: sumRecycle("toolchain"), targetGroup: "toolchain" },
+    { key: "backup", label: tr("storage.userCat.backupLabel"), icon: "folder", tone: "neutral", bytes: sumRecycle("backup"), targetGroup: "backup" },
+    { key: "project-data", label: tr("storage.usageCat.projectData"), icon: "fleet", tone: "indigo", bytes: sumUsage("project-data"), targetGroup: "project-data" },
   ];
   const rawSysCats: {
     key: string;
@@ -1525,10 +1661,10 @@ export function SpaceWorkspace({
     tone: IconTileTone;
     bytes: number;
   }[] = [
-    { key: "applications", label: "应用程序", icon: "puzzle", tone: "blue", bytes: sumUsage("applications") },
-    { key: "personal", label: "个人文稿", icon: "folder", tone: "teal", bytes: sumUsage("personal") },
-    { key: "system", label: "系统数据", icon: "server", tone: "neutral", bytes: sumUsage("system") },
-    { key: "trash", label: "回收站", icon: "trash", tone: "neutral", bytes: sumUsage("trash") },
+    { key: "applications", label: tr("storage.usageCat.applications"), icon: "puzzle", tone: "blue", bytes: sumUsage("applications") },
+    { key: "personal", label: tr("storage.usageCat.personal"), icon: "folder", tone: "teal", bytes: sumUsage("personal") },
+    { key: "system", label: tr("storage.usageCat.system"), icon: "server", tone: "neutral", bytes: sumUsage("system") },
+    { key: "trash", label: tr("storage.usageCat.trash"), icon: "trash", tone: "neutral", bytes: sumUsage("trash") },
   ];
   const categoryRows = {
     userCats: rawUserCats.filter((row) => row.bytes > 0),
@@ -1541,7 +1677,7 @@ export function SpaceWorkspace({
         <div className="desktop-toolbar">
           <div className="desktop-toolbar-lead">
             <ActionButton size="sm" onClick={() => setDetachedFocus(null)}>
-              返回空间总览
+              {tr("storage.workspace.backToOverview")}
             </ActionButton>
             <strong>{detachedFocus.title}</strong>
           </div>
@@ -1562,12 +1698,12 @@ export function SpaceWorkspace({
       {store.spaceTab === "volumes" ? (
         <>
           <SurfacePanel
-            title="储存空间"
+            title={tr("storage.workspace.volumesPanelTitle")}
             meta={
               storage?.category_scanning ? (
-                <InlineActivity label="正在归类磁盘空间" />
+                <InlineActivity label={tr("storage.workspace.scanningMeta")} />
               ) : storage?.scanned_at ? (
-                `更新于 ${formatRelativeTime(storage.scanned_at)}`
+                tr("storage.workspace.updatedAtMeta", { time: formatRelativeTime(storage.scanned_at) })
               ) : undefined
             }
             actions={
@@ -1575,7 +1711,9 @@ export function SpaceWorkspace({
                 <div className="toolbar-row">
                   {disks.map((d) => (
                     <ActionButton key={d.mount} size="sm" onClick={() => void startDeepScan(d.mount)}>
-                      {disks.length > 1 ? `深入扫描 ${d.mount}` : "深入扫描"}
+                      {disks.length > 1
+                        ? tr("storage.workspace.deepScanMount", { mount: d.mount })
+                        : tr("storage.workspace.deepScanBtn")}
                     </ActionButton>
                   ))}
                 </div>
@@ -1587,34 +1725,60 @@ export function SpaceWorkspace({
               usage={usage}
               onDetails={(category, mount) => {
                 const normMount = normalizeMountLabel(mount);
+                const mountDisplay = normMount === ALL_VOLUMES_VALUE ? tr("storage.common.allVolumes") : normMount;
                 const mappedGroup = normalizeCategoryFilter(category);
                 const title =
                   mappedGroup === "all"
-                    ? `卷 ${normMount} 可回收空间`
+                    ? tr("storage.workspace.volumeAllTitle", { mount: mountDisplay })
                     : mappedGroup === "safe"
-                      ? `可安全回收空间 · ${normMount}`
-                      : `${RECYCLE_GROUP_LABELS[mappedGroup]} · ${normMount}`;
+                      ? tr("storage.workspace.volumeSafeTitle", { mount: mountDisplay })
+                      : tr("storage.workspace.volumeGroupTitle", {
+                          group: getRecycleGroupLabel(mappedGroup),
+                          mount: mountDisplay,
+                        });
                 openCategoryPane(mappedGroup, title, normMount);
               }}
             />
           </SurfacePanel>
 
-          {allSafeBytes > 0 || placementProblems.length > 0 ? (
-            <SurfacePanel title="推荐" flush>
+          {allSafeBytes > 0 || placementProblems.length > 0 || (macPerms?.supported && !macPerms.full_disk_access && usage.some((u) => u.status === "permission")) ? (
+            <SurfacePanel title={tr("storage.workspace.recommendPanelTitle")} flush>
+              {macPerms?.supported && !macPerms.full_disk_access && usage.some((u) => u.status === "permission") ? (
+                <ListRow
+                  leading={<IconTile icon="shield" tone="orange" />}
+                  title={tr("storage.macFda.rowTitle")}
+                  detail={tr("storage.macFda.rowDetail")}
+                  actions={
+                    <ActionButton
+                      size="sm"
+                      icon="external"
+                      onClick={() => {
+                        setLocalError(null);
+                        void berthApi.openMacSystemSettings("all_files").catch((e) => setLocalError(classifyError(e as Error)));
+                      }}
+                    >
+                      {tr("storage.macFda.openBtn")}
+                    </ActionButton>
+                  }
+                />
+              ) : null}
               {allSafeBytes > 0 ? (
                 <ListRow
                   leading={<IconTile icon="trash" tone="teal" />}
-                  title="清理可安全回收空间"
+                  title={tr("storage.workspace.recommendCleanTitle")}
                   selected={isCategorySelected("safe")}
-                  onActivate={() => openCategoryPane("safe", "可安全回收空间")}
+                  onActivate={() => openCategoryPane("safe", tr("storage.category.titleSafe"))}
                   detail={
                     <span className="tabular-nums">
-                      {allSafeItems.length} 项开发缓存与构建产物 · 预计释放 {formatBytes(allSafeBytes)}
+                      {tr("storage.workspace.recommendCleanDetail", {
+                        count: allSafeItems.length,
+                        size: formatBytes(allSafeBytes),
+                      })}
                     </span>
                   }
                   actions={
-                    <ActionButton size="sm" onClick={() => openCategoryPane("safe", "可安全回收空间")}>
-                      前往清理…
+                    <ActionButton size="sm" onClick={() => openCategoryPane("safe", tr("storage.category.titleSafe"))}>
+                      {tr("storage.workspace.btnGoClean")}
                     </ActionButton>
                   }
                 />
@@ -1622,8 +1786,8 @@ export function SpaceWorkspace({
               {placementProblems.length > 0 ? (
                 <ListRow
                   leading={<IconTile icon="storage" tone="orange" />}
-                  title="优化高频目录放置"
-                  detail={`${placementProblems.length} 个高频缓存或运行目录位于低速盘，建议迁往固态盘`}
+                  title={tr("storage.workspace.recommendPlaceTitle")}
+                  detail={tr("storage.workspace.recommendPlaceDetail", { count: placementProblems.length })}
                   actions={
                     <ActionButton
                       size="sm"
@@ -1632,7 +1796,7 @@ export function SpaceWorkspace({
                         if (placementProblems[0]) openPlacementPane(placementProblems[0]);
                       }}
                     >
-                      查看建议…
+                      {tr("storage.workspace.btnViewSuggestions")}
                     </ActionButton>
                   }
                 />
@@ -1642,7 +1806,7 @@ export function SpaceWorkspace({
 
           {categoryRows.userCats.length > 0 ? (
             <SurfacePanel flush>
-              <div role="list" aria-label="开发与用户储存分类">
+              <div role="list" aria-label={tr("storage.workspace.userCatsAria")}>
                 {categoryRows.userCats.map((cat) => (
                   <ListRow
                     key={cat.key}
@@ -1655,7 +1819,7 @@ export function SpaceWorkspace({
                     actions={
                       <IconButton
                         icon="chevron-right"
-                        label={`查看 ${cat.label} 明细`}
+                        label={tr("storage.workspace.viewCategoryDetails", { label: cat.label })}
                         onClick={() => openCategoryPane(cat.targetGroup, cat.label)}
                       />
                     }
@@ -1667,7 +1831,7 @@ export function SpaceWorkspace({
 
           {categoryRows.sysCats.length > 0 ? (
             <SurfacePanel flush>
-              <div role="list" aria-label="系统与基础储存分类">
+              <div role="list" aria-label={tr("storage.workspace.sysCatsAria")}>
                 {categoryRows.sysCats.map((cat) => (
                   <ListRow
                     key={cat.key}
@@ -1680,7 +1844,7 @@ export function SpaceWorkspace({
                     actions={
                       <IconButton
                         icon="chevron-right"
-                        label={`查看 ${cat.label} 明细`}
+                        label={tr("storage.workspace.viewCategoryDetails", { label: cat.label })}
                         onClick={() => openCategoryPane(cat.key, cat.label)}
                       />
                     }
@@ -1692,23 +1856,23 @@ export function SpaceWorkspace({
 
           <div id="space-placement-section">
             <SurfacePanel
-              title="目录放置与跨盘治理"
+              title={tr("storage.workspace.placementSectionTitle")}
               meta={
                 allPlacementItems.length === 0
                   ? undefined
                   : placementProblems.length > 0
-                    ? `${placementProblems.length} 项落在低速盘，建议迁往固态盘`
-                    : `全部 ${allPlacementItems.length} 项高频目录均在固态盘`
+                    ? tr("storage.workspace.placementProblemsMeta", { count: placementProblems.length })
+                    : tr("storage.workspace.placementAllHealthyMeta", { count: allPlacementItems.length })
               }
               actions={
                 <ActionButton size="sm" onClick={openRelocatePane}>
-                  自定义迁移目录
+                  {tr("storage.relocate.dockTitle")}
                 </ActionButton>
               }
               flush
             >
               {allPlacementItems.length === 0 ? (
-                <EmptyState summary="未发现需要调整的目录放置项" />
+                <EmptyState summary={tr("storage.workspace.emptyPlacements")} />
               ) : (
                 <div className="placement-list">
                   {placementProblems.map((item) => renderPlacementRow(item))}
@@ -1721,7 +1885,7 @@ export function SpaceWorkspace({
                         onClick={() => setShowHealthyPlacements((v) => !v)}
                       >
                         <MorphIcon name={showHealthyPlacements ? "chevron-down" : "chevron-right"} />
-                        <span>已就位在固态盘（{placementHealthy.length} 项）</span>
+                        <span>{tr("storage.workspace.healthyToggleLabel", { count: placementHealthy.length })}</span>
                       </button>
                       <InlineCollapse open={showHealthyPlacements}>
                         <div className="placement-healthy-list">
@@ -1741,8 +1905,11 @@ export function SpaceWorkspace({
         <>
           {treemapNodes.length > 0 ? (
             <TuckStrip
-              title="可回收空间分布图"
-              summary={`${mountScopedItems.length} 项 · 预计可释放 ${formatBytes(mountReclaimableBytes)}`}
+              title={tr("storage.workspace.treemapTitle")}
+              summary={tr("storage.workspace.mountSummary", {
+                count: mountScopedItems.length,
+                size: formatBytes(mountReclaimableBytes),
+              })}
               storageKey="space.recycleTreemap"
               defaultOpen={false}
             >
@@ -1752,7 +1919,7 @@ export function SpaceWorkspace({
                 onLocateNode={(node) => {
                   const group = normalizeCategoryFilter(node.category);
                   const targetGroup = group === "all" || group === "safe" ? "cache" : group;
-                  openCategoryPane(targetGroup, RECYCLE_CATEGORY_META[targetGroup].label, node.volumeMount);
+                  openCategoryPane(targetGroup, getRecycleCategoryMeta(targetGroup).label, node.volumeMount);
                 }}
               />
             </TuckStrip>
@@ -1763,21 +1930,27 @@ export function SpaceWorkspace({
               {mountOptions.length > 2 ? (
                 <SegmentedPicker
                   size="sm"
-                  ariaLabel="按磁盘卷筛选"
+                  ariaLabel={tr("storage.common.filterByVolumeAria")}
                   value={mountFilter}
                   onChange={setMountFilter}
-                  options={mountOptions.map((m) => ({ value: m, label: m }))}
+                  options={mountOptions.map((m) => ({
+                    value: m,
+                    label: m === ALL_VOLUMES_VALUE ? tr("storage.common.allVolumes") : m,
+                  }))}
                 />
               ) : null}
               <span className="collection-note tabular-nums">
-                {mountScopedItems.length} 项 · 预计可释放 {formatBytes(mountReclaimableBytes)}
+                {tr("storage.workspace.mountSummary", {
+                  count: mountScopedItems.length,
+                  size: formatBytes(mountReclaimableBytes),
+                })}
               </span>
             </div>
             <div className="desktop-toolbar-actions">
               {!detached ? (
                 <IconButton
                   icon="external"
-                  label="在新窗口打开空间与回收探索"
+                  label={tr("storage.workspace.openWindowLabel")}
                   onClick={() =>
                     void berthApi
                       .openSpaceWindow("recycle")
@@ -1789,19 +1962,26 @@ export function SpaceWorkspace({
                 <ActionButton
                   size="sm"
                   variant="primary"
-                  title="移入系统回收站而非直接抹除，工具链需要时会自动重建"
+                  title={tr("storage.category.selectAllSafeTip")}
                   onClick={() => setConfirmSafeTrash(true)}
                 >
-                  一键清理全部安全缓存 ({mountSafeItems.length} · {formatBytes(mountSafeBytes)})
+                  {tr("storage.workspace.cleanAllSafeBtn", {
+                    count: mountSafeItems.length,
+                    size: formatBytes(mountSafeBytes),
+                  })}
                 </ActionButton>
               ) : null}
             </div>
           </div>
 
-          <SurfacePanel title="可回收分类总览" meta="点击分类在右侧勾选明细并移入回收站" flush>
+          <SurfacePanel
+            title={tr("storage.workspace.recycleOverviewTitle")}
+            meta={tr("storage.workspace.recycleOverviewMeta")}
+            flush
+          >
             <FoldCardGroup>
               {RECYCLE_GROUPS.map((gKey) => {
-                const meta = RECYCLE_CATEGORY_META[gKey];
+                const meta = getRecycleCategoryMeta(gKey);
                 const rows = mountScopedItems.filter((r) => r.group === gKey);
                 const totalBytes = rows.reduce((sum, r) => sum + r.bytes, 0);
                 const safeRows = rows.filter((r) => r.grade === "safe");
@@ -1821,29 +2001,33 @@ export function SpaceWorkspace({
                       openCategoryPane(
                         gKey,
                         meta.label,
-                        mountFilter === "全部卷" ? undefined : mountFilter,
+                        mountFilter === ALL_VOLUMES_VALUE ? undefined : mountFilter,
                       )
                     }
                     badges={
                       <>
-                        <StatusBadge tone="neutral" label={`${rows.length} 项`} />
+                        <StatusBadge tone="neutral" label={tr("storage.workspace.badgeCount", { count: rows.length })} />
                         {safeRows.length > 0 ? (
-                          <StatusBadge tone="ok" label={`安全可回收 ${formatBytes(safeGroupBytes)}`} />
+                          <StatusBadge tone="ok" label={tr("storage.workspace.badgeSafeSize", { size: formatBytes(safeGroupBytes) })} />
                         ) : null}
-                        {warnCount > 0 ? <StatusBadge tone="warn" label={`需确认 ${warnCount} 项`} /> : null}
-                        {skipCount > 0 ? <StatusBadge tone="neutral" label={`已拦截 ${skipCount} 项`} /> : null}
+                        {warnCount > 0 ? (
+                          <StatusBadge tone="warn" label={tr("storage.workspace.badgeWarnCount", { count: warnCount })} />
+                        ) : null}
+                        {skipCount > 0 ? (
+                          <StatusBadge tone="neutral" label={tr("storage.workspace.badgeSkipCount", { count: skipCount })} />
+                        ) : null}
                       </>
                     }
                     summaryRight={<strong className="tabular-nums">{formatBytes(totalBytes)}</strong>}
                     actions={
                       <IconButton
                         icon="chevron-right"
-                        label={`查看 ${meta.label} 明细`}
+                        label={tr("storage.workspace.viewCategoryDetails", { label: meta.label })}
                         onClick={() =>
                           openCategoryPane(
                             gKey,
                             meta.label,
-                            mountFilter === "全部卷" ? undefined : mountFilter,
+                            mountFilter === ALL_VOLUMES_VALUE ? undefined : mountFilter,
                           )
                         }
                       />
@@ -1857,10 +2041,10 @@ export function SpaceWorkspace({
           <ConfirmDialog
             open={confirmSafeTrash}
             danger
-            title={`一键清理全部安全缓存 · ${mountSafeItems.length} 项`}
+            title={tr("storage.workspace.confirmSafeTitle", { count: mountSafeItems.length })}
             items={[]}
-            consequence={`预计释放 ${formatBytes(mountSafeBytes)}。所选安全缓存将统一移入系统回收站，工具链需要时会自动重建。`}
-            confirmLabel="移入回收站"
+            consequence={tr("storage.workspace.confirmSafeConsequence", { size: formatBytes(mountSafeBytes) })}
+            confirmLabel={tr("storage.category.confirmLabel")}
             busy={safeTrashBusy}
             error={safeTrashError}
             onCancel={() => {

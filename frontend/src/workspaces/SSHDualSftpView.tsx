@@ -7,6 +7,7 @@ import type {
   SSHRemoteFileContent,
   SSHRemoteFileEntry,
 } from "../api/types";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { Checkbox, SearchField, Select, TextAreaField, TextField } from "../ui/controls";
 import { MorphIcon } from "../ui/MorphIcon";
@@ -40,6 +41,7 @@ export function SSHDualSftpView({
   initialHostId?: string;
   detached?: boolean;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = store.sshHosts ?? [];
 
@@ -157,7 +159,7 @@ export function SSHDualSftpView({
   const handleUploadEntry = async (entry: LocalFileEntry) => {
     if (!selectedHostId || !remoteDir) return;
     if (entry.is_dir) {
-      setLocalError({ kind: "business", message: "单次直传请选择具体文件（目录可先打包或进入目录逐个上传）" });
+      setLocalError({ kind: "business", message: t("ssh.sftp.uploadDirError") });
       return;
     }
     setTransferBusy(true);
@@ -165,7 +167,7 @@ export function SSHDualSftpView({
     try {
       const dst = joinRemotePath(remoteDir.path, entry.name);
       const res = await berthApi.uploadSSHFileDirect(selectedHostId, entry.path, dst, true, true);
-      store.showToast(`已上传 ${entry.name}（${formatRemoteBytes(res.bytes)}）`);
+      store.showToast(t("ssh.sftp.uploadedToast", { name: entry.name, size: formatRemoteBytes(res.bytes) }));
       await loadRemote(selectedHostId, remoteDir.path);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -177,7 +179,7 @@ export function SSHDualSftpView({
   const handleDownloadEntry = async (entry: SSHRemoteFileEntry) => {
     if (!selectedHostId || !localDir) return;
     if (entry.is_dir) {
-      setLocalError({ kind: "business", message: "单次下载请选择具体文件，双击目录可进入浏览" });
+      setLocalError({ kind: "business", message: t("ssh.sftp.downloadDirError") });
       return;
     }
     setTransferBusy(true);
@@ -185,7 +187,7 @@ export function SSHDualSftpView({
     try {
       const dst = joinLocalPath(localDir.path, entry.name);
       const res = await berthApi.downloadSSHFileDirect(selectedHostId, entry.path, dst, true);
-      store.showToast(`已下载至本机 ${entry.name}（${formatRemoteBytes(res.bytes)}）`);
+      store.showToast(t("ssh.sftp.downloadedToast", { name: entry.name, size: formatRemoteBytes(res.bytes) }));
       await loadLocal(localDir.path);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -201,7 +203,7 @@ export function SSHDualSftpView({
     try {
       const file = await berthApi.readSSHRemoteFile(selectedHostId, entry.path);
       if (file.binary) {
-        setLocalError({ kind: "business", message: `${entry.name} 为二进制文件，请使用「← 下载」保存到本机查看` });
+        setLocalError({ kind: "business", message: t("ssh.sftp.binaryError", { name: entry.name }) });
         return;
       }
       setEditingRemote(file);
@@ -221,8 +223,8 @@ export function SSHDualSftpView({
       const res = await berthApi.writeSSHRemoteFile(selectedHostId, editingRemote.path, editorDraft, true, true);
       store.showToast(
         res.backup_path
-          ? `已保存并生成备份 ${res.backup_path}`
-          : `已保存远端文件 ${editingRemote.path}`,
+          ? t("ssh.sftp.savedBackupToast", { path: res.backup_path })
+          : t("ssh.sftp.savedFileToast", { path: editingRemote.path }),
       );
       setEditingRemote(null);
       if (remoteDir) await loadRemote(selectedHostId, remoteDir.path);
@@ -236,8 +238,8 @@ export function SSHDualSftpView({
   if (hosts.length === 0) {
     return (
       <EmptyState
-        summary="尚未配置远程主机，添加主机后即可使用本地↔远端双栏可视化 SFTP"
-        actionLabel={detached ? undefined : "前往主机库添加"}
+        summary={t("ssh.sftp.emptyHosts")}
+        actionLabel={detached ? undefined : t("ssh.common.goToVaultAdd")}
         onAction={detached ? undefined : () => store.setHostsTab("vault")}
       />
     );
@@ -248,7 +250,7 @@ export function SSHDualSftpView({
       <div className="desktop-toolbar">
         <div className="desktop-toolbar-lead">
           <Select
-            label="选择目标远程主机"
+            label={t("ssh.sftp.selectHostAria")}
             value={selectedHostId}
             options={hosts.map((h) => ({
               value: h.id,
@@ -260,8 +262,8 @@ export function SSHDualSftpView({
             }}
           />
           <label className="toolbar-row" style={{ cursor: "pointer" }}>
-            <Checkbox checked={showHidden} onChange={setShowHidden} label="显示隐藏文件" />
-            <span className="collection-note">隐藏文件</span>
+            <Checkbox checked={showHidden} onChange={setShowHidden} label={t("ssh.sftp.showHiddenAria")} />
+            <span className="collection-note">{t("ssh.sftp.hiddenFilesLabel")}</span>
           </label>
         </div>
         <div className="desktop-toolbar-actions">
@@ -276,7 +278,7 @@ export function SSHDualSftpView({
               }
             }}
           >
-            终端工作台
+            {t("ssh.sftp.workbenchBtn")}
           </ActionButton>
           {!detached && selectedHostId ? (
             <ActionButton
@@ -284,7 +286,7 @@ export function SSHDualSftpView({
               variant="secondary"
               onClick={() => void berthApi.openSSHSFTPWindow(selectedHostId).catch((e) => setLocalError(classifyError(e)))}
             >
-              独立窗口
+              {t("ssh.common.standaloneWindow")}
             </ActionButton>
           ) : null}
         </div>
@@ -296,12 +298,12 @@ export function SSHDualSftpView({
         <div className="panel-inset workspace-stack" style={{ gap: "var(--space-2)" }}>
           <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
             <div className="toolbar-row">
-              <StatusBadge tone="info" label="自动 .berth-bak 备份" />
+              <StatusBadge tone="info" label={t("ssh.sftp.autoBackupBadge")} />
               <code style={{ fontSize: "var(--font-body)" }}>{editingRemote.path}</code>
             </div>
             <div className="toolbar-row">
               <ActionButton size="sm" variant="ghost" onClick={() => setEditingRemote(null)}>
-                取消编辑
+                {t("ssh.sftp.cancelEdit")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -309,13 +311,13 @@ export function SSHDualSftpView({
                 busy={editorSaving}
                 onClick={() => void saveRemoteEditor()}
               >
-                备份并保存
+                {t("ssh.common.backupAndSave")}
               </ActionButton>
             </div>
           </div>
           <TextAreaField
             rows={12}
-            aria-label="双栏远端文件编辑"
+            aria-label={t("ssh.sftp.remoteEditorAria")}
             style={{ fontFamily: "var(--font-mono)" }}
             value={editorDraft}
             onChange={(e) => setEditorDraft(e.target.value)}
@@ -324,10 +326,10 @@ export function SSHDualSftpView({
       ) : null}
 
       <div className="ssh-dual-sftp">
-        {/* 左栏：本机目录 */}
+        {/* Left pane: Local directory */}
         <section
           className="ssh-sftp-pane"
-          aria-label="本机目录面板"
+          aria-label={t("ssh.sftp.localPaneAria")}
           data-drop-over={localDropOver ? "true" : undefined}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("application/x-berth-remote")) {
@@ -352,10 +354,10 @@ export function SSHDualSftpView({
             <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
               <div className="toolbar-row">
                 <MorphIcon name="folder" />
-                <strong>本机目录</strong>
+                <strong>{t("ssh.sftp.localHeading")}</strong>
                 {localDir?.roots && localDir.roots.length > 0 ? (
                   <Select
-                    label="切换本机盘符或常用目录"
+                    label={t("ssh.sftp.localRootsAria")}
                     value={localDir.roots.includes(localDir.path) ? localDir.path : localDir.roots[0]}
                     options={localDir.roots.map((r) => ({ value: r, label: r }))}
                     onChange={(next) => void loadLocal(next)}
@@ -369,14 +371,14 @@ export function SSHDualSftpView({
                   disabled={!localDir?.parent || localBusy}
                   onClick={() => localDir?.parent && void loadLocal(localDir.parent)}
                 >
-                  上级
+                  {t("ssh.common.parentDir")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
                   variant="ghost"
                   onClick={() => setNewLocalDirName("")}
                 >
-                  新建文件夹
+                  {t("ssh.sftp.newFolderBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -384,14 +386,14 @@ export function SSHDualSftpView({
                   busy={localBusy}
                   onClick={() => void loadLocal(localDir?.path ?? "")}
                 >
-                  刷新
+                  {t("ssh.common.refresh")}
                 </ActionButton>
               </div>
             </div>
 
             <div className="toolbar-row">
               <TextField
-                aria-label="本机当前目录路径"
+                aria-label={t("ssh.sftp.localPathAria")}
                 style={{ flex: 1, fontFamily: "var(--font-mono)" }}
                 value={localPathInput}
                 onChange={(e) => setLocalPathInput(e.target.value)}
@@ -402,16 +404,16 @@ export function SSHDualSftpView({
               <SearchField
                 value={localFilter}
                 onChange={setLocalFilter}
-                label="筛选本机文件"
-                placeholder="筛选本机…"
+                label={t("ssh.sftp.localSearchAria")}
+                placeholder={t("ssh.sftp.localSearchPlaceholder")}
               />
             </div>
 
             {newLocalDirName !== null ? (
               <div className="toolbar-row">
                 <TextField
-                  aria-label="新建本机文件夹名称"
-                  placeholder="输入新文件夹名称"
+                  aria-label={t("ssh.sftp.newLocalDirAria")}
+                  placeholder={t("ssh.sftp.newLocalDirPlaceholder")}
                   style={{ flex: 1 }}
                   value={newLocalDirName}
                   onChange={(e) => setNewLocalDirName(e.target.value)}
@@ -430,10 +432,10 @@ export function SSHDualSftpView({
                     }
                   }}
                 >
-                  创建
+                  {t("ssh.common.create")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setNewLocalDirName(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             ) : null}
@@ -441,7 +443,7 @@ export function SSHDualSftpView({
             {selectedLocal ? (
               <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
                 <span className="collection-note" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  已选：{selectedLocal.name}
+                  {t("ssh.sftp.selectedItem", { name: selectedLocal.name })}
                 </span>
                 <div className="toolbar-row">
                   {!selectedLocal.is_dir ? (
@@ -451,7 +453,7 @@ export function SSHDualSftpView({
                       busy={transferBusy}
                       onClick={() => void handleUploadEntry(selectedLocal)}
                     >
-                      上传 →
+                      {t("ssh.sftp.uploadBtn")}
                     </ActionButton>
                   ) : null}
                   <ActionButton
@@ -459,14 +461,14 @@ export function SSHDualSftpView({
                     variant="ghost"
                     onClick={() => setRenamingLocal({ entry: selectedLocal, draft: selectedLocal.name })}
                   >
-                    重命名
+                    {t("ssh.common.rename")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
                     variant="ghost"
                     onClick={() => setTrashLocalTarget(selectedLocal)}
                   >
-                    回收站
+                    {t("ssh.sftp.trashBtn")}
                   </ActionButton>
                 </div>
               </div>
@@ -475,7 +477,7 @@ export function SSHDualSftpView({
             {renamingLocal ? (
               <div className="toolbar-row">
                 <TextField
-                  aria-label="本机重命名输入"
+                  aria-label={t("ssh.sftp.renameLocalAria")}
                   style={{ flex: 1 }}
                   value={renamingLocal.draft}
                   onChange={(e) => setRenamingLocal({ ...renamingLocal, draft: e.target.value })}
@@ -493,10 +495,10 @@ export function SSHDualSftpView({
                     }
                   }}
                 >
-                  保存名称
+                  {t("ssh.common.saveName")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setRenamingLocal(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             ) : null}
@@ -505,10 +507,10 @@ export function SSHDualSftpView({
           <div className="ssh-sftp-list">
             {localBusy && !localDir ? (
               <div style={{ padding: "var(--space-4)" }}>
-                <InlineActivity label="正在读取本机目录…" />
+                <InlineActivity label={t("ssh.sftp.loadingLocal")} />
               </div>
             ) : visibleLocalEntries.length === 0 ? (
-              <EmptyState summary="当前本机目录为空或无匹配文件" />
+              <EmptyState summary={t("ssh.sftp.localEmpty")} />
             ) : (
               visibleLocalEntries.map((entry) => {
                 const isSelected = selectedLocal?.path === entry.path;
@@ -533,7 +535,7 @@ export function SSHDualSftpView({
                       <span className="ssh-sftp-row-name">{entry.name}</span>
                     </div>
                     <span className="collection-note tabular-nums">
-                      {entry.is_dir ? "目录" : formatRemoteBytes(entry.size)}
+                      {entry.is_dir ? t("ssh.common.directory") : formatRemoteBytes(entry.size)}
                     </span>
                   </div>
                 );
@@ -542,7 +544,7 @@ export function SSHDualSftpView({
           </div>
         </section>
 
-        {/* 中间双向传输桥 */}
+        {/* Center transfer bridge */}
         <div className="ssh-sftp-bridge">
           <ActionButton
             size="sm"
@@ -551,7 +553,7 @@ export function SSHDualSftpView({
             disabled={!selectedLocal || selectedLocal.is_dir || !remoteDir}
             onClick={() => selectedLocal && void handleUploadEntry(selectedLocal)}
           >
-            上传 →
+            {t("ssh.sftp.uploadBtn")}
           </ActionButton>
           <ActionButton
             size="sm"
@@ -560,14 +562,14 @@ export function SSHDualSftpView({
             disabled={!selectedRemote || selectedRemote.is_dir || !localDir}
             onClick={() => selectedRemote && void handleDownloadEntry(selectedRemote)}
           >
-            ← 下载
+            {t("ssh.sftp.downloadBtn")}
           </ActionButton>
         </div>
 
-        {/* 右栏：远端主机目录 */}
+        {/* Right pane: Remote directory */}
         <section
           className="ssh-sftp-pane"
-          aria-label="远端目录面板"
+          aria-label={t("ssh.sftp.remotePaneAria")}
           data-drop-over={remoteDropOver ? "true" : undefined}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes("application/x-berth-local")) {
@@ -592,7 +594,7 @@ export function SSHDualSftpView({
             <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
               <div className="toolbar-row">
                 <MorphIcon name="server" />
-                <strong>远端目录</strong>
+                <strong>{t("ssh.sftp.remoteHeading")}</strong>
                 {remoteDir ? <code className="collection-note">{remoteDir.path}</code> : null}
               </div>
               <div className="toolbar-row">
@@ -602,10 +604,10 @@ export function SSHDualSftpView({
                   disabled={!remoteDir || remoteDir.path === "/" || remoteBusy}
                   onClick={() => remoteDir && void loadRemote(selectedHostId, parentPosixPath(remoteDir.path))}
                 >
-                  上级
+                  {t("ssh.common.parentDir")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setNewRemoteDirName("")}>
-                  新建目录
+                  {t("ssh.sftp.newRemoteDirBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -615,7 +617,7 @@ export function SSHDualSftpView({
                     try {
                       const res = await berthApi.pickAndUploadSSHFile(selectedHostId, remoteDir.path, true);
                       if (res) {
-                        store.showToast(`已上传至 ${res.remote_path}`);
+                        store.showToast(t("ssh.sftp.uploadedToToast", { path: res.remote_path }));
                         await loadRemote(selectedHostId, remoteDir.path);
                       }
                     } catch (err) {
@@ -623,7 +625,7 @@ export function SSHDualSftpView({
                     }
                   }}
                 >
-                  选文件上传
+                  {t("ssh.sftp.pickUploadBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -631,14 +633,14 @@ export function SSHDualSftpView({
                   busy={remoteBusy}
                   onClick={() => void loadRemote(selectedHostId, remoteDir?.path ?? ".")}
                 >
-                  刷新
+                  {t("ssh.common.refresh")}
                 </ActionButton>
               </div>
             </div>
 
             <div className="toolbar-row">
               <TextField
-                aria-label="远端当前目录路径"
+                aria-label={t("ssh.sftp.remotePathAria")}
                 style={{ flex: 1, fontFamily: "var(--font-mono)" }}
                 value={remotePathInput}
                 onChange={(e) => setRemotePathInput(e.target.value)}
@@ -649,16 +651,16 @@ export function SSHDualSftpView({
               <SearchField
                 value={remoteFilter}
                 onChange={setRemoteFilter}
-                label="筛选远端文件"
-                placeholder="筛选远端…"
+                label={t("ssh.sftp.remoteSearchAria")}
+                placeholder={t("ssh.sftp.remoteSearchPlaceholder")}
               />
             </div>
 
             {newRemoteDirName !== null ? (
               <div className="toolbar-row">
                 <TextField
-                  aria-label="新建远端目录名称"
-                  placeholder="输入远端目录名称"
+                  aria-label={t("ssh.sftp.newRemoteDirAria")}
+                  placeholder={t("ssh.sftp.newRemoteDirPlaceholder")}
                   style={{ flex: 1 }}
                   value={newRemoteDirName}
                   onChange={(e) => setNewRemoteDirName(e.target.value)}
@@ -681,10 +683,10 @@ export function SSHDualSftpView({
                     }
                   }}
                 >
-                  创建
+                  {t("ssh.common.create")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setNewRemoteDirName(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             ) : null}
@@ -692,7 +694,7 @@ export function SSHDualSftpView({
             {selectedRemote ? (
               <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
                 <span className="collection-note" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  已选：{selectedRemote.name} · <code>{selectedRemote.mode}</code>
+                  {t("ssh.sftp.selectedItem", { name: selectedRemote.name })} · <code>{selectedRemote.mode}</code>
                 </span>
                 <div className="toolbar-row">
                   {!selectedRemote.is_dir ? (
@@ -703,14 +705,14 @@ export function SSHDualSftpView({
                         busy={transferBusy}
                         onClick={() => void handleDownloadEntry(selectedRemote)}
                       >
-                        ← 下载
+                        {t("ssh.sftp.downloadBtn")}
                       </ActionButton>
                       <ActionButton
                         size="sm"
                         variant="ghost"
                         onClick={() => void openRemoteEditor(selectedRemote)}
                       >
-                        编辑
+                        {t("ssh.common.edit")}
                       </ActionButton>
                     </>
                   ) : null}
@@ -719,21 +721,21 @@ export function SSHDualSftpView({
                     variant="ghost"
                     onClick={() => setRenamingRemote({ entry: selectedRemote, draft: selectedRemote.name })}
                   >
-                    重命名
+                    {t("ssh.common.rename")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
                     variant="ghost"
                     onClick={() => setChmodTarget({ entry: selectedRemote, mode: "0644" })}
                   >
-                    权限
+                    {t("ssh.common.perms")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
                     variant="ghost"
                     onClick={() => setDeleteRemoteTarget(selectedRemote)}
                   >
-                    删除
+                    {t("ssh.common.delete")}
                   </ActionButton>
                 </div>
               </div>
@@ -742,7 +744,7 @@ export function SSHDualSftpView({
             {renamingRemote ? (
               <div className="toolbar-row">
                 <TextField
-                  aria-label="远端重命名输入"
+                  aria-label={t("ssh.sftp.renameRemoteAria")}
                   style={{ flex: 1 }}
                   value={renamingRemote.draft}
                   onChange={(e) => setRenamingRemote({ ...renamingRemote, draft: e.target.value })}
@@ -765,20 +767,20 @@ export function SSHDualSftpView({
                     }
                   }}
                 >
-                  保存名称
+                  {t("ssh.common.saveName")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setRenamingRemote(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             ) : null}
 
             {chmodTarget ? (
               <div className="toolbar-row">
-                <span className="collection-note">八进制权限 ({chmodTarget.entry.name})：</span>
+                <span className="collection-note">{t("ssh.sftp.chmodLabel", { name: chmodTarget.entry.name })}</span>
                 <TextField
-                  aria-label="远端八进制权限输入"
-                  placeholder="如 0755 或 0644"
+                  aria-label={t("ssh.sftp.chmodAria")}
+                  placeholder={t("ssh.sftp.chmodPlaceholder")}
                   style={{ width: "var(--col-status)" }}
                   value={chmodTarget.mode}
                   onChange={(e) => setChmodTarget({ ...chmodTarget, mode: e.target.value })}
@@ -790,17 +792,17 @@ export function SSHDualSftpView({
                     try {
                       await berthApi.chmodSSHRemote(selectedHostId, chmodTarget.entry.path, chmodTarget.mode, true);
                       setChmodTarget(null);
-                      store.showToast(`已更新权限 ${chmodTarget.mode}`);
+                      store.showToast(t("ssh.sftp.chmodToast", { mode: chmodTarget.mode }));
                       if (remoteDir) await loadRemote(selectedHostId, remoteDir.path);
                     } catch (err) {
                       setLocalError(classifyError(err as Error));
                     }
                   }}
                 >
-                  应用权限
+                  {t("ssh.common.applyPerms")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setChmodTarget(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             ) : null}
@@ -809,10 +811,10 @@ export function SSHDualSftpView({
           <div className="ssh-sftp-list">
             {remoteBusy && !remoteDir ? (
               <div style={{ padding: "var(--space-4)" }}>
-                <InlineActivity label="正在通过常驻 SFTP 读取远端目录…" />
+                <InlineActivity label={t("ssh.sftp.loadingRemote")} />
               </div>
             ) : visibleRemoteEntries.length === 0 ? (
-              <EmptyState summary="当前远端目录为空或无匹配条目" />
+              <EmptyState summary={t("ssh.sftp.remoteEmpty")} />
             ) : (
               visibleRemoteEntries.map((entry) => {
                 const isSelected = selectedRemote?.path === entry.path;
@@ -839,7 +841,7 @@ export function SSHDualSftpView({
                     <div className="toolbar-row tabular-nums">
                       <code className="collection-note">{entry.mode}</code>
                       <span className="collection-note">
-                        {entry.is_dir ? "目录" : formatRemoteBytes(entry.size)}
+                        {entry.is_dir ? t("ssh.common.directory") : formatRemoteBytes(entry.size)}
                       </span>
                     </div>
                   </div>
@@ -852,10 +854,10 @@ export function SSHDualSftpView({
 
       <ConfirmDialog
         open={Boolean(trashLocalTarget)}
-        title="移入系统回收站"
-        items={trashLocalTarget ? [`本机路径：${trashLocalTarget.path}`] : []}
-        consequence="该条目将安全移入操作系统回收站/废纸篓并记录预写式 Journal，随时可恢复。"
-        confirmLabel="移入回收站"
+        title={t("ssh.sftp.trashTitle")}
+        items={trashLocalTarget ? [t("ssh.sftp.trashItem", { path: trashLocalTarget.path })] : []}
+        consequence={t("ssh.sftp.trashConsequence")}
+        confirmLabel={t("ssh.sftp.trashConfirm")}
         onCancel={() => setTrashLocalTarget(null)}
         onConfirm={() => {
           const target = trashLocalTarget;
@@ -864,7 +866,7 @@ export function SSHDualSftpView({
           void berthApi
             .trashLocalEntry(target.path, true)
             .then(() => {
-              store.showToast(`已移入系统回收站：${target.name}`);
+              store.showToast(t("ssh.sftp.trashedToast", { name: target.name }));
               if (localDir) void loadLocal(localDir.path);
             })
             .catch((e) => setLocalError(classifyError(e)));
@@ -873,10 +875,10 @@ export function SSHDualSftpView({
 
       <ConfirmDialog
         open={Boolean(deleteRemoteTarget)}
-        title="删除远端文件或空目录"
-        items={deleteRemoteTarget ? [`远端路径：${deleteRemoteTarget.path}`] : []}
-        consequence="远端服务器没有系统回收站，删除后无法自动恢复，请确认路径无误。"
-        confirmLabel="确认删除"
+        title={t("ssh.sftp.deleteTitle")}
+        items={deleteRemoteTarget ? [t("ssh.sftp.deleteItem", { path: deleteRemoteTarget.path })] : []}
+        consequence={t("ssh.sftp.deleteConsequence")}
+        confirmLabel={t("ssh.common.confirmDelete")}
         onCancel={() => setDeleteRemoteTarget(null)}
         onConfirm={() => {
           const target = deleteRemoteTarget;
@@ -885,7 +887,7 @@ export function SSHDualSftpView({
           void berthApi
             .removeSSHRemote(selectedHostId, target.path, true)
             .then(() => {
-              store.showToast(`已删除远端条目：${target.name}`);
+              store.showToast(t("ssh.sftp.deletedRemoteToast", { name: target.name }));
               if (remoteDir) void loadRemote(selectedHostId, remoteDir.path);
             })
             .catch((e) => setLocalError(classifyError(e)));

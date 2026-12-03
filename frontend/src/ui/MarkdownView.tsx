@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { berthApi } from "../api/client";
+import { t, useI18n } from "../i18n";
 
 function resolveHref(raw: string, repo?: string, defaultBranch?: string): string | null {
   const trimmed = raw.trim();
@@ -32,7 +33,7 @@ function renderInline(text: string, repo?: string, defaultBranch?: string): Reac
       if (isImage) {
         out.push(
           <span key={idx++} className="collection-note">
-            [{label || "图片"}]
+            [{label || t("common.md.imageFallback")}]
           </span>,
         );
       } else if (href) {
@@ -104,6 +105,7 @@ export function MarkdownView({
   repo?: string;
   defaultBranch?: string;
 }) {
+  useI18n();
   // 去掉简单 HTML 注释（常见于 README 徽章区块注释），保留纯文本安全渲染
   const normalized = content.replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "");
   const lines = normalized.split("\n");

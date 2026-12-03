@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type MouseEvent } from 
 import { berthApi, classifyError, currentToolSession, onDesktopEvent, type StructuredUIError } from "../api/client";
 import type { TaskManagerSnapshot, TaskProcess, TaskProcessCategory } from "../api/actions";
 import { formatBytes, formatShortRate } from "../api/viewModels";
+import { t, useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { AnchoredMenu, menuAnchor, type MenuAnchorPoint } from "../ui/AnchoredMenu";
 import { CopyPill } from "../ui/CopyPill";
@@ -143,9 +144,9 @@ function buildRows(
 
     let label: string;
     if (groupMode === "project" && projectId) {
-      label = items.length > 1 ? `${projectName} · ${items.length} 个进程` : first.name;
+      label = items.length > 1 ? t("runtime.tasks.groupProcesses", { name: projectName, count: items.length }) : first.name;
     } else if (groupMode === "project" && category === "docker") {
-      label = items.length > 1 ? `Docker / WSL · ${items.length} 个进程` : first.name;
+      label = items.length > 1 ? t("runtime.tasks.dockerWslGroup", { count: items.length }) : first.name;
     } else if (items.length > 1) {
       label = `${first.name} × ${items.length}`;
     } else {
@@ -155,13 +156,13 @@ function buildRows(
     const projectLabel = projectName
       ? projectName
       : category === "unregistered"
-        ? "未登记"
+        ? t("runtime.common.unregistered")
         : category === "docker"
           ? "Docker"
           : category === "devtool"
-            ? "开发工具"
+            ? t("runtime.tasks.catDevtool")
             : category === "system"
-              ? "系统"
+              ? t("runtime.tasks.catSystem")
               : "—";
 
     out.push({
@@ -181,6 +182,7 @@ function buildRows(
 }
 
 export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
   const isMiniWindow = useMemo(
     () => !embedded && new URLSearchParams(window.location.search).get("view") === "task-manager",
@@ -273,11 +275,11 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
       system: buildRows(processes, groupMode, "system", query, unregisteredPids, unregisteredPortMap).length,
       all: buildRows(processes, groupMode, "all", query, unregisteredPids, unregisteredPortMap).length,
     };
-  }, [processes, groupMode, query, unregisteredPids, unregisteredPortMap]);
+  }, [processes, groupMode, query, unregisteredPids, unregisteredPortMap, locale]);
 
   const rawRows = useMemo(
     () => buildRows(processes, groupMode, scope, query, unregisteredPids, unregisteredPortMap),
-    [processes, groupMode, scope, query, unregisteredPids, unregisteredPortMap],
+    [processes, groupMode, scope, query, unregisteredPids, unregisteredPortMap, locale],
   );
 
   // 稳定防跳行排序：在 stable 模式下锁定已有 rowId 的上下位置，仅原地刷新指标数值
@@ -342,7 +344,7 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
       setConfirmKill(null);
       await store.refreshRuntime(false, snap);
       await berthApi.refreshTaskManager().catch(() => undefined);
-      store.showToast(`已结束 ${proc.name} (PID ${proc.pid})`);
+      store.showToast(tr("runtime.tasks.toastKilled", { name: proc.name, pid: proc.pid }));
     } catch (err) {
       const failure = classifyError(err as Error);
       setKillError(failure);
@@ -358,7 +360,7 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
       await berthApi.setIgnoredPatterns(next);
       await store.refreshRuntime(true);
       await store.refreshSync(false);
-      store.showToast(`已将 ${name} 加入忽略规则`);
+      store.showToast(tr("runtime.common.toastIgnoredRule", { label: name }));
     } catch (err) {
       setError(classifyError(err as Error));
     }
@@ -378,13 +380,13 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
     procMenu ? (
       <AnchoredMenu
         anchor={procMenu.anchor}
-        label={`进程 ${procMenu.proc.name} 操作`}
+        label={tr("runtime.machine.procMenuLabel", { label: procMenu.proc.name })}
         onClose={() => setProcMenu(null)}
         items={[
           ...(procMenu.projectId
             ? [
                 {
-                  label: "打开所属项目",
+                  label: tr("runtime.tasks.menuOpenProject"),
                   action: () => store.navigate({ workspace: "projects", openProjectId: procMenu.projectId }),
                 },
               ]
@@ -392,36 +394,36 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
           ...(!isMiniWindow
             ? [
                 {
-                  label: "归属到项目",
+                  label: tr("runtime.tasks.menuAttribute"),
                   action: () => setAttributionTarget(`${procMenu.proc.name} · PID ${procMenu.proc.pid}`),
                 },
               ]
             : []),
           {
-            label: "忽略此类进程",
+            label: tr("runtime.machine.menuIgnoreProc"),
             action: () => void ignoreProcessName(procMenu.proc.name),
           },
           {
-            label: `复制进程名 (${procMenu.proc.name})`,
+            label: tr("runtime.tasks.menuCopyName", { name: procMenu.proc.name }),
             dividerBefore: true,
             action: () => {
               void navigator.clipboard
                 .writeText(procMenu.proc.name)
-                .then(() => store.showToast(`已复制 ${procMenu.proc.name}`))
+                .then(() => store.showToast(tr("runtime.tasks.toastCopiedName", { name: procMenu.proc.name })))
                 .catch(() => undefined);
             },
           },
           {
-            label: `复制 PID (${procMenu.proc.pid})`,
+            label: tr("runtime.common.copyPidLabel", { pid: procMenu.proc.pid }),
             action: () => {
               void navigator.clipboard
                 .writeText(String(procMenu.proc.pid))
-                .then(() => store.showToast(`已复制 PID ${procMenu.proc.pid}`))
+                .then(() => store.showToast(tr("runtime.common.toastCopiedPid", { pid: procMenu.proc.pid })))
                 .catch(() => undefined);
             },
           },
           {
-            label: "结束进程",
+            label: tr("runtime.machine.menuStopProc"),
             danger: true,
             dividerBefore: true,
             action: () => {
@@ -436,10 +438,12 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
     <ConfirmDialog
       open={Boolean(confirmKill)}
       danger
-      title={confirmKill?.child ? "结束子进程" : "结束进程"}
+      title={confirmKill?.child ? tr("runtime.tasks.killChildTitle") : tr("runtime.dialog.killProcTitle")}
       items={confirmKill ? [`${confirmKill.proc.name} (PID ${confirmKill.proc.pid})`] : []}
-      consequence={`${confirmKill?.child ? "子进程" : "进程"}会被强制结束，未保存的数据可能丢失，无法撤回。`}
-      confirmLabel="结束进程"
+      consequence={
+        confirmKill?.child ? tr("runtime.tasks.killChildConsequence") : tr("runtime.dialog.killProcConsequence")
+      }
+      confirmLabel={tr("runtime.dialog.killProcTitle")}
       busy={Boolean(confirmKill) && busyKillPid === confirmKill?.proc.pid}
       error={killError}
       onConfirm={() => {
@@ -463,23 +467,23 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
             CPU <strong>{snapshot ? `${Math.round(snapshot.cpu_pct)}%` : "—"}</strong>
           </span>
           <span className="tabular-nums">
-            内存 <strong>{snapshot ? `${Math.round(snapshot.mem_pct)}%` : "—"}</strong>
+            {tr("runtime.common.memory")} <strong>{snapshot ? `${Math.round(snapshot.mem_pct)}%` : "—"}</strong>
           </span>
           <span className="tabular-nums">
-            磁盘 <strong>{snapshot ? `${formatShortRate(snapshot.disk_read_bps + snapshot.disk_write_bps)}/s` : "—"}</strong>
+            {tr("runtime.tasks.diskShort")} <strong>{snapshot ? `${formatShortRate(snapshot.disk_read_bps + snapshot.disk_write_bps)}/s` : "—"}</strong>
           </span>
           <span className="tabular-nums">
-            网络 <strong>{snapshot ? `↓${formatShortRate(snapshot.net_rx_bps)} ↑${formatShortRate(snapshot.net_tx_bps)}` : "—"}</strong>
+            {tr("runtime.tasks.netShort")} <strong>{snapshot ? `↓${formatShortRate(snapshot.net_rx_bps)} ↑${formatShortRate(snapshot.net_tx_bps)}` : "—"}</strong>
           </span>
           <span className="toolbar-spacer" />
           <IconButton
             icon={store.processPaused ? "play" : "pause"}
-            label={store.processPaused ? "恢复实时采样" : "暂停采样"}
+            label={store.processPaused ? tr("runtime.tasks.resumeSampling") : tr("runtime.tasks.pauseSampling")}
             onClick={() => store.setProcessPaused(!store.processPaused)}
           />
           {store.sortMode === "stable" ? (
             <ActionButton size="sm" variant="ghost" onClick={triggerResort}>
-              重排
+              {tr("runtime.tasks.resort")}
             </ActionButton>
           ) : null}
         </div>
@@ -487,8 +491,8 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
           <table className="data-table">
             <thead>
               <tr>
-                <th>进程</th>
-                <th>项目</th>
+                <th>{tr("runtime.common.process")}</th>
+                <th>{tr("runtime.common.project")}</th>
                 <th className="col-num">
                   <button
                     type="button"
@@ -506,10 +510,10 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                     data-active={sort.column === "memory" ? "true" : undefined}
                     onClick={() => chooseSort("memory")}
                   >
-                    内存
+                    {tr("runtime.common.memory")}
                   </button>
                 </th>
-                <th className="col-num">端口</th>
+                <th className="col-num">{tr("runtime.common.port")}</th>
               </tr>
             </thead>
             <tbody>
@@ -523,7 +527,7 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                   </td>
                   <td>
                     {row.category === "unregistered" ? (
-                      <span className="tag-pill" data-tone="danger">未登记</span>
+                      <span className="tag-pill" data-tone="danger">{tr("runtime.common.unregistered")}</span>
                     ) : (
                       <span className="collection-note">{row.projectLabel}</span>
                     )}
@@ -555,12 +559,12 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
             </tbody>
           </table>
           {orderedRows.length === 0 ? (
-            snapshot ? <EmptyState summary="当前筛选下没有活动进程" /> : <SkeletonRows rows={3} />
+            snapshot ? <EmptyState summary={tr("runtime.tasks.emptyActive")} /> : <SkeletonRows rows={3} />
           ) : null}
           {orderedRows.length > 12 ? (
             <div className="table-foot-row">
               <ActionButton size="sm" variant="ghost" onClick={() => setShowAllRows((v) => !v)}>
-                {showAllRows ? "收起" : `显示全部 ${orderedRows.length} 项`}
+                {showAllRows ? tr("runtime.common.collapse") : tr("runtime.tasks.showAllItems", { count: orderedRows.length })}
               </ActionButton>
             </div>
           ) : null}
@@ -573,39 +577,39 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
 
   return (
     <SurfacePanel
-      title="进程"
-      meta={store.processPaused ? "已暂停采样" : undefined}
+      title={tr("runtime.tasks.panelTitle")}
+      meta={store.processPaused ? tr("runtime.tasks.samplingPaused") : undefined}
       actions={
         <>
           <SegmentedPicker
-            ariaLabel="进程归组方式"
+            ariaLabel={tr("runtime.tasks.groupModeAria")}
             value={groupMode}
             onChange={(next) => {
               setGroupMode(next);
               setExpanded(new Set());
             }}
             options={[
-              { value: "project", label: "按项目" },
-              { value: "process", label: "按进程" },
+              { value: "project", label: tr("runtime.tasks.groupByProject") },
+              { value: "process", label: tr("runtime.tasks.groupByProcess") },
             ]}
           />
           <SegmentedPicker
-            ariaLabel="进程排序策略"
+            ariaLabel={tr("runtime.tasks.sortModeAria")}
             value={store.sortMode}
             onChange={store.setSortMode}
             options={[
-              { value: "stable", label: "稳定排序" },
-              { value: "realtime", label: "实时跟随" },
+              { value: "stable", label: tr("runtime.tasks.sortStable") },
+              { value: "realtime", label: tr("runtime.tasks.sortRealtime") },
             ]}
           />
           {store.sortMode === "stable" ? (
             <ActionButton size="sm" variant="ghost" icon="refresh" onClick={triggerResort}>
-              重排
+              {tr("runtime.tasks.resort")}
             </ActionButton>
           ) : null}
           <IconButton
             icon={store.processPaused ? "play" : "pause"}
-            label={store.processPaused ? "继续采样" : "暂停采样"}
+            label={store.processPaused ? tr("runtime.tasks.continueSampling") : tr("runtime.tasks.pauseSampling")}
             onClick={() => store.setProcessPaused(!store.processPaused)}
           />
         </>
@@ -616,22 +620,24 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
 
       <div className="task-head-bar">
         <FilterChipBar<ProcessScope>
-          ariaLabel="进程范围筛选"
+          ariaLabel={tr("runtime.tasks.scopeAria")}
           value={scope}
           onChange={(next) => {
             setScope(next);
             setShowAllRows(false);
           }}
           items={[
-            { value: "dev", label: "开发相关", count: scopeCounts.dev },
-            { value: "app", label: "桌面应用", count: scopeCounts.app },
-            { value: "system", label: "系统进程", count: scopeCounts.system },
-            { value: "all", label: "全部", count: scopeCounts.all },
+            { value: "dev", label: tr("runtime.tasks.scopeDev"), count: scopeCounts.dev },
+            { value: "app", label: tr("runtime.tasks.scopeApp"), count: scopeCounts.app },
+            { value: "system", label: tr("runtime.tasks.scopeSystem"), count: scopeCounts.system },
+            { value: "all", label: tr("runtime.common.all"), count: scopeCounts.all },
           ]}
         />
         <span className="toolbar-spacer" />
         <span className="collection-note tabular-nums">
-          共 {orderedRows.length} {groupMode === "project" ? "组" : "个进程"}
+          {groupMode === "project"
+            ? tr("runtime.tasks.countGroups", { count: orderedRows.length })
+            : tr("runtime.tasks.countProcesses", { count: orderedRows.length })}
         </span>
       </div>
 
@@ -646,10 +652,10 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                   data-active={sort.column === "name" ? "true" : undefined}
                   onClick={() => chooseSort("name")}
                 >
-                  名称
+                  {tr("runtime.tasks.colName")}
                 </button>
               </th>
-              <th>项目 / 归属</th>
+              <th>{tr("runtime.tasks.colProject")}</th>
               <th className="col-num" aria-sort={sort.column === "cpu" ? (sort.descending ? "descending" : "ascending") : "none"}>
                 <button
                   type="button"
@@ -667,10 +673,10 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                   data-active={sort.column === "memory" ? "true" : undefined}
                   onClick={() => chooseSort("memory")}
                 >
-                  内存
+                  {tr("runtime.common.memory")}
                 </button>
               </th>
-              <th className="col-actions">操作</th>
+              <th className="col-actions">{tr("runtime.common.actions")}</th>
             </tr>
           </thead>
           <tbody>
@@ -729,7 +735,7 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                           {row.projectLabel}
                         </ActionButton>
                       ) : row.category === "unregistered" ? (
-                        <span className="tag-pill" data-tone="danger">未登记</span>
+                        <span className="tag-pill" data-tone="danger">{tr("runtime.common.unregistered")}</span>
                       ) : row.category === "docker" ? (
                         <span className="tag-pill" data-tone="accent">Docker</span>
                       ) : (
@@ -750,14 +756,14 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                             })
                           }
                         >
-                          归属
+                          {tr("runtime.tasks.attributeBtn")}
                         </ActionButton>
                         <ActionButton
                           size="sm"
                           variant="ghost"
                           onClick={() => setConfirmKill({ proc: row.first })}
                         >
-                          结束
+                          {tr("runtime.tasks.killBtn")}
                         </ActionButton>
                       </span>
                     </td>
@@ -815,7 +821,7 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
                                     variant="ghost"
                                     onClick={() => setConfirmKill({ proc: child, child: true })}
                                   >
-                                    结束
+                                    {tr("runtime.tasks.killBtn")}
                                   </ActionButton>
                                 </span>
                               </td>
@@ -832,14 +838,17 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
       </div>
 
       {orderedRows.length === 0 ? (
-        snapshot ? <EmptyState summary="当前筛选下没有匹配的进程" /> : <SkeletonRows rows={3} />
+        snapshot ? <EmptyState summary={tr("runtime.tasks.emptyMatched")} /> : <SkeletonRows rows={3} />
       ) : null}
 
       {showAllRows ? (
         <InfiniteSentinel
           hasMore={orderedRows.length > visibleLimit}
           onLoadMore={() => setVisibleLimit((n) => n + 40)}
-          label={`继续加载进程（已显示 ${Math.min(visibleLimit, orderedRows.length)} / ${orderedRows.length}）`}
+          label={tr("runtime.tasks.loadMore", {
+            shown: Math.min(visibleLimit, orderedRows.length),
+            total: orderedRows.length,
+          })}
         />
       ) : null}
 
@@ -853,7 +862,7 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
               setVisibleLimit(40);
             }}
           >
-            {showAllRows ? "只看前 12 组" : `展开浏览全部 ${orderedRows.length} 组`}
+            {showAllRows ? tr("runtime.tasks.showTop12") : tr("runtime.tasks.expandAllGroups", { count: orderedRows.length })}
           </ActionButton>
         </div>
       ) : null}
@@ -861,10 +870,10 @@ export function TaskManager({ embedded = false }: { embedded?: boolean } = {}) {
       {attributionTarget ? (
         <div className="task-attribution-sheet">
           <div className="toolbar-row">
-            <strong>归属规则 · {attributionTarget}</strong>
+            <strong>{tr("runtime.tasks.attributionTitle", { target: attributionTarget })}</strong>
             <span className="toolbar-spacer" />
             <ActionButton size="sm" variant="ghost" onClick={() => setAttributionTarget("")}>
-              收起
+              {tr("runtime.common.collapse")}
             </ActionButton>
           </div>
           <AttributionEditor key={attributionTarget} subject={attributionTarget} kind="process" />

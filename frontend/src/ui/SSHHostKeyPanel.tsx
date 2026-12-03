@@ -1,5 +1,6 @@
 import { Fragment, useState } from "react";
 import type { SSHHostKeyDetail, SSHTestResult } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { AuthCard } from "./AuthCard";
 import { FoldCard } from "./controls";
 import { ActionButton, ConfirmDialog } from "./primitives";
@@ -18,20 +19,24 @@ function serverKeyFile(keyType: string): string {
   return "ed25519";
 }
 
-const COPY: Record<string, { title: string; lead: string }> = {
-  host_key_changed: {
-    title: "主机密钥与 known_hosts 记录不一致",
-    lead: "服务器重装或重新生成主机密钥后，指纹会变化。如果服务器没有被重装过，请不要信任，可能存在中间人。",
-  },
-  host_key_unknown: {
-    title: "这台主机还没有记录在 known_hosts",
-    lead: "首次连接需要先核对服务器指纹。指纹和服务器上查到的一致，再选择信任。",
-  },
-  host_key_revoked: {
-    title: "这把主机密钥已被标记为 @revoked",
-    lead: "known_hosts 里明确吊销了这把密钥，Berth 不会信任它。需要自行确认来源后，手动处理 known_hosts 中的 @revoked 行。",
-  },
-};
+function getHostKeyCopy(kind: string): { title: string; lead: string } {
+  if (kind === "host_key_changed") {
+    return {
+      title: t("common.hostKey.changed.title"),
+      lead: t("common.hostKey.changed.lead"),
+    };
+  }
+  if (kind === "host_key_revoked") {
+    return {
+      title: t("common.hostKey.revoked.title"),
+      lead: t("common.hostKey.revoked.lead"),
+    };
+  }
+  return {
+    title: t("common.hostKey.unknown.title"),
+    lead: t("common.hostKey.unknown.lead"),
+  };
+}
 
 export function SSHHostKeyPanel({
   hostName,
@@ -44,9 +49,10 @@ export function SSHHostKeyPanel({
   busy: boolean;
   onTrust: () => void;
 }) {
+  const { t } = useI18n();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const kind = result.failure ?? "host_key_unknown";
-  const copy = COPY[kind] ?? COPY.host_key_unknown;
+  const copy = getHostKeyCopy(kind);
   const hk = result.host_key;
   const recorded = hk.recorded ?? [];
   const canTrust = kind !== "host_key_revoked" && Boolean(hk.plan_id && hk.plan_digest);
@@ -64,29 +70,29 @@ export function SSHHostKeyPanel({
 
         <div className="hostkey-compare">
           <div className="sunken-groove hostkey-col">
-            <span className="host-form-label">已记录指纹</span>
+            <span className="host-form-label">{t("common.hostKey.recordedHeading")}</span>
             {recorded.length > 0 ? (
               recorded.map((r) => (
                 <Fragment key={`${r.type}:${r.fingerprint}`}>
                   <span className="collection-note">{r.type}</span>
-                  <VerifyCode value={r.fingerprint} label={`${r.type} 指纹`} />
+                  <VerifyCode value={r.fingerprint} label={t("common.hostKey.fingerprintLabel", { type: r.type })} />
                 </Fragment>
               ))
             ) : (
-              <span className="collection-note">known_hosts 里没有这台主机的记录</span>
+              <span className="collection-note">{t("common.hostKey.noRecorded")}</span>
             )}
           </div>
           <div className="sunken-groove hostkey-col">
-            <span className="host-form-label">服务器当前指纹</span>
+            <span className="host-form-label">{t("common.hostKey.currentHeading")}</span>
             <span className="collection-note">{hk.key_type}</span>
-            <VerifyCode value={hk.fingerprint} label="服务器当前指纹" />
+            <VerifyCode value={hk.fingerprint} label={t("common.hostKey.currentHeading")} />
           </div>
         </div>
 
         <div className="sunken-groove hostkey-col">
-          <span className="host-form-label">在服务器上核对</span>
-          <span className="collection-note">登录服务器（用控制台或另一条可信通道），运行下面的命令，输出的指纹要和“当前指纹”完全一致。</span>
-          <VerifyCode value={verifyCmd} label="核对命令" />
+          <span className="host-form-label">{t("common.hostKey.verifyHeading")}</span>
+          <span className="collection-note">{t("common.hostKey.verifyInstruction")}</span>
+          <VerifyCode value={verifyCmd} label={t("common.hostKey.verifyCommand")} />
         </div>
 
         {kind === "host_key_revoked" ? null : (
@@ -96,19 +102,19 @@ export function SSHHostKeyPanel({
                 size="sm"
                 variant="primary"
                 disabled={!canTrust || confirmOpen}
-                title={canTrust ? undefined : "缺少信任凭证，请重新测连"}
+                title={canTrust ? undefined : t("common.hostKey.missingToken")}
                 onClick={() => setConfirmOpen(true)}
               >
-                核对后信任新指纹
+                {t("common.hostKey.trustTrigger")}
               </ActionButton>
             </div>
             <ConfirmDialog
               open={confirmOpen}
               danger
-              title="信任新的主机指纹"
+              title={t("common.hostKey.confirmTitle")}
               items={[`${hk.address} · ${hk.key_type}`, hk.fingerprint]}
-              consequence="将备份 known_hosts，并把这台主机的记录替换为上面的指纹。只有和服务器上核对一致才继续。"
-              confirmLabel="信任并写入 known_hosts"
+              consequence={t("common.hostKey.confirmConsequence")}
+              confirmLabel={t("common.hostKey.confirmAction")}
               busy={busy}
               onCancel={() => setConfirmOpen(false)}
               onConfirm={() => {

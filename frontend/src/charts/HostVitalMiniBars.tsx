@@ -1,4 +1,5 @@
 import type { SSHHostEntry, SSHHostProbe, SSHTestResult } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { StatusBadge, type BadgeTone } from "../ui/primitives";
 import { useTooltip } from "../ui/useTooltip";
 
@@ -36,9 +37,9 @@ export function describeHostLiveState(
   if (probing) {
     return {
       tone: "starting",
-      label: "探测中",
+      label: t("common.host.live.probing"),
       state: "probing",
-      detail: "正在采样 SSH 连通性与系统负载",
+      detail: t("common.host.live.probingDetail"),
     };
   }
 
@@ -48,40 +49,40 @@ export function describeHostLiveState(
     if (testRes.failure === "host_key_unknown") {
       return {
         tone: "warn",
-        label: "待信指纹",
+        label: t("common.host.live.trustHostKey"),
         state: "warn",
-        detail: testRes.detail || "首次连接需确认远端主机公钥指纹",
+        detail: testRes.detail || t("common.host.live.trustHostKeyDetailTest"),
       };
     }
     if (testRes.failure === "host_key_changed" || testRes.failure === "host_key_revoked") {
       return {
         tone: "danger",
-        label: "指纹变更",
+        label: t("common.host.live.keyChanged"),
         state: "danger",
-        detail: testRes.detail || "远端公钥与本机已知记录不一致",
+        detail: testRes.detail || t("common.host.live.keyChangedDetailTest"),
       };
     }
     if (testRes.failure === "auth") {
       return {
         tone: "danger",
-        label: "认证失败",
+        label: t("common.host.live.authFailed"),
         state: "danger",
-        detail: testRes.detail || "SSH 密钥或登录凭据被拒绝",
+        detail: testRes.detail || t("common.host.live.authFailedDetailTest"),
       };
     }
     if (testRes.failure === "config") {
       return {
         tone: "warn",
-        label: "配置有误",
+        label: t("common.host.live.badConfig"),
         state: "warn",
-        detail: testRes.detail || "请检查主机地址或端口配置",
+        detail: testRes.detail || t("common.host.live.badConfigDetail"),
       };
     }
     return {
       tone: "danger",
-      label: "离线",
+      label: t("common.host.live.offline"),
       state: "danger",
-      detail: testRes.detail || "SSH 端口不可达或握手超时",
+      detail: testRes.detail || t("common.host.live.offlineDetailTest"),
     };
   }
 
@@ -90,32 +91,32 @@ export function describeHostLiveState(
       if (probe.failure === "host_key_unknown") {
         return {
           tone: "warn",
-          label: "待信指纹",
+          label: t("common.host.live.trustHostKey"),
           state: "warn",
-          detail: probe.alert || "需核验远端主机指纹",
+          detail: probe.alert || t("common.host.live.trustHostKeyDetailProbe"),
         };
       }
       if (probe.failure === "host_key_changed" || probe.failure === "host_key_revoked") {
         return {
           tone: "danger",
-          label: "指纹变更",
+          label: t("common.host.live.keyChanged"),
           state: "danger",
-          detail: probe.alert || "远端主机指纹已变化",
+          detail: probe.alert || t("common.host.live.keyChangedDetailProbe"),
         };
       }
       if (probe.failure === "auth") {
         return {
           tone: "danger",
-          label: "认证失败",
+          label: t("common.host.live.authFailed"),
           state: "danger",
-          detail: probe.alert || "SSH 认证被拒绝",
+          detail: probe.alert || t("common.host.live.authFailedDetailProbe"),
         };
       }
       return {
         tone: "danger",
-        label: "离线",
+        label: t("common.host.live.offline"),
         state: "danger",
-        detail: probe.alert || "主机离线或网络不可达",
+        detail: probe.alert || t("common.host.live.offlineDetailProbe"),
       };
     }
 
@@ -126,25 +127,27 @@ export function describeHostLiveState(
     if (diskPct >= 95) {
       return {
         tone: "danger",
-        label: `磁盘 ${diskPct}%`,
+        label: t("common.host.live.diskPct", { pct: diskPct }),
         state: "danger",
-        detail: `在线 · 根分区已用 ${diskPct}%`,
+        detail: t("common.host.live.diskCritDetail", { pct: diskPct }),
         latencyMs,
       };
     }
     if (cpuPct >= 90 || memPct >= 90) {
       return {
         tone: "warn",
-        label: cpuPct >= 90 ? `CPU ${cpuPct}%` : `内存 ${memPct}%`,
+        label: cpuPct >= 90 ? `CPU ${cpuPct}%` : t("common.host.live.memPct", { pct: memPct }),
         state: "warn",
-        detail: `在线 · 高负载运行${latencyMs ? ` (${latencyMs}ms)` : ""}`,
+        detail: latencyMs
+          ? t("common.host.live.highLoadDetailLatency", { ms: latencyMs })
+          : t("common.host.live.highLoadDetail"),
         latencyMs,
       };
     }
     if (probe.alert) {
       return {
         tone: "warn",
-        label: latencyMs ? `告警 · ${latencyMs}ms` : "告警",
+        label: latencyMs ? t("common.host.live.alertLatency", { ms: latencyMs }) : t("common.host.live.alert"),
         state: "warn",
         detail: probe.alert,
         latencyMs,
@@ -153,19 +156,21 @@ export function describeHostLiveState(
     if (diskPct >= 85) {
       return {
         tone: "warn",
-        label: latencyMs ? `在线 · ${latencyMs}ms` : "在线",
+        label: latencyMs ? t("common.host.live.onlineLatency", { ms: latencyMs }) : t("common.host.live.online"),
         state: "warn",
-        detail: `磁盘占用偏高 (${diskPct}%)`,
+        detail: t("common.host.live.diskHighDetail", { pct: diskPct }),
         latencyMs,
       };
     }
     return {
       tone: "ok",
-      label: latencyMs ? `在线 · ${latencyMs}ms` : "在线",
+      label: latencyMs ? t("common.host.live.onlineLatency", { ms: latencyMs }) : t("common.host.live.online"),
       state: "online",
       detail: probe.uptime
-        ? `在线 · 运行 ${probe.uptime}${latencyMs ? ` · 探针耗时 ${latencyMs}ms` : ""}`
-        : "SSH 在线且各项指标正常",
+        ? latencyMs
+          ? t("common.host.live.onlineUptimeLatency", { uptime: probe.uptime, ms: latencyMs })
+          : t("common.host.live.onlineUptime", { uptime: probe.uptime })
+        : t("common.host.live.onlineHealthy"),
       latencyMs,
     };
   }
@@ -173,18 +178,18 @@ export function describeHostLiveState(
   if (testRes?.reachable) {
     return {
       tone: "ok",
-      label: latencyMs ? `在线 · ${latencyMs}ms` : "在线",
+      label: latencyMs ? t("common.host.live.onlineLatency", { ms: latencyMs }) : t("common.host.live.online"),
       state: "online",
-      detail: "SSH 握手验证通过",
+      detail: t("common.host.live.handshakeOk"),
       latencyMs,
     };
   }
 
   return {
     tone: "neutral",
-    label: "未探测",
+    label: t("common.host.live.unprobed"),
     state: "idle",
-    detail: "尚未采样主机状态",
+    detail: t("common.host.live.unprobedDetail"),
   };
 }
 
@@ -199,6 +204,7 @@ export function HostStatusPill({
   testRes?: SSHTestResult;
   probing?: boolean;
 }) {
+  useI18n();
   const live = describeHostLiveState(host, probe, testRes, probing);
   const tip = useTooltip<HTMLSpanElement>(live.detail);
   return (
@@ -214,17 +220,18 @@ export function HostStatusPill({
  * 同时直出百分比数字与 3px 语义进度条，无需悬停即可一眼判读负载。
  */
 export function HostVitalMiniBars({ cpu, mem, disk, variant = "inline" }: HostVitalMiniBarsProps) {
+  const { t } = useI18n();
   const clamp = (v: number) => Math.max(0, Math.min(100, Math.round(Number.isFinite(v) ? v : 0)));
   const c = clamp(cpu);
   const m = clamp(mem);
   const d = clamp(disk);
-  const label = `CPU ${c}% · 内存 ${m}% · 磁盘 ${d}%`;
+  const label = t("common.host.vitals.aria", { cpu: c, mem: m, disk: d });
   const tip = useTooltip<HTMLSpanElement>(label);
 
   const items = [
     { key: "cpu", short: "CPU", pct: c, tone: vitalTone(c) },
-    { key: "mem", short: "内存", pct: m, tone: vitalTone(m) },
-    { key: "dsk", short: "磁盘", pct: d, tone: vitalTone(d) },
+    { key: "mem", short: t("common.host.vitals.memShort"), pct: m, tone: vitalTone(m) },
+    { key: "dsk", short: t("common.host.vitals.diskShort"), pct: d, tone: vitalTone(d) },
   ];
 
   return (

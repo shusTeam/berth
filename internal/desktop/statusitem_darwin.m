@@ -105,6 +105,18 @@ static NSAttributedString *berthLine(const char *text, const int *warn, int warn
 	return out;
 }
 
+static void berthPopulateMenu(NSMenu *menu, NSArray<NSString *> *titles) {
+	[menu removeAllItems];
+	for (NSUInteger i = 0; i < titles.count; i++) {
+		NSString *title = titles[i];
+		if (title.length == 0) { [menu addItem:NSMenuItem.separatorItem]; continue; }
+		NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:title action:@selector(menuPicked:) keyEquivalent:@""];
+		entry.target = controller;
+		entry.tag = i;
+		[menu addItem:entry];
+	}
+}
+
 void berthStatusItemCreate(const void *markPNG, int markLength, const char **menuTitles, int menuCount) {
 	NSData *markData = markPNG && markLength > 0 ? [NSData dataWithBytes:markPNG length:markLength] : nil;
 	NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithCapacity:menuCount];
@@ -131,22 +143,28 @@ void berthStatusItemCreate(const void *markPNG, int markLength, const char **men
 		}
 		[button addSubview:controller.view];
 		controller.menu = [[NSMenu alloc] init];
-		for (NSUInteger i = 0; i < titles.count; i++) {
-			NSString *title = titles[i];
-			if (title.length == 0) { [controller.menu addItem:NSMenuItem.separatorItem]; continue; }
-			NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:title action:@selector(menuPicked:) keyEquivalent:@""];
-			entry.target = controller;
-			entry.tag = i;
-			[controller.menu addItem:entry];
-		}
+		berthPopulateMenu(controller.menu, titles);
+	});
+}
+
+void berthStatusItemUpdateMenu(const char **menuTitles, int menuCount) {
+	NSMutableArray<NSString *> *titles = [NSMutableArray arrayWithCapacity:menuCount];
+	for (int i = 0; i < menuCount; i++) {
+		NSString *title = menuTitles[i] ? [NSString stringWithUTF8String:menuTitles[i]] : nil;
+		[titles addObject:title ?: @""];
+	}
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if (!controller || !controller.menu) return;
+		berthPopulateMenu(controller.menu, titles);
 	});
 }
 
 void berthStatusItemUpdate(const char *primary, const char *secondary, int branded, double width, int visible,
-	const int *warnPrimary, int warnPrimaryCount, const int *warnSecondary, int warnSecondaryCount, const char *tooltip) {
+	const int *warnPrimary, int warnPrimaryCount, const int *warnSecondary, int warnSecondaryCount, const char *tooltip, const char *dragHint) {
 	NSAttributedString *first = berthLine(primary, warnPrimary, warnPrimaryCount);
 	NSAttributedString *second = berthLine(secondary, warnSecondary, warnSecondaryCount);
 	NSString *tip = tooltip ? [NSString stringWithUTF8String:tooltip] : @"";
+	NSString *hint = dragHint ? [NSString stringWithUTF8String:dragHint] : @"";
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (!controller) return;
 		BOOL shouldShow = visible != 0;
@@ -162,7 +180,11 @@ void berthStatusItemUpdate(const char *primary, const char *secondary, int brand
 		controller.view.primary.attributedStringValue = first;
 		controller.view.secondary.attributedStringValue = second;
 		controller.view.needsLayout = YES;
-		controller.item.button.toolTip = [tip stringByAppendingString:@"\n按住 Command 拖动可调整位置"];
+		if (hint.length > 0) {
+			controller.item.button.toolTip = [NSString stringWithFormat:@"%@\n%@", tip, hint];
+		} else {
+			controller.item.button.toolTip = tip;
+		}
 		[controller.item.button setAccessibilityValue:tip];
 		if (entering && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
 			[NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {

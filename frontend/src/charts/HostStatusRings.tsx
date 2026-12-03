@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { DiskMountUsage, SSHHostProbe } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { Select } from "../ui/controls";
 import { StatusBadge } from "../ui/primitives";
 
@@ -22,13 +23,13 @@ function ringStrokeColor(pct: number): string {
 }
 
 function describeLoadFluency(loadRatioPct: number): { label: string; tone: "ok" | "warn" | "danger" } {
-  if (loadRatioPct >= 95) return { label: "繁忙", tone: "danger" };
-  if (loadRatioPct >= 85) return { label: "偏高", tone: "warn" };
-  return { label: "运行流畅", tone: "ok" };
+  if (loadRatioPct >= 95) return { label: t("common.host.load.busy"), tone: "danger" };
+  if (loadRatioPct >= 85) return { label: t("common.host.load.high"), tone: "warn" };
+  return { label: t("common.host.load.smooth"), tone: "ok" };
 }
 
 function formatMBorGB(mb?: number): string {
-  if (mb === undefined || mb <= 0) return "未知";
+  if (mb === undefined || mb <= 0) return t("common.unknown");
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
   return `${Math.round(mb)} MB`;
 }
@@ -38,6 +39,7 @@ function formatMBorGB(mb?: number): string {
  * 纯响应式 SVG 圆环，支持多挂载点切换，无后台逐帧重绘定时器。
  */
 export function HostStatusRings({ probe, hostName }: HostStatusRingsProps) {
+  const { t } = useI18n();
   const disks: DiskMountUsage[] = probe.disks ?? [];
   const [selectedMount, setSelectedMount] = useState<string>("/");
 
@@ -67,42 +69,42 @@ export function HostStatusRings({ probe, hostName }: HostStatusRingsProps) {
   const cards = [
     {
       key: "load",
-      title: "系统负载",
+      title: t("common.host.ring.load"),
       pct: loadPct,
       badge: <StatusBadge tone={loadFluency.tone} label={loadFluency.label} />,
       sub1: `1/5/15m: ${(probe.load1 ?? load1).toFixed(2)} / ${(probe.load5 ?? 0).toFixed(2)} / ${(probe.load15 ?? 0).toFixed(2)}`,
-      sub2: `${cores} 逻辑核心基准`,
+      sub2: t("common.host.ring.loadCores", { cores }),
     },
     {
       key: "cpu",
-      title: "CPU 使用率",
+      title: t("common.host.ring.cpu"),
       pct: cpuVal,
       badge: null,
-      sub1: probe.cpu_model || `${cores} 核处理器`,
-      sub2: probe.arch ? `${cores} 核 · ${probe.arch}` : `${cores} 核`,
+      sub1: probe.cpu_model || t("common.host.ring.cpuModelFallback", { cores }),
+      sub2: probe.arch ? t("common.host.ring.cpuSubWithArch", { cores, arch: probe.arch }) : t("common.host.ring.cpuSub", { cores }),
     },
     {
       key: "mem",
-      title: "物理内存",
+      title: t("common.host.ring.mem"),
       pct: memVal,
       badge: null,
       sub1:
         probe.mem_used_mb !== undefined && probe.mem_total_mb
           ? `${formatMBorGB(probe.mem_used_mb)} / ${formatMBorGB(probe.mem_total_mb)}`
-          : "已采样物理内存",
+          : t("common.host.ring.memSampled"),
       sub2:
         probe.swap_total_mb && probe.swap_total_mb > 0
           ? `Swap ${formatMBorGB(probe.swap_used_mb ?? 0)} / ${formatMBorGB(probe.swap_total_mb)}`
-          : "Swap 未启用",
+          : t("common.host.ring.swapDisabled"),
     },
     {
       key: "disk",
-      title: activeDisk ? `磁盘 ${activeDisk.mount}` : "根分区 /",
+      title: activeDisk ? t("common.host.ring.diskMount", { mount: activeDisk.mount }) : t("common.host.ring.rootPartition"),
       pct: diskPct,
       badge:
         disks.length > 1 ? (
           <Select
-            label={`${hostName} 磁盘挂载点`}
+            label={t("common.host.ring.mountSelectAria", { host: hostName })}
             value={activeDisk?.mount ?? "/"}
             onChange={setSelectedMount}
             options={disks.map((d) => ({ value: d.mount, label: d.mount }))}
@@ -111,13 +113,13 @@ export function HostStatusRings({ probe, hostName }: HostStatusRingsProps) {
       sub1:
         diskUsedGB !== undefined && diskTotalGB
           ? `${diskUsedGB.toFixed(1)} GB / ${diskTotalGB.toFixed(1)} GB`
-          : `${Math.round(diskPct)}% 已用`,
-      sub2: diskPct >= 90 ? "空间告警，建议清理" : "文件系统正常",
+          : t("common.host.ring.diskUsedPct", { pct: Math.round(diskPct) }),
+      sub2: diskPct >= 90 ? t("common.host.ring.diskAlert") : t("common.host.ring.diskHealthy"),
     },
   ];
 
   return (
-    <section className="ssh-status-rings-grid" aria-label={`${hostName} 负载、CPU、内存与磁盘四圆环态势`}>
+    <section className="ssh-status-rings-grid" aria-label={t("common.host.ring.gridAria", { host: hostName })}>
       {cards.map((item) => {
         const { intPart, fracPart } = splitPercent(item.pct);
         const dashOffset = circumference * (1 - Math.max(0, Math.min(100, item.pct)) / 100);

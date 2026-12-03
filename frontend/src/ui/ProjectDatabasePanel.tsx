@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../api/client";
 import type { DBOverview, DBTablePreview, DBTableSummary } from "../api/types";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { FoldCard, SearchField } from "./controls";
 import { VirtualList } from "./VirtualList";
@@ -41,6 +42,7 @@ export function ProjectDatabasePanel({
   detached?: boolean;
   hidePopout?: boolean;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [overview, setOverview] = useState<DBOverview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -153,13 +155,15 @@ export function ProjectDatabasePanel({
               <strong>{tbl.name}</strong>
               {tbl.schema ? <span className="slot-role-pill">{tbl.schema}</span> : null}
               <span className="collection-note tabular-nums">
-                {tbl.approx_rows >= 0 ? `≈ ${tbl.approx_rows} 行` : "—"} · {tbl.columns.length} 列
+                {tbl.approx_rows >= 0
+                  ? t("common.db.approxRowsCols", { rows: tbl.approx_rows, cols: tbl.columns.length })
+                  : t("common.db.unknownRowsCols", { cols: tbl.columns.length })}
               </span>
             </>
           ) : null}
           <SegmentedPicker
             size="sm"
-            ariaLabel={`切换 ${tbl.name} 详情视图`}
+            ariaLabel={t("common.db.detailModeAria", { name: tbl.name })}
             value={detailMode}
             onChange={(nextMode) => {
               setDetailMode(nextMode);
@@ -168,15 +172,15 @@ export function ProjectDatabasePanel({
               }
             }}
             options={[
-              { value: "rows", label: "前 50 行数据" },
-              { value: "schema", label: "列结构" },
+              { value: "rows", label: t("common.db.modeRows") },
+              { value: "schema", label: t("common.db.modeSchema") },
             ]}
           />
           <span className="toolbar-spacer" />
           {detailMode === "rows" ? (
             <IconButton
               icon="refresh"
-              label={`刷新 ${tbl.name} 数据预览`}
+              label={t("common.db.refreshPreview", { name: tbl.name })}
               busy={isPreviewLoading}
               onClick={() => void loadTablePreview(tbl)}
             />
@@ -192,7 +196,7 @@ export function ProjectDatabasePanel({
             {isPreviewLoading && !preview ? <SkeletonPanel variant="db-grid" rows={detached ? 6 : 4} /> : null}
             {preview ? (
               preview.rows.length === 0 ? (
-                <EmptyState summary="该表暂无数据行" />
+                <EmptyState summary={t("common.db.noRows")} />
               ) : (
                 <>
                   <div
@@ -232,7 +236,7 @@ export function ProjectDatabasePanel({
                   {preview.truncated ? (
                     <div className="toolbar-row">
                       <span className="collection-note tabular-nums">
-                        已加载 {preview.rows.length} 行（向下滚动自动加载更多）
+                        {t("common.db.loadedMoreHint", { count: preview.rows.length })}
                       </span>
                       <span className="toolbar-spacer" />
                       <ActionButton
@@ -241,7 +245,7 @@ export function ProjectDatabasePanel({
                         busy={isPreviewLoading}
                         onClick={() => void loadTablePreview(tbl, true)}
                       >
-                        加载下 50 行
+                        {t("common.db.loadNext50")}
                       </ActionButton>
                     </div>
                   ) : null}
@@ -254,10 +258,10 @@ export function ProjectDatabasePanel({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>列名</th>
-                  <th>类型</th>
-                  <th className="col-center">约束</th>
-                  <th>默认值</th>
+                  <th>{t("common.db.colName")}</th>
+                  <th>{t("common.db.colType")}</th>
+                  <th className="col-center">{t("common.db.colConstraints")}</th>
+                  <th>{t("common.db.colDefault")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -271,9 +275,9 @@ export function ProjectDatabasePanel({
                     </td>
                     <td className="col-center">
                       {col.primary_key ? (
-                        <TagPill tone="indigo" label="主键" />
+                        <TagPill tone="indigo" label={t("common.db.pk")} />
                       ) : (
-                        <TagPill tone={col.nullable ? "muted" : "neutral"} label={col.nullable ? "可空" : "非空"} />
+                        <TagPill tone={col.nullable ? "muted" : "neutral"} label={col.nullable ? t("common.db.nullable") : t("common.db.notNull")} />
                       )}
                     </td>
                     <td>
@@ -302,8 +306,8 @@ export function ProjectDatabasePanel({
       {overview && !overview.configured ? (
         <EmptyState
           icon="database"
-          summary="未在 .env / .env.local 中发现 DATABASE_URL、DB_* 或 SQLITE_* 数据库配置"
-          actionLabel="刷新"
+          summary={t("common.db.notConfigured")}
+          actionLabel={t("common.refresh")}
           onAction={() => void loadOverview()}
         />
       ) : null}
@@ -313,9 +317,11 @@ export function ProjectDatabasePanel({
           <div className="toolbar-row">
             <StatusBadge tone="info" label={formatDriverLabel(overview.driver)} />
             {overview.target_summary ? <code className="inline-code-pill">{overview.target_summary}</code> : null}
-            {overview.source_file ? <span className="collection-note">来源：{overview.source_file}</span> : null}
+            {overview.source_file ? (
+              <span className="collection-note">{t("common.db.sourceLabel", { file: overview.source_file })}</span>
+            ) : null}
             {!detached ? (
-              <SearchField label="过滤数据表" value={query} onChange={setQuery} placeholder="过滤表名…" />
+              <SearchField label={t("common.db.filterAria")} value={query} onChange={setQuery} placeholder={t("common.db.filterPlaceholder")} />
             ) : null}
             <span className="toolbar-spacer" />
             {!detached && !hidePopout ? (
@@ -329,7 +335,7 @@ export function ProjectDatabasePanel({
                     .catch((cause) => setError(classifyError(cause as Error)))
                 }
               >
-                独立窗口
+                {t("common.db.popoutWindow")}
               </ActionButton>
             ) : null}
             {dbOpeners.length > 0 ? (
@@ -343,22 +349,22 @@ export function ProjectDatabasePanel({
                     .catch((cause) => setError(classifyError(cause as Error)))
                 }
               >
-                外部客户端
+                {t("common.db.externalClient")}
               </ActionButton>
             ) : null}
-            <IconButton icon="refresh" label="刷新数据库结构" busy={loading} onClick={() => void loadOverview()} />
+            <IconButton icon="refresh" label={t("common.db.refreshSchema")} busy={loading} onClick={() => void loadOverview()} />
           </div>
 
           {filteredTables.length === 0 ? (
             <EmptyState
-              summary={overview.tables.length === 0 ? "已连接数据库，当前库内暂无数据表" : "没有匹配的数据表"}
-              actionLabel={query ? "清空过滤" : undefined}
+              summary={overview.tables.length === 0 ? t("common.db.emptyDatabase") : t("common.db.noMatchingTables")}
+              actionLabel={query ? t("common.db.clearFilter") : undefined}
               onAction={query ? () => setQuery("") : undefined}
             />
           ) : detached ? (
             <div className="db-workbench-split">
-              <aside className="db-workbench-sidebar" aria-label="数据表目录">
-                <SearchField label="过滤数据表" value={query} onChange={setQuery} placeholder="过滤表名…" />
+              <aside className="db-workbench-sidebar" aria-label={t("common.db.tableListAria")}>
+                <SearchField label={t("common.db.filterAria")} value={query} onChange={setQuery} placeholder={t("common.db.filterPlaceholder")} />
                 <VirtualList
                   className="db-workbench-list"
                   items={filteredTables}
@@ -381,7 +387,7 @@ export function ProjectDatabasePanel({
                       >
                         <span>{tbl.name}</span>
                         <span className="collection-note tabular-nums">
-                          {tbl.approx_rows >= 0 ? tbl.approx_rows : `${tbl.columns.length}列`}
+                          {tbl.approx_rows >= 0 ? tbl.approx_rows : t("common.db.colsShort", { cols: tbl.columns.length })}
                         </span>
                       </button>
                     );
@@ -392,7 +398,7 @@ export function ProjectDatabasePanel({
                 {activeTable ? (
                   renderTableDetail(activeTable)
                 ) : (
-                  <EmptyState summary="选择左侧数据表查看只读样本与列结构" />
+                  <EmptyState summary={t("common.db.selectTablePrompt")} />
                 )}
               </section>
             </div>
@@ -413,7 +419,9 @@ export function ProjectDatabasePanel({
                     badges={tbl.schema ? <span className="slot-role-pill">{tbl.schema}</span> : null}
                     summaryRight={
                       <span className="collection-note tabular-nums">
-                        {tbl.approx_rows >= 0 ? `≈ ${tbl.approx_rows} 行` : "—"} · {tbl.columns.length} 列
+                        {tbl.approx_rows >= 0
+                          ? t("common.db.approxRowsCols", { rows: tbl.approx_rows, cols: tbl.columns.length })
+                          : t("common.db.unknownRowsCols", { cols: tbl.columns.length })}
                       </span>
                     }
                     onOpenChange={(nextOpen) => {

@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"berth/internal/i18n"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
 
@@ -47,6 +48,8 @@ type Appearance struct {
 	StripRows int `json:"strip_rows"`
 	// StripMono keeps the macOS menu bar text in one colour even over a threshold.
 	StripMono bool `json:"strip_mono"`
+	// Locale selects the UI language: "system" | "zh-CN" | "en-US".
+	Locale string `json:"locale"`
 }
 
 type StripStatus struct {
@@ -58,7 +61,7 @@ type StripStatus struct {
 type windowGeometry struct{ X, Y, Width, Height int }
 
 func defaultAppearance() Appearance {
-	return Appearance{TextSize: 100, Veil: 76, Sidebar: 199, Taskbar: true, TaskbarSide: "tray", StripBars: true, StripRows: 2}
+	return Appearance{TextSize: 100, Veil: 76, Sidebar: 199, Taskbar: true, TaskbarSide: "tray", StripBars: true, StripRows: 2, Locale: i18n.PrefSystem}
 }
 
 var accentColor = regexp.MustCompile("^#[0-9A-Fa-f]{6}$")
@@ -82,6 +85,7 @@ func (s *Service) appearance() Appearance {
 	if prefs.TaskbarSide == "" {
 		prefs.TaskbarSide = "tray"
 	}
+	prefs.Locale = i18n.NormalizePref(prefs.Locale)
 	if err != nil || !validAppearance(prefs) {
 		return defaultAppearance()
 	}
@@ -89,7 +93,10 @@ func (s *Service) appearance() Appearance {
 }
 
 func validAppearance(prefs Appearance) bool {
-	return (prefs.Accent == "" || accentColor.MatchString(prefs.Accent)) &&
+	loc := prefs.Locale
+	validLocale := loc == "" || loc == i18n.PrefSystem || loc == i18n.LocaleZhCN || loc == i18n.LocaleEnUS
+	return validLocale &&
+		(prefs.Accent == "" || accentColor.MatchString(prefs.Accent)) &&
 		(prefs.TextSize == 90 || prefs.TextSize == 100 || prefs.TextSize == 110 || prefs.TextSize == 120) &&
 		prefs.Blur >= 0 && prefs.Blur <= 31 && prefs.Veil >= 35 && prefs.Veil <= 100 &&
 		prefs.Sidebar >= 149 && prefs.Sidebar <= 319 && prefs.Sidebar%2 == 1 &&
@@ -112,19 +119,74 @@ func (s *Service) SaveAppearance(prefs Appearance) (err error) {
 	const flow = "保存窗口外观"
 	ctx, span := s.engine.Telemetry.StartFlow(context.Background(), flow, attribute.Bool("window.pinned", prefs.Pinned), attribute.Int("window.text_size", prefs.TextSize))
 	defer func() { telemetry.EndSpan(span, err) }()
+	prevLocale := i18n.CurrentLocale()
+	prevPref := i18n.CurrentPref()
+	if prefs.Locale == "" {
+		prefs.Locale = s.appearance().Locale
+	} else {
+		prefs.Locale = i18n.NormalizePref(prefs.Locale)
+	}
 	if err := s.writeAppearance(prefs); err != nil {
 		s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "error", nil)
 		return err
 	}
 	next := s.appearance()
+	resolvedLocale := i18n.SetPref(next.Locale)
 	s.applyAppearance(next)
 	s.emitAlways("appearance:changed", next)
-	s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "ok", map[string]string{"pinned": strconv.FormatBool(next.Pinned), "text_size": strconv.Itoa(next.TextSize)})
+	if prevPref != next.Locale || prevLocale != resolvedLocale {
+		s.notifyLocaleChanged()
+	}
+	s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "ok", map[string]string{"pinned": strconv.FormatBool(next.Pinned), "text_size": strconv.Itoa(next.TextSize), "locale": next.Locale})
 	return nil
+}
+
+// SyncLocaleFromAppearance loads persisted locale into internal/i18n.
+func (s *Service) SyncLocaleFromAppearance() string {
+	return i18n.SetPref(s.appearance().Locale)
+}
+
+// SetOnLocaleChange registers a hook invoked whenever UI locale preference changes.
+func (s *Service) SetOnLocaleChange(cb func()) {
+	s.mu.Lock()
+	s.onLocaleChange = cb
+	s.mu.Unlock()
+}
+
+// GetLocale returns both stored preference ("system"|"zh-CN"|"en-US") and effective locale.
+func (s *Service) GetLocale() map[string]string {
+	pref := i18n.NormalizePref(s.appearance().Locale)
+	effective := i18n.SetPref(pref)
+	return map[string]string{
+		"pref":      pref,
+		"effective": effective,
+	}
+}
+
+// SetLocale updates only the locale preference in appearance.json and notifies all windows/menus.
+func (s *Service) SetLocale(pref string) error {
+	next := s.appearance()
+	next.Locale = i18n.NormalizePref(pref)
+	return s.SaveAppearance(next)
+}
+
+func (s *Service) notifyLocaleChanged() {
+	s.refreshLocalizedSurfaces()
+	s.emitAlways("locale:changed", map[string]any{
+		"pref":      i18n.CurrentPref(),
+		"effective": i18n.CurrentLocale(),
+	})
+	s.mu.RLock()
+	cb := s.onLocaleChange
+	s.mu.RUnlock()
+	if cb != nil {
+		cb()
+	}
 }
 
 func (s *Service) writeAppearance(prefs Appearance) error {
 	prefs.Wallpaper = ""
+	prefs.Locale = i18n.NormalizePref(prefs.Locale)
 	if prefs.Taskbar {
 		prefs.StatusBar = false
 	}
