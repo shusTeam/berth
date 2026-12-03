@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../api/client";
 import type { SSHHardeningResult, SSHHostProbe, SSHHostView } from "../api/types";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { Checkbox, SettingRow, TextField } from "../ui/controls";
 import { MorphIcon } from "../ui/MorphIcon";
 import { ActionButton, FeedbackBanner, StatusBadge, TagPill } from "../ui/primitives";
-import { describeHostSecurity } from "./sshFormatting";
+import { describeHostSecurity, splitInlineCode } from "./sshFormatting";
 
 export interface SSHHardeningPanelProps {
   host: SSHHostView;
@@ -15,6 +16,7 @@ export interface SSHHardeningPanelProps {
 }
 
 export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: SSHHardeningPanelProps) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const sec = describeHostSecurity(host, probe);
 
@@ -57,7 +59,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
       await berthApi.saveSSHSudoPassword(host.id, sudoPassword, true);
       setSudoPassword("");
       setSudoSaved(true);
-      store.showToast("已将 sudo 口令安全存入系统钥匙串");
+      store.showToast(t("ssh.harden.sudoSavedToast"));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -71,13 +73,13 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
     if (changePort) {
       const parsed = Number.parseInt(portInput.trim(), 10);
       if (!Number.isFinite(parsed) || parsed < 1024 || parsed > 65535) {
-        setLocalError({ kind: "business", message: "请输入 1024–65535 之间的高位端口号，或点击「随机可用端口」" });
+        setLocalError({ kind: "business", message: t("ssh.harden.errPortRange") });
         return;
       }
       targetPort = parsed;
     }
     if (!disablePassword && targetPort <= 0) {
-      setLocalError({ kind: "business", message: "请至少勾选「关闭密码登录」或「迁移至高位端口」中的一项" });
+      setLocalError({ kind: "business", message: t("ssh.harden.errNeedOption") });
       return;
     }
     setBusy("apply");
@@ -159,7 +161,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
         <div className="toolbar-row">
           {compact ? (
             <ActionButton size="sm" variant="ghost" onClick={() => setExpanded((v) => !v)}>
-              {expanded ? "收起向导" : "一键安全加固"}
+              {expanded ? t("ssh.harden.collapseWizard") : t("ssh.harden.expandWizard")}
             </ActionButton>
           ) : null}
         </div>
@@ -174,9 +176,14 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
           {waitingPort > 0 ? (
             <div className="panel-inset" style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
               <div className="toolbar-row">
-                <StatusBadge tone="info" label={`双端口并存中 · :${host.port} + :${waitingPort}`} />
+                <StatusBadge
+                  tone="info"
+                  label={t("ssh.harden.dualPortBadge", { oldPort: host.port, newPort: waitingPort })}
+                />
                 <span className="collection-note">
-                  请在云厂商控制台（如腾讯云安全组 / 轻量应用服务器防火墙 / 阿里云安全组）添加放行规则：协议 <code>TCP</code>、端口 <code>{waitingPort}</code>。原端口 <code>{host.port}</code> 仍在线，不会失联。
+                  {splitInlineCode(t("ssh.harden.dualPortHint", { port: waitingPort, oldPort: host.port })).map(
+                    (seg, idx) => (seg.code ? <code key={idx}>{seg.text}</code> : seg.text),
+                  )}
                 </span>
               </div>
               <div className="toolbar-row">
@@ -187,7 +194,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                   disabled={busy !== null}
                   onClick={() => void handleFinalize()}
                 >
-                  已放行安全组 · 拨测并完成切换
+                  {t("ssh.harden.finalizeBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -196,30 +203,30 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                   disabled={busy !== null}
                   onClick={() => void handleRevert()}
                 >
-                  一键还原远端配置
+                  {t("ssh.harden.revertRemoteBtn")}
                 </ActionButton>
               </div>
             </div>
           ) : (
             <>
               <SettingRow
-                title="关闭密码登录（仅允许密钥认证）"
+                title={t("ssh.harden.disablePwdTitle")}
                 hint={
                   host.auth_mode === "password"
-                    ? "免改云安全组立即生效：自动生成并部署 Ed25519 托管密钥，独立新连接验通后再写入 00-berth-hardening.conf 禁用密码登录"
-                    : "免改云安全组立即生效：先验通当前密钥，再覆盖 50-cloud-init.conf 关闭 PasswordAuthentication，彻底阻断字典暴破"
+                    ? t("ssh.harden.disablePwdHintPwd")
+                    : t("ssh.harden.disablePwdHintKey")
                 }
               >
                 <Checkbox
                   checked={disablePassword}
                   onChange={setDisablePassword}
-                  label="关闭密码登录仅允许密钥认证"
+                  label={t("ssh.harden.disablePwdLabel")}
                 />
               </SettingRow>
 
               <SettingRow
-                title="同时迁移 SSH 至高位端口（可选）"
-                hint="云服务器需同步在控制台安全组放行新端口；Berth 采用双端口并存过渡，本机实连新端口通过后才关闭原 22 端口，兼容 Ubuntu ssh.socket"
+                title={t("ssh.harden.changePortTitle")}
+                hint={t("ssh.harden.changePortHint")}
               >
                 <div className="toolbar-row">
                   <Checkbox
@@ -228,14 +235,14 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                       setChangePort(next);
                       if (next && !portInput) void suggestPort();
                     }}
-                    label="迁移 SSH 至高位端口"
+                    label={t("ssh.harden.changePortLabel")}
                   />
                   {changePort ? (
                     <>
                       <TextField
                         type="number"
-                        aria-label="目标高位 SSH 端口"
-                        placeholder="如 51822"
+                        aria-label={t("ssh.harden.portAria")}
+                        placeholder={t("ssh.harden.portPlaceholder")}
                         style={{ width: "var(--col-status)" }}
                         value={portInput}
                         onChange={(e) => setPortInput(e.target.value)}
@@ -247,7 +254,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                         disabled={busy !== null}
                         onClick={() => void suggestPort()}
                       >
-                        随机可用端口
+                        {t("ssh.harden.suggestPortBtn")}
                       </ActionButton>
                     </>
                   ) : null}
@@ -256,14 +263,14 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
 
               {host.user !== "root" ? (
                 <SettingRow
-                  title={`非 root 账号 (${host.user}) sudo 口令`}
-                  hint={sudoSaved ? "已存入系统钥匙串，修改 sshd 时经 stdin 免交互注入" : "如远端 sudo 需要口令，可存入系统钥匙串供加固与运维使用（留空表示免密 sudo）"}
+                  title={t("ssh.harden.sudoTitle", { user: host.user })}
+                  hint={sudoSaved ? t("ssh.harden.sudoHintSaved") : t("ssh.harden.sudoHintDefault")}
                 >
                   <div className="toolbar-row">
                     <TextField
                       type="password"
-                      aria-label="远端 sudo 口令"
-                      placeholder="可选 sudo 密码"
+                      aria-label={t("ssh.harden.sudoAria")}
+                      placeholder={t("ssh.harden.sudoPlaceholder")}
                       value={sudoPassword}
                       onChange={(e) => setSudoPassword(e.target.value)}
                     />
@@ -275,7 +282,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                         disabled={busy !== null}
                         onClick={() => void handleSaveSudo()}
                       >
-                        存入钥匙串
+                        {t("ssh.harden.saveSudoBtn")}
                       </ActionButton>
                     ) : null}
                   </div>
@@ -284,7 +291,9 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
 
               <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
                 <span className="collection-note">
-                  执行前自动备份 <code>/etc/ssh/sshd_config.berth-bak</code> 并运行 <code>sshd -t</code> 语法校验，失败自动回滚。
+                  {splitInlineCode(t("ssh.harden.backupNote")).map((seg, idx) =>
+                    seg.code ? <code key={idx}>{seg.text}</code> : seg.text,
+                  )}
                 </span>
                 <div className="toolbar-row">
                   {result?.stage === "completed" ? (
@@ -295,7 +304,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                       disabled={busy !== null}
                       onClick={() => void handleRevert()}
                     >
-                      还原原配置
+                      {t("ssh.harden.revertBtn")}
                     </ActionButton>
                   ) : null}
                   <ActionButton
@@ -305,7 +314,7 @@ export function SSHHardeningPanel({ host, probe, compact = false, onUpdated }: S
                     disabled={busy !== null}
                     onClick={() => void handleApply()}
                   >
-                    开始防锁死加固
+                    {t("ssh.harden.applyBtn")}
                   </ActionButton>
                 </div>
               </div>

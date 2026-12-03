@@ -2,6 +2,7 @@ import { FEEDBACK_MS } from "../ui/designTokens";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { actionApi, berthApi, classifyError, onDesktopEvent, type StructuredUIError } from "../api/client";
 import type { ActionRun, ApprovalRequest, LogLine } from "../api/actions";
+import { t, useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { AnchoredMenu, menuAnchor, type MenuAnchorPoint } from "../ui/AnchoredMenu";
 import { CopyPill } from "../ui/CopyPill";
@@ -23,8 +24,27 @@ import {
   ViewStage,
 } from "../ui/primitives";
 
-const HISTORY_CATEGORIES = ["全部", "清理", "迁移", "同步", "远程", "配置", "回滚"] as const;
+const HISTORY_CATEGORIES = ["all", "cleanup", "relocate", "sync", "remote", "config", "rollback"] as const;
 type HistoryCategory = (typeof HISTORY_CATEGORIES)[number];
+
+function historyCategoryLabel(cat: HistoryCategory): string {
+  switch (cat) {
+    case "all":
+      return t("runtime.activity.catAll");
+    case "cleanup":
+      return t("runtime.activity.catCleanup");
+    case "relocate":
+      return t("runtime.activity.catRelocate");
+    case "sync":
+      return t("runtime.activity.catSync");
+    case "remote":
+      return t("runtime.activity.catRemote");
+    case "config":
+      return t("runtime.activity.catConfig");
+    case "rollback":
+      return t("runtime.activity.catRollback");
+  }
+}
 
 function translateRunStatus(status: ActionRun["status"]): {
   label: string;
@@ -32,34 +52,34 @@ function translateRunStatus(status: ActionRun["status"]): {
 } {
   switch (status) {
     case "running":
-      return { label: "运行中", tone: "starting" };
+      return { label: t("runtime.common.running"), tone: "starting" };
     case "succeeded":
-      return { label: "完成", tone: "ok" };
+      return { label: t("runtime.activity.statusSucceeded"), tone: "ok" };
     case "failed":
-      return { label: "失败", tone: "danger" };
+      return { label: t("runtime.activity.statusFailed"), tone: "danger" };
     case "canceled":
-      return { label: "已取消", tone: "neutral" };
+      return { label: t("runtime.activity.statusCanceled"), tone: "neutral" };
     default:
-      return { label: "已中断", tone: "neutral" };
+      return { label: t("runtime.activity.statusInterrupted"), tone: "neutral" };
   }
 }
 
-function classifyJournalType(op: string): Exclude<HistoryCategory, "全部"> {
-  if (/清理|回收/.test(op)) return "清理";
-  if (/迁移/.test(op)) return "迁移";
-  if (/同步|恢复/.test(op)) return "同步";
-  if (/远程|SSH/.test(op)) return "远程";
-  if (/回滚|撤销/.test(op)) return "回滚";
-  return "配置";
+function classifyJournalType(op: string): Exclude<HistoryCategory, "all"> {
+  if (/清理|回收|clean|recycle/i.test(op)) return "cleanup"; /* i18n-ignore */
+  if (/迁移|relocat|migrat/i.test(op)) return "relocate"; /* i18n-ignore */
+  if (/同步|恢复|sync|restor/i.test(op)) return "sync"; /* i18n-ignore */
+  if (/远程|SSH|remote/i.test(op)) return "remote"; /* i18n-ignore */
+  if (/回滚|撤销|rollback|undo/i.test(op)) return "rollback"; /* i18n-ignore */
+  return "config";
 }
 
 function dayBucketLabel(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "近期";
+  if (Number.isNaN(d.getTime())) return t("runtime.activity.dayRecent");
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) return "今天";
+  if (d.toDateString() === now.toDateString()) return t("runtime.activity.dayToday");
   const yesterday = new Date(now.getTime() - 86400000);
-  if (d.toDateString() === yesterday.toDateString()) return "昨天";
+  if (d.toDateString() === yesterday.toDateString()) return t("runtime.activity.dayYesterday");
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -68,8 +88,9 @@ function dayBucketLabel(iso: string): string {
  * 按天分批加载 Journal 并支持就地逆序回滚，统一管理所有长任务与待确认请求。
  */
 export function ActivityWorkspace({ detached = false }: { detached?: boolean } = {}) {
+  const { t: tr, locale } = useI18n();
   const store = useBerthStore();
-  const [historyFilter, setHistoryFilter] = useState<HistoryCategory>("全部");
+  const [historyFilter, setHistoryFilter] = useState<HistoryCategory>("all");
   const [historySearch, setHistorySearch] = useState("");
   const [visibleDays, setVisibleDays] = useState(3);
   const [visibleRuns, setVisibleRuns] = useState(30);
@@ -94,8 +115,8 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
   const filteredJournals = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
     return journals.filter((j) => {
-      const t = classifyJournalType(j.operation);
-      if (historyFilter !== "全部" && t !== historyFilter) return false;
+      const cat = classifyJournalType(j.operation);
+      if (historyFilter !== "all" && cat !== historyFilter) return false;
       if (q && !`${j.operation} ${j.operation_id}`.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -110,7 +131,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
       map.set(day, list);
     }
     return [...map.entries()];
-  }, [filteredJournals]);
+  }, [filteredJournals, locale]);
 
   const remainingCount = useMemo(
     () => groupedByDay.slice(visibleDays).reduce((acc, [, list]) => acc + list.length, 0),
@@ -126,9 +147,9 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
       store.showToast(
         approved
           ? sessionMinutes > 0
-            ? "已批准并开启 30 分钟会话免审"
-            : "已批准执行"
-          : "已拒绝该请求",
+            ? tr("runtime.activity.toastApprovedSession")
+            : tr("runtime.activity.toastApproved")
+          : tr("runtime.activity.toastRejected"),
       );
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -143,7 +164,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
     try {
       await actionApi.cancel(runId);
       await store.refreshActivityData();
-      store.showToast("已请求取消任务");
+      store.showToast(tr("runtime.activity.toastCancelRequested"));
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -162,7 +183,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
       rolledBack = true;
       setConfirmUndoId(null);
       await Promise.all([store.refreshSync(true), store.refreshActivityData()]);
-      store.showToast("已按预写式 Journal 逆序回滚");
+      store.showToast(tr("runtime.activity.toastRolledBack"));
     } catch (err) {
       const failure = classifyError(err as Error);
       if (rolledBack) setLocalError(failure);
@@ -181,13 +202,16 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
           {detached ? (
             <SegmentedPicker
               size="sm"
-              ariaLabel="活动视图"
+              ariaLabel={tr("runtime.activity.viewAria")}
               value={store.activityTab}
               onChange={store.setActivityTab}
               options={[
-                { value: "running", label: runningRunsCount > 0 ? `运行中 (${runningRunsCount})` : "运行中" },
-                { value: "history", label: "历史与回滚" },
-                { value: "agent", label: "Agent 活动" },
+                {
+                  value: "running",
+                  label: runningRunsCount > 0 ? tr("runtime.activity.tabRunningCount", { count: runningRunsCount }) : tr("runtime.common.running"),
+                },
+                { value: "history", label: tr("runtime.activity.tabHistory") },
+                { value: "agent", label: tr("runtime.activity.tabAgent") },
               ]}
             />
           ) : null}
@@ -200,11 +224,11 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
               icon="external"
               onClick={() =>
                 void berthApi
-                  .openToolWindow("activity", "/?view=activity", "Berth 活动", 681, 621, true)
+                  .openToolWindow("activity", "/?view=activity", tr("runtime.activity.windowTitle"), 681, 621, true)
                   .catch((e) => setLocalError(classifyError(e as Error)))
               }
             >
-              独立活动窗口
+              {tr("runtime.activity.popoutBtn")}
             </ActionButton>
           </div>
         ) : null}
@@ -215,13 +239,13 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
       {store.activityTab === "running" ? (
         <>
           {store.approvals.length > 0 ? (
-            <SurfacePanel title={`等你确认 · ${store.approvals.length}`} flush>
+            <SurfacePanel title={tr("runtime.activity.approvalsPanel", { count: store.approvals.length })} flush>
               {store.approvals.map((ap) => (
                 <SettingRow
                   key={ap.id}
-                  title={`${ap.who} 请求在 ${ap.host_id} 执行`}
+                  title={tr("runtime.activity.approvalRowTitle", { who: ap.who, host: ap.host_id })}
                   description={
-                    <Tooltip label={ap.reason ? `${ap.command} · 原因：${ap.reason}` : ap.command}>
+                    <Tooltip label={ap.reason ? tr("runtime.activity.approvalReasonTip", { command: ap.command, reason: ap.reason }) : ap.command}>
                       <span>{ap.command}</span>
                     </Tooltip>
                   }
@@ -232,16 +256,16 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                     busy={busyKey === `ap:${ap.id}`}
                     onClick={() => void handleApproval(ap, true, 0)}
                   >
-                    批准
+                    {tr("runtime.activity.approveBtn")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
                     variant="secondary"
-                    title={`在接下来 30 分钟内免审允许 ${ap.who} 在 ${ap.host_id} 执行同类受控命令`}
+                    title={tr("runtime.activity.approveSessionTip", { who: ap.who, host: ap.host_id })}
                     busy={busyKey === `ap:${ap.id}`}
                     onClick={() => void handleApproval(ap, true, 30)}
                   >
-                    本会话批准 30 分钟
+                    {tr("runtime.activity.approveSessionBtn")}
                   </ActionButton>
                   <ActionButton
                     size="sm"
@@ -249,16 +273,16 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                     busy={busyKey === `ap:${ap.id}`}
                     onClick={() => void handleApproval(ap, false, 0)}
                   >
-                    拒绝
+                    {tr("runtime.activity.rejectBtn")}
                   </ActionButton>
                 </SettingRow>
               ))}
             </SurfacePanel>
           ) : null}
 
-          <SurfacePanel title="运行中任务">
+          <SurfacePanel title={tr("runtime.activity.runningPanel")}>
             {runningRuns.length === 0 ? (
-              <EmptyState summary="当前没有运行中的任务" />
+              <EmptyState summary={tr("runtime.activity.emptyRunning")} />
             ) : (
               <div className="workspace-stack">
                 {runningRuns.map((run) => (
@@ -267,9 +291,9 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                       <Tooltip
                         label={
                           run.steps && run.steps.length > 0
-                            ? `${run.title} · 步骤：${run.steps.map((s) => s.title).join(" → ")}`
+                            ? tr("runtime.activity.runStepsTip", { title: run.title, steps: run.steps.map((s) => s.title).join(" → ") })
                             : run.stage
-                              ? `${run.title} · 当前阶段：${run.stage}`
+                              ? tr("runtime.activity.runStageTip", { title: run.title, stage: run.stage })
                               : run.title.length > 28
                                 ? run.title
                                 : undefined
@@ -286,7 +310,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                           void actionApi.show(run.run_id).catch((e) => setLocalError(classifyError(e as Error)))
                         }
                       >
-                        查看输出
+                        {tr("runtime.activity.viewOutput")}
                       </ActionButton>
                       <ActionButton
                         size="sm"
@@ -294,10 +318,10 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                         busy={busyKey === `cancel:${run.run_id}`}
                         onClick={() => void handleCancelRun(run.run_id)}
                       >
-                        取消
+                        {tr("runtime.common.cancel")}
                       </ActionButton>
                     </div>
-                    <StageProgressBar total={100} done={run.progress_pct ?? 15} label={run.stage ?? "正在执行"} />
+                    <StageProgressBar total={100} done={run.progress_pct ?? 15} label={run.stage ?? tr("runtime.activity.executing")} />
                   </div>
                 ))}
               </div>
@@ -311,7 +335,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
           <div className="desktop-toolbar">
             <div className="desktop-toolbar-lead">
               <FilterChipBar<HistoryCategory>
-                ariaLabel="筛选历史类型"
+                ariaLabel={tr("runtime.activity.historyFilterAria")}
                 value={historyFilter}
                 onChange={(v) => {
                   setHistoryFilter(v);
@@ -319,18 +343,23 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                 }}
                 items={HISTORY_CATEGORIES.map((cat) => ({
                   value: cat,
-                  label: cat,
-                  count: cat === "全部" ? journals.length : categoryCounts.get(cat) ?? 0,
+                  label: historyCategoryLabel(cat),
+                  count: cat === "all" ? journals.length : categoryCounts.get(cat) ?? 0,
                 }))}
               />
             </div>
             <div className="desktop-toolbar-actions">
-              <SearchField label="搜索历史记录" value={historySearch} onChange={setHistorySearch} placeholder="搜索操作记录…" />
+              <SearchField
+                label={tr("runtime.activity.historySearchLabel")}
+                value={historySearch}
+                onChange={setHistorySearch}
+                placeholder={tr("runtime.activity.historySearchPlaceholder")}
+              />
             </div>
           </div>
 
           {groupedByDay.slice(0, visibleDays).map(([day, list]) => (
-            <SurfacePanel key={day} title={`${day} · ${list.length} 条`} flush>
+            <SurfacePanel key={day} title={tr("runtime.activity.dayPanelTitle", { day, count: list.length })} flush>
               {list.map((j) => {
                 const canUndo = j.status === "committed" && j.steps.length > 0;
                 return (
@@ -343,36 +372,36 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                       }
                       description={
                         <span className="toolbar-row">
-                          <span><RelativeTime iso={j.started_at} />{` · ${j.steps.length} 步`}</span>
+                          <span><RelativeTime iso={j.started_at} />{tr("runtime.activity.stepCount", { count: j.steps.length })}</span>
                           {j.trace_id ? (
                             <CopyPill
                               label={`trace:${j.trace_id.slice(0, 8)}`}
                               value={j.trace_id}
-                              title={`点击复制完整 Trace ID：${j.trace_id}`}
+                              title={tr("runtime.activity.copyTraceTip", { id: j.trace_id })}
                             />
                           ) : (
                             <CopyPill
                               label={j.operation_id.slice(0, 8)}
                               value={j.operation_id}
-                              title={`点击复制完整 Journal ID：${j.operation_id}`}
+                              title={tr("runtime.activity.copyJournalTip", { id: j.operation_id })}
                             />
                           )}
                         </span>
                       }
                     >
-                      <span className="slot-role-pill">{classifyJournalType(j.operation)}</span>
+                      <span className="slot-role-pill">{historyCategoryLabel(classifyJournalType(j.operation))}</span>
                       {canUndo ? (
                         <span className="row-hover-actions">
                           <ActionButton
                             size="sm"
                             variant="ghost"
-                            title={`按预写式 Journal 逆序撤销全部 ${j.steps.length} 个步骤`}
+                            title={tr("runtime.activity.undoTip", { count: j.steps.length })}
                             onClick={() => {
                               setUndoError(null);
                               setConfirmUndoId(j.operation_id);
                             }}
                           >
-                            撤销
+                            {tr("runtime.activity.undoBtn")}
                           </ActionButton>
                         </span>
                       ) : (
@@ -382,13 +411,13 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                           disabled
                           disabledReason={
                             j.status === "rolled_back"
-                              ? "该操作已按预写式 Journal 逆序回滚，无需重复撤销"
+                              ? tr("runtime.activity.undoReasonDone")
                               : j.steps.length === 0
-                                ? "该操作未记录可逆系统变更步骤，不支持自动回滚"
-                                : `当前 Journal 状态为 ${j.status}（非已提交状态），无法执行回滚`
+                                ? tr("runtime.activity.undoReasonNoSteps")
+                                : tr("runtime.activity.undoReasonStatus", { status: j.status })
                           }
                         >
-                          {j.status === "rolled_back" ? "已回滚" : "不可撤销"}
+                          {j.status === "rolled_back" ? tr("runtime.activity.rolledBackBtn") : tr("runtime.activity.notUndoableBtn")}
                         </ActionButton>
                       )}
                     </SettingRow>
@@ -401,29 +430,29 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
           {remainingCount > 0 ? (
             <div className="toolbar-row" style={{ justifyContent: "center" }}>
               <ActionButton size="sm" variant="ghost" onClick={() => setVisibleDays((d) => d + 3)}>
-                加载更早的 {remainingCount} 条
+                {tr("runtime.activity.loadEarlier", { count: remainingCount })}
               </ActionButton>
             </div>
           ) : null}
 
-          {groupedByDay.length === 0 ? <EmptyState summary="暂无匹配的历史与 Journal 记录" /> : null}
+          {groupedByDay.length === 0 ? <EmptyState summary={tr("runtime.activity.emptyHistory")} /> : null}
         </>
       ) : null}
 
       {store.activityTab === "agent" ? (
-        <SurfacePanel title="近期项目动作与 Agent 调用记录" flush>
+        <SurfacePanel title={tr("runtime.activity.agentPanelTitle")} flush>
           {store.runs.length === 0 ? (
-            <EmptyState summary="暂无项目动作与 Agent IPC 运行记录" />
+            <EmptyState summary={tr("runtime.activity.emptyRuns")} />
           ) : (
             <>
               <table className="data-table">
               <thead>
                 <tr>
-                  <th>任务</th>
-                  <th>来源</th>
-                  <th>时间</th>
-                  <th className="col-center">状态</th>
-                  <th className="col-actions">操作</th>
+                  <th>{tr("runtime.activity.colTask")}</th>
+                  <th>{tr("runtime.ports.colSource")}</th>
+                  <th>{tr("runtime.activity.colTime")}</th>
+                  <th className="col-center">{tr("runtime.common.status")}</th>
+                  <th className="col-actions">{tr("runtime.common.actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -442,7 +471,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                           <Tooltip
                             label={
                               run.steps && run.steps.length > 0
-                                ? `${run.title} · 步骤：${run.steps.map((s) => s.title).join(" → ")}`
+                                ? tr("runtime.activity.runStepsTip", { title: run.title, steps: run.steps.map((s) => s.title).join(" → ") })
                                 : run.error
                                   ? `${run.title} · ${run.error}`
                                   : run.title.length > 24
@@ -455,7 +484,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                           <CopyPill
                             label={run.run_id.slice(0, 8)}
                             value={run.run_id}
-                            title={`点击复制完整任务 ID：${run.run_id}`}
+                            title={tr("runtime.activity.copyRunIdTip", { id: run.run_id })}
                           />
                         </span>
                       </td>
@@ -473,7 +502,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                           tooltip={
                             run.error ||
                             (run.compact_error && run.compact_error[0]) ||
-                            (run.stage ? `阶段：${run.stage}` : undefined)
+                            (run.stage ? tr("runtime.activity.stageTip", { stage: run.stage }) : undefined)
                           }
                         />
                       </td>
@@ -486,7 +515,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
                               void actionApi.show(run.run_id).catch((e) => setLocalError(classifyError(e as Error)))
                             }
                           >
-                            查看记录
+                            {tr("runtime.activity.viewRecord")}
                           </ActionButton>
                         </span>
                       </td>
@@ -498,7 +527,10 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
             <InfiniteSentinel
               hasMore={store.runs.length > visibleRuns}
               onLoadMore={() => setVisibleRuns((n) => n + 30)}
-              label={`加载更多运行记录（已显示 ${Math.min(visibleRuns, store.runs.length)} / ${store.runs.length}）`}
+              label={tr("runtime.activity.loadMoreRuns", {
+                shown: Math.min(visibleRuns, store.runs.length),
+                total: store.runs.length,
+              })}
             />
             </>
           )}
@@ -508,27 +540,27 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
       {runMenu ? (
         <AnchoredMenu
           anchor={runMenu.anchor}
-          label={`任务 ${runMenu.run.title} 操作`}
+          label={tr("runtime.activity.runMenuLabel", { title: runMenu.run.title })}
           onClose={() => setRunMenu(null)}
           items={[
             {
-              label: "查看输出",
+              label: tr("runtime.activity.viewOutput"),
               action: () =>
                 void actionApi.show(runMenu.run.run_id).catch((e) => setLocalError(classifyError(e as Error))),
             },
             {
-              label: "复制任务 ID",
+              label: tr("runtime.activity.copyRunIdMenu"),
               action: () => {
                 void navigator.clipboard
                   .writeText(runMenu.run.run_id)
-                  .then(() => store.showToast("已复制任务 ID"))
+                  .then(() => store.showToast(tr("runtime.activity.toastCopiedRunId")))
                   .catch(() => undefined);
               },
             },
             ...(runMenu.run.status === "running"
               ? [
                   {
-                    label: "取消任务",
+                    label: tr("runtime.activity.cancelRunBtn"),
                     danger: true,
                     dividerBefore: true,
                     action: () => void handleCancelRun(runMenu.run.run_id),
@@ -542,10 +574,10 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
       <ConfirmDialog
         open={Boolean(confirmUndoId)}
         danger
-        title="按 Journal 回滚"
+        title={tr("runtime.activity.rollbackDialogTitle")}
         items={confirmUndoId ? [confirmUndoId] : []}
-        consequence="将按预写式 Journal 逆序撤销这次操作的每一步。"
-        confirmLabel="逆序回滚"
+        consequence={tr("runtime.activity.rollbackConsequence")}
+        confirmLabel={tr("runtime.activity.rollbackConfirm")}
         busy={Boolean(confirmUndoId) && busyKey === `undo:${confirmUndoId}`}
         error={undoError}
         onConfirm={() => {
@@ -566,6 +598,7 @@ export function ActivityWorkspace({ detached = false }: { detached?: boolean } =
  * 左侧按「等你确认 / 运行中 / 最近」分栏，右侧展示审批、步骤进度、实时推送日志与发版精简报错续跑。
  */
 export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
+  const { t: tr } = useI18n();
   const [runs, setRuns] = useState<ActionRun[]>([]);
   const [approvals, setApprovals] = useState<ApprovalRequest[]>([]);
   const [selectedId, setSelectedId] = useState(initialRun ? `run:${initialRun}` : "");
@@ -632,8 +665,8 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
   return (
     <main className="activity-window">
       <CompactWindowBar
-        title={isPopout && activeRun ? activeRun.title : "活动"}
-        tag={isPopout ? <span className="collection-note">独立窗口</span> : undefined}
+        title={isPopout && activeRun ? activeRun.title : tr("runtime.activity.barTitle")}
+        tag={isPopout ? <span className="collection-note">{tr("runtime.activity.detachedTag")}</span> : undefined}
         dockBackTarget={{
           workspace: "activity",
           entity_type: activeRun ? "run" : "",
@@ -646,10 +679,10 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
           <RunDetailPane run={activeRun} isPopout onError={setError} />
         ) : (
           <div className="activity-split-shell">
-          <aside className="activity-split-list" aria-label="活动列表">
+          <aside className="activity-split-list" aria-label={tr("runtime.activity.listAria")}>
             {approvals.length > 0 ? (
               <>
-                <div className="activity-split-group">等你确认 {approvals.length}</div>
+                <div className="activity-split-group">{tr("runtime.activity.groupPending", { count: approvals.length })}</div>
                 {approvals.map((a) => (
                   <Tooltip
                     key={a.id}
@@ -673,7 +706,7 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
 
             {runs.some((r) => r.status === "running") ? (
               <>
-                <div className="activity-split-group">运行中 {runs.filter((r) => r.status === "running").length}</div>
+                <div className="activity-split-group">{tr("runtime.activity.groupRunning", { count: runs.filter((r) => r.status === "running").length })}</div>
                 {runs
                   .filter((r) => r.status === "running")
                   .map((r) => (
@@ -704,7 +737,7 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
               </>
             ) : null}
 
-            <div className="activity-split-group">最近 {runs.filter((r) => r.status !== "running").length}</div>
+            <div className="activity-split-group">{tr("runtime.activity.groupRecent", { count: runs.filter((r) => r.status !== "running").length })}</div>
             {runs
               .filter((r) => r.status !== "running")
               .map((r) => {
@@ -714,7 +747,7 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
                     key={r.run_id}
                     label={
                       r.steps && r.steps.length > 0
-                        ? `${r.title}（${st.label}）· ${r.steps.map((s) => s.title).join(" → ")}`
+                        ? `${r.title} (${st.label}) · ${r.steps.map((s) => s.title).join(" → ")}`
                         : r.error
                           ? `${r.title} · ${r.error}`
                           : r.title
@@ -740,20 +773,20 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
             {activeApproval ? (
               <div className="workspace-stack">
                 <div className="toolbar-row">
-                  <strong>Agent 请求在生产主机执行命令</strong>
+                  <strong>{tr("runtime.activity.prodApprovalHeading")}</strong>
                   <StatusBadge
                     tone="danger"
                     label={
                       activeApproval.env_tag === "prod"
-                        ? "生产"
+                        ? tr("runtime.activity.envProd")
                         : activeApproval.env_tag === "staging"
-                          ? "测试"
-                          : "开发"
+                          ? tr("runtime.activity.envStaging")
+                          : tr("runtime.activity.envDev")
                     }
                   />
                 </div>
                 <div className="collection-note">
-                  来源：{activeApproval.who} · 目标：{activeApproval.host_id}
+                  {tr("runtime.activity.approvalMeta", { who: activeApproval.who, host: activeApproval.host_id })}
                   {activeApproval.reason ? ` · ${activeApproval.reason}` : ""}
                 </div>
                 <pre className="log-terminal">$ {activeApproval.command}</pre>
@@ -763,29 +796,29 @@ export function AgentActivityWindow({ initialRun }: { initialRun: string }) {
                     busy={busyId === `ag:${activeApproval.id}`}
                     onClick={() => void resolveInWindow(activeApproval.id, true, 0)}
                   >
-                    批准执行
+                    {tr("runtime.activity.approveExecBtn")}
                   </ActionButton>
                   <ActionButton
                     variant="secondary"
-                    title={`在接下来 30 分钟内免审允许 ${activeApproval.who} 在 ${activeApproval.host_id} 执行同类受控命令`}
+                    title={tr("runtime.activity.approveSessionTip", { who: activeApproval.who, host: activeApproval.host_id })}
                     busy={busyId === `ag:${activeApproval.id}`}
                     onClick={() => void resolveInWindow(activeApproval.id, true, 30)}
                   >
-                    本会话批准 30 分钟
+                    {tr("runtime.activity.approveSessionBtn")}
                   </ActionButton>
                   <ActionButton
                     variant="ghost"
                     busy={busyId === `ag:${activeApproval.id}`}
                     onClick={() => void resolveInWindow(activeApproval.id, false, 0)}
                   >
-                    拒绝
+                    {tr("runtime.activity.rejectBtn")}
                   </ActionButton>
                 </div>
               </div>
             ) : activeRun ? (
               <RunDetailPane key={activeRun.run_id} run={activeRun} isPopout={false} onError={setError} />
             ) : (
-              <EmptyState summary="左侧选择任一任务或待确认请求查看详情" />
+              <EmptyState summary={tr("runtime.activity.selectPrompt")} />
             )}
           </section>
         </div>
@@ -804,6 +837,7 @@ function RunDetailPane({
   isPopout: boolean;
   onError: (err: StructuredUIError | null) => void;
 }) {
+  const { t: tr } = useI18n();
   const [lines, setLines] = useState<LogLine[]>([]);
   const [query, setQuery] = useState("");
   const [follow, setFollow] = useState(true);
@@ -866,7 +900,7 @@ function RunDetailPane({
         <CopyPill
           label={run.run_id.slice(0, 8)}
           value={run.run_id}
-          title={`点击复制完整任务 ID：${run.run_id}`}
+          title={tr("runtime.activity.copyRunIdTip", { id: run.run_id })}
         />
         <span className="toolbar-spacer" />
         {run.status === "running" ? (
@@ -883,20 +917,20 @@ function RunDetailPane({
                 .finally(() => setBusyAction(null));
             }}
           >
-            取消任务
+            {tr("runtime.activity.cancelRunBtn")}
           </ActionButton>
         ) : null}
         {run.undoable && run.journal_id ? (
           <ActionButton
             size="sm"
             variant="ghost"
-            title="按关联的预写式 Journal 逆序回滚本次任务"
+            title={tr("runtime.activity.rollbackRunTip")}
             onClick={() => {
               setUndoError(null);
               setUndoConfirmOpen(true);
             }}
           >
-            回滚
+            {tr("runtime.activity.rollbackBtn")}
           </ActionButton>
         ) : run.journal_id ? (
           <ActionButton
@@ -905,11 +939,11 @@ function RunDetailPane({
             disabled
             disabledReason={
               run.status === "running"
-                ? "任务仍在运行中，完成后方可按 Journal 回滚"
-                : "关联的 Journal 记录已回滚或不包含可逆步骤"
+                ? tr("runtime.activity.rollbackRunRunning")
+                : tr("runtime.activity.rollbackRunUnavailable")
             }
           >
-            回滚
+            {tr("runtime.activity.rollbackBtn")}
           </ActionButton>
         ) : null}
         {!isPopout ? (
@@ -921,7 +955,7 @@ function RunDetailPane({
               void actionApi.show(run.run_id).catch((e) => onError(classifyError(e as Error)));
             }}
           >
-            弹出为独立窗口
+            {tr("runtime.activity.popoutRunBtn")}
           </ActionButton>
         ) : null}
       </div>
@@ -929,10 +963,10 @@ function RunDetailPane({
       <ConfirmDialog
         open={undoConfirmOpen && Boolean(run.undoable && run.journal_id)}
         danger
-        title="回滚本次任务"
+        title={tr("runtime.activity.rollbackRunDialogTitle")}
         items={run.journal_id ? [run.journal_id] : []}
-        consequence="将按预写式 Journal 逆序撤销本次任务的每一步。"
-        confirmLabel="逆序回滚"
+        consequence={tr("runtime.activity.rollbackRunConsequence")}
+        confirmLabel={tr("runtime.activity.rollbackConfirm")}
         busy={busyAction === "rollback"}
         error={undoError}
         onConfirm={() => {
@@ -975,7 +1009,7 @@ function RunDetailPane({
               </Tooltip>
               <span className="collection-note tabular-nums">
                 {step.status === "skipped"
-                  ? "沿用上次通过"
+                  ? tr("runtime.activity.stepSkipped")
                   : step.duration_ms
                     ? `${(step.duration_ms / 1000).toFixed(1)}s`
                     : step.status}
@@ -988,7 +1022,7 @@ function RunDetailPane({
       {run.compact_error && run.compact_error.length > 0 ? (
         <div className="sunken-groove">
           <div className="groove-row">
-            <strong>报错摘要</strong>
+            <strong>{tr("runtime.activity.errorSummary")}</strong>
             <ActionButton
               size="sm"
               variant="ghost"
@@ -1003,7 +1037,7 @@ function RunDetailPane({
                   .catch((e) => onError(classifyError(e as Error)));
               }}
             >
-              {copiedError ? "已复制" : "复制精简报错"}
+              {copiedError ? tr("runtime.activity.copiedBtn") : tr("runtime.activity.copyErrorBtn")}
             </ActionButton>
           </div>
           <pre className="log-terminal">{run.compact_error.join("\n")}</pre>
@@ -1011,14 +1045,19 @@ function RunDetailPane({
       ) : null}
 
       <div className="toolbar-row">
-        <SearchField label="筛选输出" value={query} onChange={setQuery} placeholder="筛选日志关键词…" />
-        <Switch label="自动跟随底部" checked={follow} onChange={setFollow} />
+        <SearchField
+          label={tr("runtime.activity.filterLogsLabel")}
+          value={query}
+          onChange={setQuery}
+          placeholder={tr("runtime.activity.filterLogsPlaceholder")}
+        />
+        <Switch label={tr("runtime.activity.followLogs")} checked={follow} onChange={setFollow} />
       </div>
 
       <pre ref={outputRef} className="log-terminal activity-output" tabIndex={0}>
         {filtered.length > 0
           ? filtered.map((l) => (l.stream === "stderr" ? `[stderr] ${l.text}` : l.text)).join("\n")
-          : run.error || "等待实时日志推送…"}
+          : run.error || tr("runtime.activity.waitingLogs")}
       </pre>
     </div>
   );

@@ -1,12 +1,17 @@
 bin/
 dist/
+dist-verify/
 coverage/
 frontend/node_modules/
 frontend/dist/
 cmd/berth-gui/assets/dist/*
 !cmd/berth-gui/assets/dist/keep.txt
 cmd/berth-gui/assets/appicon.ico
+cmd/berth-gui/assets/versioninfo.json
+cmd/berth-gui/assets/berth.com.gz
+cmd/berth-gui/assets/berth.com.sha256
 cmd/berth-gui/berth_windows_*.syso
+build/darwin/icons.icns
 *.exe
 *.com
 *.test

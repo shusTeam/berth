@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { detectClientPlatform } from "../api/client";
+import { useI18n } from "../i18n";
 import type { HostsSubTab, ProjectsSubTab, RightPaneEntityType } from "../state/BerthStore";
 import { IconTile } from "./controls";
 import { MOTION_MS } from "./designTokens";
@@ -328,6 +329,7 @@ export function RightWorkbenchPane({
   onResetWidth?: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const isOpen = mode !== "closed" && Boolean(target);
   const { mounted, stage } = usePresence(isOpen, MOTION_MS.normal);
   const [expanded, setExpanded] = useState(false);
@@ -528,19 +530,19 @@ export function RightWorkbenchPane({
       data-accordion-closed={!isOpen && accordionClosed && syncPhase === "idle" ? "true" : undefined}
       style={paneStyle}
       inert={!isOpen || undefined}
-      aria-label={`具体操作区：${shown.target.title}`}
+      aria-label={t("common.pane.aria", { title: shown.target.title })}
     >
       {shown.mode === "docked" && onResizeWidth && syncPhase === "idle" ? (
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label="调整右侧操作面板宽度"
+          aria-label={t("common.pane.resizerAria")}
           aria-valuemin={effectiveMin}
           aria-valuemax={effectiveMax}
           aria-valuenow={effectiveNow}
           tabIndex={0}
           className="wb-pane-resizer"
-          title="拖拽调整面板宽度（双击恢复默认宽度）"
+          title={t("common.pane.resizerTitle")}
           onPointerDown={handleResizerPointerDown}
           onLostPointerCapture={stopResizing}
           onDoubleClick={() => onResetWidth?.()}
@@ -568,22 +570,22 @@ export function RightWorkbenchPane({
             {shown.onPopout ? (
               <IconButton
                 icon="external"
-                label={`在独立窗口打开 · ${shown.target.title}`}
-                shortcut="移出分栏"
+                label={t("common.pane.popoutLabel", { title: shown.target.title })}
+                shortcut={t("common.pane.popoutShortcut")}
                 tooltipPlacement="bottom"
                 onClick={() => shown.onPopout?.(shown.target)}
               />
             ) : null}
             <IconButton
               icon={shown.fullscreen ? "pane-restore" : "pane-expand"}
-              label={shown.fullscreen ? "还原分栏" : "最大化分栏"}
+              label={shown.fullscreen ? t("common.pane.restoreSplit") : t("common.pane.maximizeSplit")}
               shortcut={modShiftM}
               tooltipPlacement="bottom"
               onClick={onToggleFullscreen}
             />
             <IconButton
               icon="close"
-              label="关闭右侧操作面板"
+              label={t("common.pane.close")}
               shortcut={modBackslash}
               tooltipPlacement="bottom"
               onClick={onClosePane}

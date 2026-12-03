@@ -4,6 +4,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { berthApi, classifyError, onDesktopEvent } from "../api/client";
 import type { SSHTerminalSession } from "../api/types";
+import { t, useI18n, type MessageKey } from "../i18n";
 import { ActionButton, StatusBadge } from "./primitives";
 import { closePersistentPaneSession, persistentPaneSessions } from "./sshSessionRegistry";
 
@@ -21,6 +22,11 @@ export interface SSHTerminalProps {
 }
 
 type TerminalStatus = "connecting" | "connected" | "reconnecting" | "exited" | "error";
+
+type TerminalNote =
+  | { kind: "none" }
+  | { kind: "raw"; text: string }
+  | { kind: "key"; key: MessageKey; params?: Record<string, string | number> };
 
 const RECONNECT_BACKOFF_MS = [1000, 2000, 5000, 10000];
 
@@ -121,19 +127,21 @@ export function SSHTerminal({
   const retryStepRef = useRef(0);
   const retryTimerRef = useRef<number>(0);
 
+  const { t: tr } = useI18n();
   const effectiveKey = sessionKey || `default:${hostId}:${containerName || "shell"}`;
   const [status, setStatus] = useState<TerminalStatus>("connecting");
-  const [statusNote, setStatusNote] = useState("");
-  const [sessionLabel, setSessionLabel] = useState(
-    containerName ? `${hostName || hostId} · 容器 ${containerName}` : hostName || hostId,
-  );
+  const [statusNote, setStatusNote] = useState<TerminalNote>({ kind: "none" });
+  const [sessionMeta, setSessionMeta] = useState({
+    baseTitle: hostName || hostId,
+    container: containerName || "",
+  });
   const [reconnectTick, setReconnectTick] = useState(0);
 
   useEffect(() => {
     const container = viewportRef.current;
     if (!hostId || !container) {
       setStatus("error");
-      setStatusNote("缺少主机标识");
+      setStatusNote({ kind: "key", key: "common.sshTerm.missingHostId" });
       return;
     }
 
@@ -144,8 +152,8 @@ export function SSHTerminal({
     const pendingExit = new Map<string, string | undefined>();
 
     setStatus("connecting");
-    setStatusNote("");
-    setSessionLabel(containerName ? `${hostName || hostId} · 容器 ${containerName}` : hostName || hostId);
+    setStatusNote({ kind: "none" });
+    setSessionMeta({ baseTitle: hostName || hostId, container: containerName || "" });
 
     const { theme, fontFamily } = readTerminalAppearance();
     const term = new Terminal({
@@ -217,16 +225,17 @@ export function SSHTerminal({
       if (disposed || manualClosedRef.current) return;
       if (retryStepRef.current >= RECONNECT_BACKOFF_MS.length) {
         setStatus("exited");
-        setStatusNote(`连接中断：${errMsg}`);
+        setStatusNote({ kind: "key", key: "common.sshTerm.connLost", params: { error: errMsg } });
         return;
       }
       const delay = RECONNECT_BACKOFF_MS[retryStepRef.current];
+      const sec = Math.round(delay / 1000);
       retryStepRef.current += 1;
       setStatus("reconnecting");
-      setStatusNote(`网络闪断，${Math.round(delay / 1000)}s 后自动重连（第 ${retryStepRef.current} 次）…`);
-      term.write(`\r\n[网络闪断：${errMsg}，${Math.round(delay / 1000)}s 后自动恢复会话…]\r\n`);
+      setStatusNote({ kind: "key", key: "common.sshTerm.reconnectingNote", params: { sec, attempt: retryStepRef.current } });
+      term.write(`\r\n${t("common.sshTerm.reconnectingTerm", { error: errMsg, sec })}\r\n`);
       retryTimerRef.current = window.setTimeout(() => {
-        if (!disposed) setReconnectTick((t) => t + 1);
+        if (!disposed) setReconnectTick((tick) => tick + 1);
       }, delay);
     };
 
@@ -240,8 +249,8 @@ export function SSHTerminal({
         return;
       }
       setStatus("exited");
-      setStatusNote("会话已结束");
-      term.write("\r\n[会话已结束]\r\n");
+      setStatusNote({ kind: "key", key: "common.sshTerm.sessionEnded" });
+      term.write(`\r\n${t("common.sshTerm.sessionEndedTerm")}\r\n`);
     };
 
     const offExit = onDesktopEvent<{ session_id: string; error?: string }>("ssh-term:exit", (payload) => {
@@ -292,11 +301,9 @@ export function SSHTerminal({
       persistentPaneSessions.set(effectiveKey, session.session_id);
       onSessionChange?.(session.session_id);
       const baseTitle = session.host_label || hostName || hostId;
-      setSessionLabel(
-        session.container || containerName ? `${baseTitle} · 容器 ${session.container || containerName}` : baseTitle,
-      );
+      setSessionMeta({ baseTitle, container: session.container || containerName || "" });
       setStatus("connected");
-      setStatusNote(replay ? "已恢复常驻会话缓冲" : "");
+      setStatusNote(replay ? { kind: "key", key: "common.sshTerm.bufferRestored" } : { kind: "none" });
 
       if (replay) {
         term.write(replay);
@@ -346,7 +353,7 @@ export function SSHTerminal({
       if (disposed) return;
       const parsed = classifyError(err instanceof Error ? err : String(err));
       setStatus("error");
-      setStatusNote(parsed.message);
+      setStatusNote({ kind: "raw", text: parsed.message });
     });
 
     return () => {
@@ -376,8 +383,14 @@ export function SSHTerminal({
       void berthApi.closeSSHTerminal(sid).catch(() => undefined);
     }
     setStatus("exited");
-    setStatusNote("已主动断开会话");
+    setStatusNote({ kind: "key", key: "common.sshTerm.disconnectedByUser" });
   };
+
+  const sessionLabel = sessionMeta.container
+    ? tr("common.sshTerm.hostContainer", { host: sessionMeta.baseTitle, container: sessionMeta.container })
+    : sessionMeta.baseTitle;
+  const statusNoteText =
+    statusNote.kind === "none" ? "" : statusNote.kind === "raw" ? statusNote.text : tr(statusNote.key, statusNote.params);
 
   const badgeTone =
     status === "connected"
@@ -389,43 +402,43 @@ export function SSHTerminal({
           : "danger";
   const badgeLabel =
     status === "connected"
-      ? "常驻在线"
+      ? tr("common.sshTerm.status.connected")
       : status === "reconnecting"
-        ? "自动重连中"
+        ? tr("common.sshTerm.status.reconnecting")
         : status === "connecting"
-          ? "连接中…"
+          ? tr("common.sshTerm.status.connecting")
           : status === "exited"
-            ? "已结束"
-            : "连接失败";
+            ? tr("common.sshTerm.status.exited")
+            : tr("common.sshTerm.status.error");
 
   return (
     <section
       className={detached ? "ssh-terminal-shell ssh-terminal-shell-detached" : "ssh-terminal-shell"}
-      aria-label={`SSH 交互终端 · ${sessionLabel}`}
+      aria-label={tr("common.sshTerm.aria", { label: sessionLabel })}
     >
       <div className="ssh-terminal-toolbar">
         <StatusBadge tone={badgeTone} label={badgeLabel} />
         <span className="collection-note">{sessionLabel}</span>
-        {statusNote ? <span className="collection-note">{statusNote}</span> : null}
+        {statusNoteText ? <span className="collection-note">{statusNoteText}</span> : null}
         <span className="toolbar-spacer" />
         <ActionButton
           size="sm"
           variant="ghost"
           onClick={() => {
             retryStepRef.current = 0;
-            setReconnectTick((t) => t + 1);
+            setReconnectTick((tick) => tick + 1);
           }}
         >
-          {status === "connected" ? "刷新终端" : "立即重连"}
+          {status === "connected" ? tr("common.sshTerm.refresh") : tr("common.sshTerm.reconnectNow")}
         </ActionButton>
         {status === "connected" ? (
           <ActionButton size="sm" variant="ghost" onClick={handleTerminateSession}>
-            断开会话
+            {tr("common.sshTerm.disconnect")}
           </ActionButton>
         ) : null}
         {!detached && onPopout ? (
           <ActionButton size="sm" variant="secondary" onClick={onPopout}>
-            弹出独立窗口
+            {tr("common.sshTerm.popout")}
           </ActionButton>
         ) : null}
       </div>

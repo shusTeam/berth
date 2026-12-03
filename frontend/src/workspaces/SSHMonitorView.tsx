@@ -3,6 +3,7 @@ import { berthApi, classifyError } from "../api/client";
 import type { SSHHostProbe, SSHHostView } from "../api/types";
 import { HostTrendSparkline } from "../charts/HostTrendSparkline";
 import { HostStatusPill, describeHostLiveState } from "../charts/HostVitalMiniBars";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { DistroBadge } from "../ui/DistroBadge";
 import { SearchField } from "../ui/controls";
@@ -23,6 +24,7 @@ import {
 } from "./sshFormatting";
 
 export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = store.sshHosts ?? [];
   const [query, setQuery] = useState("");
@@ -104,7 +106,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
           if (snap) store.updateSSHProbe(snap);
         }),
       );
-      store.showToast(`已完成 ${hosts.length} 台主机实时采样`);
+      store.showToast(t("ssh.monitor.probedAllToast", { count: hosts.length }));
     } finally {
       setProbingAll(false);
     }
@@ -113,8 +115,8 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
   if (hosts.length === 0) {
     return (
       <EmptyState
-        summary="尚未登记远程主机，添加主机后即可查看免装 Agent 实时趋势监控墙"
-        actionLabel={detached ? undefined : "前往主机库添加"}
+        summary={t("ssh.monitor.emptySummary")}
+        actionLabel={detached ? undefined : t("ssh.common.goToVaultAdd")}
         onAction={detached ? undefined : () => store.setHostsTab("vault")}
       />
     );
@@ -127,18 +129,18 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
           <SearchField
             value={query}
             onChange={setQuery}
-            label="筛选监控主机"
-            placeholder="搜索主机名、IP、分组或发行版…"
+            label={t("ssh.monitor.searchAria")}
+            placeholder={t("ssh.monitor.searchPlaceholder")}
           />
           <FilterChipBar<"all" | "prod" | "staging" | "dev" | "alert">
-            ariaLabel="环境筛选"
+            ariaLabel={t("ssh.monitor.envFilterAria")}
             value={envFilter}
             items={[
-              { value: "all", label: "全部", count: hosts.length },
-              { value: "prod", label: "生产" },
-              { value: "staging", label: "测试" },
-              { value: "dev", label: "开发" },
-              { value: "alert", label: "有告警" },
+              { value: "all", label: t("ssh.env.all"), count: hosts.length },
+              { value: "prod", label: t("ssh.env.prod") },
+              { value: "staging", label: t("ssh.env.staging") },
+              { value: "dev", label: t("ssh.env.dev") },
+              { value: "alert", label: t("ssh.env.alert") },
             ]}
             onChange={setEnvFilter}
           />
@@ -146,17 +148,17 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
         <div className="desktop-toolbar-actions">
           <IconButton
             icon="refresh"
-            label="立即采样全部主机"
+            label={t("ssh.monitor.probeAllBtn")}
             spinning={probingAll}
             onClick={() => void probeAll()}
           />
           <SegmentedPicker
             size="sm"
-            ariaLabel="监控墙视图"
+            ariaLabel={t("ssh.monitor.viewAria")}
             value={displayMode}
             options={[
-              { value: "charts", label: "趋势宫格" },
-              { value: "table", label: "紧凑表格" },
+              { value: "charts", label: t("ssh.monitor.viewCharts") },
+              { value: "table", label: t("ssh.monitor.viewTable") },
             ]}
             onChange={setDisplayMode}
           />
@@ -166,7 +168,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
               variant="ghost"
               onClick={() => void berthApi.openSSHMonitorWindow().catch((e) => store.setError(classifyError(e)))}
             >
-              独立窗口
+              {t("ssh.common.standaloneWindow")}
             </ActionButton>
           ) : null}
         </div>
@@ -174,8 +176,8 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
 
       {filtered.length === 0 ? (
         <EmptyState
-          summary="当前筛选条件下没有匹配的远程主机"
-          actionLabel="重置筛选"
+          summary={t("ssh.monitor.noMatch")}
+          actionLabel={t("ssh.monitor.resetFilter")}
           onAction={() => {
             setQuery("");
             setEnvFilter("all");
@@ -221,7 +223,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                         </strong>
                         <TagPill
                           tone={h.env_tag === "prod" ? "indigo" : "neutral"}
-                          label={h.env_tag === "prod" ? "生产" : h.env_tag === "staging" ? "测试" : "开发"}
+                          label={h.env_tag === "prod" ? t("ssh.env.prod") : h.env_tag === "staging" ? t("ssh.env.staging") : t("ssh.env.dev")}
                         />
                       </div>
                       <div
@@ -252,14 +254,14 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                           label={`${h.name} CPU`}
                         />
                         <span className="collection-note tabular-nums">
-                          {p.cpu_cores ? `${p.cpu_cores} 核` : "处理器"}
-                          {p.load_avg ? ` · 负载 ${p.load_avg}` : ""}
+                          {p.cpu_cores ? t("ssh.monitor.cpuCores", { count: p.cpu_cores }) : t("ssh.monitor.cpuLabel")}
+                          {p.load_avg ? t("ssh.monitor.loadSuffix", { load: p.load_avg }) : ""}
                         </span>
                       </div>
 
                       <div className="ssh-monitor-metric">
                         <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
-                          <span className="collection-note">内存</span>
+                          <span className="collection-note">{t("ssh.monitor.memTitle")}</span>
                           <strong className="tabular-nums">{Math.round(p.mem_pct)}%</strong>
                         </div>
                         <HostTrendSparkline
@@ -267,7 +269,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                           field="mem_pct"
                           fallbackValue={p.mem_pct}
                           tone="teal"
-                          label={`${h.name} 内存`}
+                          label={t("ssh.monitor.memChartLabel", { name: h.name })}
                         />
                         <span className="collection-note tabular-nums">{formatMemSummary(p)}</span>
                       </div>
@@ -279,7 +281,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                         return (
                           <MeterRow
                             key={d.mount}
-                            label={`分区 ${d.mount}`}
+                            label={t("ssh.monitor.diskMount", { mount: d.mount })}
                             pct={diskPct}
                             valueText={
                               d.used_gb !== undefined && d.total_gb
@@ -295,7 +297,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                     <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
                       <span className="collection-note tabular-nums">
                         ↓ {formatNetRate(p.net_rx_bps)} · ↑ {formatNetRate(p.net_tx_bps)}
-                        {uptimeZh ? ` · 已运行 ${uptimeZh}` : ""}
+                        {uptimeZh ? t("ssh.monitor.uptimePrefix", { uptime: uptimeZh }) : ""}
                       </span>
                       <div className="toolbar-row" onClick={(e) => e.stopPropagation()}>
                         <ActionButton
@@ -304,7 +306,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                           busy={probingId === h.id}
                           onClick={() => void probeOne(h)}
                         >
-                          刷新
+                          {t("ssh.common.refresh")}
                         </ActionButton>
                         {!detached ? (
                           <ActionButton
@@ -312,7 +314,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                             variant="ghost"
                             onClick={() => focusHostInRightPane(h.id)}
                           >
-                            详情
+                            {t("ssh.common.details")}
                           </ActionButton>
                         ) : null}
                         <ActionButton
@@ -326,7 +328,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                             }
                           }}
                         >
-                          工作台
+                          {t("ssh.common.workbench")}
                         </ActionButton>
                       </div>
                     </div>
@@ -334,7 +336,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                 ) : (
                   <div className="panel-inset" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <span className="collection-note">
-                      {p?.alert || "尚未建立采样会话，点击右侧按钮通过常驻连接池读取实时指标"}
+                      {p?.alert || t("ssh.monitor.unprobedHint")}
                     </span>
                     <div className="toolbar-row" onClick={(e) => e.stopPropagation()}>
                       {!detached ? (
@@ -343,7 +345,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                           variant="ghost"
                           onClick={() => focusHostInRightPane(h.id)}
                         >
-                          详情
+                          {t("ssh.common.details")}
                         </ActionButton>
                       ) : null}
                       <ActionButton
@@ -352,7 +354,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                         busy={probingId === h.id}
                         onClick={() => void probeOne(h)}
                       >
-                        立即探测
+                        {t("ssh.common.probeNow")}
                       </ActionButton>
                     </div>
                   </div>
@@ -362,21 +364,21 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
           })}
         </div>
       ) : (
-        <SurfacePanel title="远程主机实时指标总表" flush>
+        <SurfacePanel title={t("ssh.monitor.tableTitle")} flush>
           <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>主机</th>
-                  <th>系统</th>
-                  <th style={{ textAlign: "center" }}>状态</th>
-                  <th style={{ textAlign: "right" }}>延迟</th>
+                  <th>{t("ssh.monitor.colHost")}</th>
+                  <th>{t("ssh.monitor.colOs")}</th>
+                  <th style={{ textAlign: "center" }}>{t("ssh.common.colStatus")}</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.monitor.colLatency")}</th>
                   <th style={{ textAlign: "right" }}>CPU</th>
-                  <th style={{ textAlign: "right" }}>内存</th>
-                  <th style={{ textAlign: "right" }}>根分区</th>
-                  <th style={{ textAlign: "right" }}>实时网速</th>
-                  <th>运行时长</th>
-                  <th style={{ textAlign: "right" }}>操作</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.monitor.memTitle")}</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.monitor.colRootDisk")}</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.monitor.colNetRate")}</th>
+                  <th>{t("ssh.monitor.colUptime")}</th>
+                  <th style={{ textAlign: "right" }}>{t("ssh.common.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -423,7 +425,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                             busy={probingId === h.id}
                             onClick={() => void probeOne(h)}
                           >
-                            采样
+                            {t("ssh.monitor.sampleBtn")}
                           </ActionButton>
                           {!detached ? (
                             <ActionButton
@@ -431,7 +433,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                               variant="ghost"
                               onClick={() => focusHostInRightPane(h.id)}
                             >
-                              详情
+                              {t("ssh.common.details")}
                             </ActionButton>
                           ) : null}
                           <ActionButton
@@ -445,7 +447,7 @@ export function SSHMonitorView({ detached = false }: { detached?: boolean } = {}
                               }
                             }}
                           >
-                            工作台
+                            {t("ssh.common.workbench")}
                           </ActionButton>
                         </div>
                       </td>

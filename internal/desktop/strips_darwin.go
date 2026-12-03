@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"berth/internal/i18n"
 	"berth/internal/monitor"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -34,13 +35,30 @@ var statusItem struct {
 }
 
 var statusMenu = []struct {
-	title string
-	run   func(*Service)
+	key string
+	run func(*Service)
 }{
-	{"打开 Berth", func(s *Service) { s.ShowMainWindow() }},
-	{"设备监视设置", func(s *Service) { s.ShowMainWindowTarget("settings:statusbar") }},
+	{"statusbar.open", func(s *Service) { s.ShowMainWindow() }},
+	{"statusbar.check_update", func(s *Service) { s.OpenUpdaterAndCheck() }},
+	{"statusbar.settings", func(s *Service) { s.ShowMainWindowTarget("settings:statusbar") }},
 	{"", nil},
-	{"退出 Berth", func(s *Service) { s.RequestQuit() }},
+	{"statusbar.quit", func(s *Service) { s.RequestQuit() }},
+}
+
+func buildStatusMenuCTitles() ([]*C.char, func()) {
+	titles := make([]*C.char, len(statusMenu))
+	for index, entry := range statusMenu {
+		label := ""
+		if entry.key != "" {
+			label = i18n.T(entry.key)
+		}
+		titles[index] = C.CString(label)
+	}
+	return titles, func() {
+		for _, title := range titles {
+			C.free(unsafe.Pointer(title))
+		}
+	}
 }
 
 func (s *Service) startMonitorStrips() {
@@ -48,18 +66,13 @@ func (s *Service) startMonitorStrips() {
 	statusItem.service = s
 	statusItem.mu.Unlock()
 	mark := RenderTemplateTrayIconPNG()
-	titles := make([]*C.char, len(statusMenu))
-	for index, entry := range statusMenu {
-		titles[index] = C.CString(entry.title)
-	}
+	titles, freeTitles := buildStatusMenuCTitles()
+	defer freeTitles()
 	var markPtr unsafe.Pointer
 	if len(mark) > 0 {
 		markPtr = unsafe.Pointer(&mark[0])
 	}
 	C.berthStatusItemCreate(markPtr, C.int(len(mark)), &titles[0], C.int(len(titles)))
-	for _, title := range titles {
-		C.free(unsafe.Pointer(title))
-	}
 	s.engine.Sampler.OnMonitorChange(func(monitor.Snapshot) { s.drawStatusItem() })
 	s.engine.Sampler.SetTrayUpdater(func(string, string, string, bool) { s.drawStatusItem() })
 	demand := s.engine.Sampler.Demand()
@@ -71,6 +84,19 @@ func (s *Service) startMonitorStrips() {
 func (s *Service) closeMonitorStrips()      {}
 func (s *Service) applyStrips(Appearance)   { s.drawStatusItem() }
 func (s *Service) StripStatus() StripStatus { return StripStatus{} }
+func (s *Service) refreshLocalizedSurfaces() {
+	statusItem.mu.Lock()
+	hasSvc := statusItem.service != nil
+	statusItem.shown = ""
+	statusItem.mu.Unlock()
+	if !hasSvc {
+		return
+	}
+	titles, freeTitles := buildStatusMenuCTitles()
+	defer freeTitles()
+	C.berthStatusItemUpdateMenu(&titles[0], C.int(len(titles)))
+	s.drawStatusItem()
+}
 
 func textWidth(text string) float64 {
 	raw := C.CString(text)
@@ -182,10 +208,12 @@ func (s *Service) drawStatusItem() {
 			tooltip = second
 		}
 	}
-	cFirst, cSecond, cTip := C.CString(first), C.CString(second), C.CString(tooltip)
+	dragHint := i18n.T("statusbar.drag_hint")
+	cFirst, cSecond, cTip, cHint := C.CString(first), C.CString(second), C.CString(tooltip), C.CString(dragHint)
 	defer C.free(unsafe.Pointer(cFirst))
 	defer C.free(unsafe.Pointer(cSecond))
 	defer C.free(unsafe.Pointer(cTip))
+	defer C.free(unsafe.Pointer(cHint))
 	flag := func(v bool) C.int {
 		if v {
 			return 1
@@ -193,7 +221,7 @@ func (s *Service) drawStatusItem() {
 		return 0
 	}
 	C.berthStatusItemUpdate(cFirst, cSecond, flag(branded), C.double(width), flag(visible),
-		ptr(warnFirst), C.int(len(warnFirst)/2), ptr(warnSecond), C.int(len(warnSecond)/2), cTip)
+		ptr(warnFirst), C.int(len(warnFirst)/2), ptr(warnSecond), C.int(len(warnSecond)/2), cTip, cHint)
 }
 
 //export berthStatusItemClicked

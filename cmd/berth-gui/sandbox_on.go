@@ -8,6 +8,8 @@ import (
 	"berth/internal/sandboxcore"
 )
 
+const isSandboxBuild = true
+
 func sandboxSetup() error { return sandbox.SetupDaemon() }
 
 func engineOptions() (core.EngineOptions, error) { return sandboxcore.EngineOptions() }

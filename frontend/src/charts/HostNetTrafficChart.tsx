@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { ProbeTrendPoint, SSHHostProbe } from "../api/types";
+import { useI18n } from "../i18n";
 import { formatNetRate, formatRemoteBytes } from "../workspaces/sshFormatting";
 
 export interface HostNetTrafficChartProps {
@@ -12,6 +13,7 @@ export interface HostNetTrafficChartProps {
  * 支持悬停读取时间点速率，并显示网卡累计总收发字节。
  */
 export function HostNetTrafficChart({ probe, hostName }: HostNetTrafficChartProps) {
+  const { t } = useI18n();
   const gradId = useId().replace(/:/g, "");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -65,21 +67,21 @@ export function HostNetTrafficChart({ probe, hostName }: HostNetTrafficChartProp
     <div className="workspace-stack" style={{ gap: "var(--space-2)" }}>
       <div className="toolbar-row" style={{ justifyContent: "space-between" }}>
         <div className="toolbar-row">
-          <strong>实时网络吞吐</strong>
+          <strong>{t("common.chart.netThroughput")}</strong>
           <span className="collection-note tabular-nums">
-            ↓ 入站 {formatNetRate(rx.pts[activeIdx]?.v ?? probe.net_rx_bps)} · ↑ 出站{" "}
-            {formatNetRate(tx.pts[activeIdx]?.v ?? probe.net_tx_bps)}
+            {t("common.chart.netInbound", { rate: formatNetRate(rx.pts[activeIdx]?.v ?? probe.net_rx_bps) })} ·{" "}
+            {t("common.chart.netOutbound", { rate: formatNetRate(tx.pts[activeIdx]?.v ?? probe.net_tx_bps) })}
           </span>
         </div>
         <span className="collection-note tabular-nums">
-          累计收 {probe.net_rx_total_bytes ? formatRemoteBytes(probe.net_rx_total_bytes) : "—"} · 累计发{" "}
-          {probe.net_tx_total_bytes ? formatRemoteBytes(probe.net_tx_total_bytes) : "—"}
+          {t("common.chart.netTotalRx", { total: probe.net_rx_total_bytes ? formatRemoteBytes(probe.net_rx_total_bytes) : "—" })} ·{" "}
+          {t("common.chart.netTotalTx", { total: probe.net_tx_total_bytes ? formatRemoteBytes(probe.net_tx_total_bytes) : "—" })}
         </span>
       </div>
 
       <div
         className="ssh-net-chart-box"
-        aria-label={`${hostName} 网络实时速率`}
+        aria-label={t("common.chart.netAria", { host: hostName })}
         onMouseLeave={() => setHoverIdx(null)}
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../../api/client";
 import type { SSHExecResult, SSHHostView, SSHRemoteSiteItem, SSHSitesOverview } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useBerthStore } from "../../state/BerthStore";
 import { CopyPill } from "../../ui/CopyPill";
 import { Checkbox, InlineCollapse, Select, TextAreaField, TextField } from "../../ui/controls";
@@ -14,6 +15,7 @@ import {
 } from "../../ui/primitives";
 
 export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [overview, setOverview] = useState<SSHSitesOverview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -69,7 +71,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
       setLastResult(res);
       setCreateOpen(false);
       setDomain("");
-      store.showToast(`站点反代 ${domain.trim()} 已生效`);
+      store.showToast(t("ssh.sites.createdToast", { domain: domain.trim() }));
       await loadSites();
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -105,7 +107,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
       );
       setLastResult(res);
       setEditingSite(null);
-      store.showToast("网关语法校验通过并已平滑重载（旧版已备份 .berth-bak）");
+      store.showToast(t("ssh.sites.savedToast"));
       await loadSites();
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -122,74 +124,74 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
       <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
 
       <div className="toolbar-row">
-        <strong>域名反代、静态站与 SSL 证书</strong>
+        <strong>{t("ssh.sites.heading")}</strong>
         {gateways.length > 0 ? (
-          <span className="slot-role-pill">已装网关：{gateways.join(" / ")}</span>
+          <span className="slot-role-pill">{t("ssh.sites.installedGateways", { gateways: gateways.join(" / ") })}</span>
         ) : overview ? (
-          <span className="collection-note">纯净裸机（新建反代时可一键安装 Caddy 自动签发 HTTPS）</span>
+          <span className="collection-note">{t("ssh.sites.bareHostHint")}</span>
         ) : null}
         <span className="toolbar-spacer" />
         <ActionButton size="sm" variant="ghost" busy={loading} onClick={() => void loadSites()}>
-          刷新站点
+          {t("ssh.sites.refreshBtn")}
         </ActionButton>
         <ActionButton size="sm" variant="primary" onClick={() => setCreateOpen((v) => !v)}>
-          {createOpen ? "收起向导" : "+ 新建反代与自动 HTTPS"}
+          {createOpen ? t("ssh.sites.collapseWizard") : t("ssh.sites.newProxyBtn")}
         </ActionButton>
       </div>
 
       <InlineCollapse open={createOpen}>
-        <SurfacePanel title="新建域名反向代理与自动 HTTPS">
+        <SurfacePanel title={t("ssh.sites.newProxyTitle")}>
           <div className="workspace-stack">
             <div className="host-form-grid">
               <label className="host-form-field">
-                <span className="host-form-label">绑定域名</span>
+                <span className="host-form-label">{t("ssh.sites.domainLabel")}</span>
                 <TextField
-                  aria-label="绑定域名"
-                  placeholder="如 api.example.com"
+                  aria-label={t("ssh.sites.domainLabel")}
+                  placeholder={t("ssh.sites.domainPlaceholder")}
                   value={domain}
                   onChange={(e) => setDomain(e.target.value)}
                 />
               </label>
               <label className="host-form-field">
-                <span className="host-form-label">本机或容器上游地址</span>
+                <span className="host-form-label">{t("ssh.sites.upstreamLabel")}</span>
                 <TextField
                   className="tabular-nums"
-                  aria-label="上游地址"
-                  placeholder="127.0.0.1:8080 或仅填端口 8080"
+                  aria-label={t("ssh.sites.upstreamAria")}
+                  placeholder={t("ssh.sites.upstreamPlaceholder")}
                   value={upstream}
                   onChange={(e) => setUpstream(e.target.value)}
                 />
               </label>
               <div className="host-form-field">
-                <span className="host-form-label">网关引擎</span>
+                <span className="host-form-label">{t("ssh.sites.engineLabel")}</span>
                 <Select
-                  label="网关引擎"
+                  label={t("ssh.sites.engineLabel")}
                   value={engine}
                   onChange={setEngine}
                   options={[
-                    { value: "auto", label: "自动适配已有网关（优先 Caddy）" },
-                    { value: "caddy", label: "Caddy（全自动 Let's Encrypt HTTPS）" },
-                    { value: "nginx", label: "系统 Nginx (/etc/nginx/conf.d)" },
+                    { value: "auto", label: t("ssh.sites.engineAuto") },
+                    { value: "caddy", label: t("ssh.sites.engineCaddy") },
+                    { value: "nginx", label: t("ssh.sites.engineNginx") },
                     { value: "1panel", label: "1Panel OpenResty" },
-                    { value: "bt-panel", label: "宝塔 Nginx (/www/server/panel/vhost)" },
+                    { value: "bt-panel", label: t("ssh.sites.engineBt") },
                   ]}
                 />
               </div>
               <div className="host-form-field">
-                <span className="host-form-label">自动化选项</span>
+                <span className="host-form-label">{t("ssh.sites.automationLabel")}</span>
                 <div className="toolbar-row" style={{ minHeight: "var(--ctrl-md)" }}>
                   <Checkbox
                     checked={autoInstallCaddy}
                     onChange={setAutoInstallCaddy}
-                    label="未装网关时自动安装 Caddy"
+                    label={t("ssh.sites.autoInstallCaddy")}
                   />
-                  <Checkbox checked={enableWS} onChange={setEnableWS} label="开启 WebSocket 透传" />
+                  <Checkbox checked={enableWS} onChange={setEnableWS} label={t("ssh.sites.enableWs")} />
                 </div>
               </div>
             </div>
             <div className="host-form-footer">
               <ActionButton size="sm" variant="ghost" onClick={() => setCreateOpen(false)}>
-                取消
+                {t("ssh.common.cancel")}
               </ActionButton>
               <ActionButton
                 size="sm"
@@ -198,7 +200,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
                 disabled={!domain.trim() || !upstream.trim()}
                 onClick={() => void handleCreateProxy()}
               >
-                校验语法并立即启用
+                {t("ssh.sites.validateApplyBtn")}
               </ActionButton>
             </div>
           </div>
@@ -208,12 +210,12 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
       <InlineCollapse open={Boolean(editingSite)}>
         {editingSite ? (
           <SurfacePanel
-            title={`编辑站点配置 · ${editingSite.site.domain}`}
-            meta={`${editingSite.site.config_path} · 校验失败自动回滚 .berth-bak`}
+            title={t("ssh.sites.editTitle", { domain: editingSite.site.domain })}
+            meta={t("ssh.sites.editMeta", { path: editingSite.site.config_path })}
             actions={
               <>
                 <ActionButton size="sm" variant="ghost" onClick={() => setEditingSite(null)}>
-                  关闭
+                  {t("ssh.common.close")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -222,7 +224,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
                   disabled={editingSite.draft === editingSite.content}
                   onClick={() => void saveSiteConfig()}
                 >
-                  语法校验并热重载
+                  {t("ssh.sites.validateReloadBtn")}
                 </ActionButton>
               </>
             }
@@ -230,7 +232,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
             <TextAreaField
               rows={12}
               className="project-config-editor tabular-nums"
-              aria-label="站点网关配置内容"
+              aria-label={t("ssh.sites.configAria")}
               value={editingSite.draft}
               onChange={(e) => setEditingSite((cur) => (cur ? { ...cur, draft: e.target.value } : null))}
               spellCheck={false}
@@ -243,8 +245,8 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
         <SkeletonRows rows={3} />
       ) : sites.length === 0 ? (
         <EmptyState
-          summary="未在 Caddy / Nginx / 1Panel / 宝塔配置目录中检测到站点"
-          actionLabel="+ 新建第一个自动 HTTPS 反代站点"
+          summary={t("ssh.sites.empty")}
+          actionLabel={t("ssh.sites.emptyAction")}
           onAction={() => setCreateOpen(true)}
         />
       ) : (
@@ -253,11 +255,11 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>域名</th>
-                  <th className="col-center">网关</th>
-                  <th>反代目标 / 静态目录</th>
-                  <th className="col-center">HTTPS 证书</th>
-                  <th className="col-actions">操作</th>
+                  <th>{t("ssh.sites.colDomain")}</th>
+                  <th className="col-center">{t("ssh.sites.colGateway")}</th>
+                  <th>{t("ssh.sites.colTarget")}</th>
+                  <th className="col-center">{t("ssh.sites.colCert")}</th>
+                  <th className="col-actions">{t("ssh.common.colActions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -286,14 +288,14 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
                           }
                           label={
                             site.cert_days_left !== undefined
-                              ? `TLS · 剩 ${site.cert_days_left} 天`
+                              ? t("ssh.sites.tlsDaysLeft", { days: site.cert_days_left })
                               : site.engine === "caddy"
-                                ? "自动 HTTPS"
-                                : "已启用 TLS"
+                                ? t("ssh.sites.autoHttps")
+                                : t("ssh.sites.tlsEnabled")
                           }
                         />
                       ) : (
-                        <StatusBadge tone="neutral" label="仅 HTTP" />
+                        <StatusBadge tone="neutral" label={t("ssh.sites.httpOnly")} />
                       )}
                     </td>
                     <td className="col-actions">
@@ -314,7 +316,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
                               .catch((e) => setLocalError(classifyError(e as Error)))
                           }
                         >
-                          访问
+                          {t("ssh.sites.visitBtn")}
                         </ActionButton>
                         <ActionButton
                           size="sm"
@@ -322,7 +324,7 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
                           busy={busyKey === `read:${site.config_path}`}
                           onClick={() => void openSiteConfig(site)}
                         >
-                          编辑配置
+                          {t("ssh.sites.editConfigBtn")}
                         </ActionButton>
                       </span>
                     </td>
@@ -337,14 +339,17 @@ export function HostSitesProxyTab({ host }: { host: SSHHostView }) {
       {lastResult ? (
         <div className="sunken-groove" style={{ padding: "var(--space-3) var(--space-4)" }}>
           <div className="toolbar-row">
-            <strong>网关校验与重载输出</strong>
-            <StatusBadge tone={lastResult.exit_code === 0 ? "ok" : "danger"} label={`退出码 ${lastResult.exit_code}`} />
+            <strong>{t("ssh.sites.lastOutputTitle")}</strong>
+            <StatusBadge
+              tone={lastResult.exit_code === 0 ? "ok" : "danger"}
+              label={t("ssh.common.exitCode", { code: lastResult.exit_code })}
+            />
             <span className="toolbar-spacer" />
             <ActionButton size="sm" variant="ghost" onClick={() => setLastResult(null)}>
-              收起
+              {t("ssh.common.collapse")}
             </ActionButton>
           </div>
-          <pre className="log-terminal">{lastResult.output || "(校验通过)"}</pre>
+          <pre className="log-terminal">{lastResult.output || t("ssh.sites.validatedPlaceholder")}</pre>
         </div>
       ) : null}
     </div>

@@ -11,6 +11,7 @@ import type {
   StripStatus,
 } from "../api/types";
 import { buildMonitorReadoutCards, MONITOR_METRIC_META } from "../api/viewModels";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { CopyPill } from "../ui/CopyPill";
 import { PluginHint } from "../ui/PluginHint";
@@ -100,6 +101,7 @@ export function MonitorSettings({
   onAppearanceChange: (patch: Partial<Appearance>) => void;
 }) {
   const store = useBerthStore();
+  const { t, locale } = useI18n();
   const [targetSurface, setTargetSurface] = useState<"bar" | "float">("bar");
   const [selectedMetric, setSelectedMetric] = useState<string | null>(null);
   const [stripStatus, setStripStatus] = useState<StripStatus | null>(null);
@@ -107,13 +109,44 @@ export function MonitorSettings({
   const [saveError, setSaveError] = useState<StructuredUIError | null>(null);
   const lastSave = useRef(0);
 
+  const metricLabel = (key: string): string => {
+    switch (key) {
+      case "cpu":
+        return t("settings.monitor.metric.cpu");
+      case "gpu":
+        return t("settings.monitor.metric.gpu");
+      case "memory":
+        return t("settings.monitor.metric.memory");
+      case "sensors":
+        return t("settings.monitor.metric.sensors");
+      case "fan":
+        return t("settings.monitor.metric.fan");
+      case "network":
+        return t("settings.monitor.metric.network");
+      case "disk":
+        return t("settings.monitor.metric.disk");
+      case "ssd":
+        return t("settings.monitor.metric.ssd");
+      case "services":
+        return t("settings.monitor.metric.services");
+      case "wild":
+        return t("settings.monitor.metric.wild");
+      case "task":
+        return t("settings.monitor.metric.task");
+      case "agent":
+        return t("settings.monitor.metric.agent");
+      default:
+        return MONITOR_METRIC_META[key]?.label ?? key;
+    }
+  };
+
   const saveLayout = (patch: Partial<StatusLayoutConfig>) => {
     const attempt = ++lastSave.current;
     void onLayoutChange(patch)
       .then(() => {
         if (attempt !== lastSave.current) return;
         setSaveError(null);
-        store.showToast("已保存");
+        store.showToast(t("settings.monitor.saved"));
       })
       .catch((error: Error) => {
         if (attempt === lastSave.current) setSaveError(classifyError(error));
@@ -130,7 +163,7 @@ export function MonitorSettings({
       .catch((err: Error) => setStripStatusError(classifyError(err)));
   }, []);
 
-  const readouts = useMemo(() => buildMonitorReadoutCards(store.monitor), [store.monitor]);
+  const readouts = useMemo(() => buildMonitorReadoutCards(store.monitor), [store.monitor, locale]);
 
   if (!layout) {
     return <SkeletonPanel rows={4} error={store.readErrors.statusLayout} onRetry={() => void store.refreshSync(true)} />;
@@ -144,10 +177,10 @@ export function MonitorSettings({
     const card = readouts.find((r) => r.key === key);
     return {
       key,
-      label: meta.label,
+      label: metricLabel(key),
       valuePreview: card?.stripValue ?? "--",
       icon: <MetricGlyph metric={key} />,
-      badge: meta.pairRows ? "占两行" : undefined,
+      badge: meta.pairRows ? t("settings.monitor.pairRows") : undefined,
     };
   });
 
@@ -156,12 +189,12 @@ export function MonitorSettings({
 
   return (
     <div className="workspace-stack">
-      <SurfacePanel title="指标编排">
+      <SurfacePanel title={t("settings.monitor.layoutTitle")}>
         {saveError ? (
           <div className="toolbar-row">
             <FeedbackBanner error={saveError} onDismiss={() => setSaveError(null)} />
             <ActionButton size="sm" variant="ghost" onClick={() => saveLayout({})}>
-              重试保存
+              {t("settings.monitor.retrySave")}
             </ActionButton>
           </div>
         ) : null}
@@ -175,15 +208,15 @@ export function MonitorSettings({
           onSelectKey={setSelectedMetric}
           headerSlot={
             <SegmentedPicker
-              ariaLabel="选择编辑目标"
+              ariaLabel={t("settings.monitor.targetAria")}
               value={targetSurface}
               onChange={(next) => {
                 setTargetSurface(next);
                 setSelectedMetric(null);
               }}
               options={[
-                { value: "bar", label: isMac ? "菜单栏" : "任务栏" },
-                { value: "float", label: "桌面悬浮收起时" },
+                { value: "bar", label: isMac ? t("settings.monitor.menuBar") : t("settings.monitor.taskbar") },
+                { value: "float", label: t("settings.monitor.floatCollapsed") },
               ]}
             />
           }
@@ -206,23 +239,23 @@ export function MonitorSettings({
               <div className="sunken-groove">
                 <div className="groove-row">
                   <div>
-                    <strong>{MONITOR_METRIC_META[selectedMetric]?.label ?? selectedMetric}</strong>
+                    <strong>{metricLabel(selectedMetric)}</strong>
                     <div className="collection-note">
                       {selectedMetric === "network"
-                        ? "下行与上行各占一行，共用同一列宽"
+                        ? t("settings.monitor.detailNetwork")
                         : MONITOR_METRIC_META[selectedMetric]?.group === "dev"
-                          ? "开发治理指标：无异常时自动折叠，有事件立即展开"
-                          : "硬件采样指标：常态单色，超出阈值时单独变黄或变红"}
+                          ? t("settings.monitor.detailDev")
+                          : t("settings.monitor.detailHardware")}
                     </div>
                   </div>
                   <ActionButton size="sm" variant="ghost" onClick={() => setSelectedMetric(null)}>
-                    完成
+                    {t("settings.common.done")}
                   </ActionButton>
                 </div>
                 {selectedMetric === "sensors" || selectedMetric === "fan" || selectedMetric === "gpu" ? (
                   <PluginHint
                     pluginId={isMac ? "sensors-darwin" : selectedMetric === "gpu" ? "sensors-nvidia" : "sensors-lhm"}
-                    feature={`${MONITOR_METRIC_META[selectedMetric]?.label ?? selectedMetric}读数`}
+                    feature={t("settings.monitor.sensorFeature", { label: metricLabel(selectedMetric) })}
                   />
                 ) : null}
               </div>
@@ -231,78 +264,80 @@ export function MonitorSettings({
         />
       </SurfacePanel>
 
-      <SurfacePanel title="显示位置与样式" flush>
+      <SurfacePanel title={t("settings.monitor.displayStyleTitle")} flush>
         <SettingRow
-          title="显示在"
+          title={t("settings.monitor.showOn")}
           description={
             appearance.taskbar && !isMac && stripStatusError
-              ? `读不到任务栏挂载状态：${stripStatusError.message}`
+              ? t("settings.monitor.stripStatusErr", { message: stripStatusError.message })
               : stripStatus && !stripStatus.taskbar_attached && appearance.taskbar && !isMac
-                ? `任务栏暂不可挂载（${stripStatus.reason ?? "已自动回退到桌面悬浮"}）`
+                ? t("settings.monitor.taskbarUnavailable", {
+                    reason: stripStatus.reason ?? t("settings.monitor.fallbackToFloat"),
+                  })
                 : undefined
           }
         >
           <SegmentedPicker
-            ariaLabel="设备监视显示位置"
+            ariaLabel={t("settings.monitor.whereAria")}
             value={whereValue}
             onChange={(v) => {
               onAppearanceChange({ taskbar: v === "bar", status_bar: v === "float" });
               saveLayout({ enabled: v !== "off" });
             }}
             options={[
-              { value: "bar", label: isMac ? "菜单栏" : "任务栏" },
-              { value: "float", label: "桌面悬浮" },
-              { value: "off", label: "不显示" },
+              { value: "bar", label: isMac ? t("settings.monitor.menuBar") : t("settings.monitor.taskbar") },
+              { value: "float", label: t("settings.monitor.floating") },
+              { value: "off", label: t("settings.monitor.hidden") },
             ]}
           />
         </SettingRow>
         {!isMac && appearance.taskbar ? (
-          <SettingRow title="任务栏贴靠侧">
+          <SettingRow title={t("settings.monitor.taskbarSide")}>
             <SegmentedPicker
-              ariaLabel="任务栏贴靠侧"
+              ariaLabel={t("settings.monitor.taskbarSide")}
               value={appearance.taskbar_side}
               onChange={(side) => {
                 onAppearanceChange({ taskbar_side: side });
-                store.showToast("已保存");
+                store.showToast(t("settings.monitor.saved"));
               }}
               options={[
-                { value: "tray", label: "托盘旁" },
-                { value: "left", label: "最左侧" },
+                { value: "tray", label: t("settings.monitor.sideTray") },
+                { value: "left", label: t("settings.monitor.sideLeft") },
               ]}
             />
           </SettingRow>
         ) : null}
-        <SettingRow title="窄空间布局" description="按宽度自动压缩，不隐藏指标">
+        <SettingRow title={t("settings.monitor.narrowLayout")} description={t("settings.monitor.narrowLayoutDesc")}>
           <SegmentedPicker
-            ariaLabel="窄空间压缩策略"
+            ariaLabel={t("settings.monitor.compressionAria")}
             value={layout.compression_mode}
             onChange={(mode) => {
               saveLayout({ compression_mode: mode });
             }}
             options={[
-              { value: "auto", label: "自动压缩" },
-              { value: "standard", label: "固定标准" },
-              { value: "compact", label: "固定紧凑" },
+              { value: "auto", label: t("settings.monitor.compressAuto") },
+              { value: "standard", label: t("settings.monitor.compressStandard") },
+              { value: "compact", label: t("settings.monitor.compressCompact") },
             ]}
           />
         </SettingRow>
-        <SettingRow title="指标标签">
+        <SettingRow title={t("settings.monitor.labelMode")}>
           <SegmentedPicker
-            ariaLabel="指标标签样式"
+            ariaLabel={t("settings.monitor.labelModeAria")}
             value={layout.label_mode}
             onChange={(mode) => {
               saveLayout({ label_mode: mode });
             }}
             options={[
-              { value: "icon", label: "图标" },
-              { value: "text", label: "中文短标签" },
+              { value: "icon", label: t("settings.monitor.labelIcon") },
+              { value: "text", label: t("settings.monitor.labelText") },
             ]}
           />
         </SettingRow>
         {isMac ? (
-          <SettingRow title="拆成多个状态项" description="每块可按住 ⌘ 拖动排序，刘海遮挡只影响其中一块">
+          <SettingRow title={t("settings.monitor.splitItems")} description={t("settings.monitor.splitItemsDesc")}>
             <Switch
-              label="拆成多个状态项"
+              label={t("settings.monitor.splitItems")}
               checked={layout.split_items}
               onChange={(split_items) => {
                 saveLayout({ split_items });
@@ -310,33 +345,33 @@ export function MonitorSettings({
             />
           </SettingRow>
         ) : null}
-        <SettingRow title="颜色">
+        <SettingRow title={t("settings.monitor.colorTitle")}>
           <SegmentedPicker
-            ariaLabel="监视条着色策略"
+            ariaLabel={t("settings.monitor.colorAria")}
             value={layout.color_mode}
             onChange={(mode) => {
               saveLayout({ color_mode: mode });
               onAppearanceChange({ strip_mono: mode === "mono" });
             }}
             options={[
-              { value: "anomaly", label: "仅异常着色" },
-              { value: "always", label: "始终着色" },
-              { value: "mono", label: "单色" },
+              { value: "anomaly", label: t("settings.monitor.colorAnomaly") },
+              { value: "always", label: t("settings.monitor.colorAlways") },
+              { value: "mono", label: t("settings.monitor.colorMono") },
             ]}
           />
         </SettingRow>
-        <SettingRow title="桌面悬浮位置">
+        <SettingRow title={t("settings.monitor.floatPos")}>
           <ActionButton
             size="sm"
             variant="ghost"
             onClick={() => {
               void berthApi
                 .resetFloatPosition()
-                .then(() => store.showToast("已重置桌面悬浮位置"))
+                .then(() => store.showToast(t("settings.monitor.floatPosResetToast")))
                 .catch((err) => setSaveError(classifyError(err as Error)));
             }}
           >
-            重置悬浮位置
+            {t("settings.monitor.resetFloatPos")}
           </ActionButton>
         </SettingRow>
       </SurfacePanel>
@@ -361,6 +396,7 @@ function toCustomOpenerSpec(view: OpenerView, platform: "windows" | "darwin"): C
  */
 export function PluginsWorkspace() {
   const store = useBerthStore();
+  const { t, locale } = useI18n();
   const [query, setQuery] = useState("");
   const [customSource, setCustomSource] = useState("");
   const [customOpenerOpen, setCustomOpenerOpen] = useState(false);
@@ -410,22 +446,23 @@ export function PluginsWorkspace() {
   const categories = useMemo(() => {
     const groups = new Map<string, ExtPluginView[]>();
     const names: Record<string, string> = {
-      editor: "打开方式与编辑器",
-      git: "Git 与代码审查",
-      ssh: "SSH 与远程主机",
-      docker: "容器编排",
-      database: "数据库",
-      search: "索引与工具",
-      page: "插件页面",
+      editor: t("settings.plugins.cat.editor"),
+      git: t("settings.plugins.cat.git"),
+      ssh: t("settings.plugins.cat.ssh"),
+      docker: t("settings.plugins.cat.docker"),
+      database: t("settings.plugins.cat.database"),
+      search: t("settings.plugins.cat.search"),
+      page: t("settings.plugins.cat.page"),
     };
+    const fallbackLabel = t("settings.plugins.cat.other");
     for (const item of filteredDiscover) {
-      const label = names[item.category] ?? "扩展插件";
+      const label = names[item.category] ?? fallbackLabel;
       const list = groups.get(label) ?? [];
       list.push(item);
       groups.set(label, list);
     }
     return [...groups.entries()];
-  }, [filteredDiscover]);
+  }, [filteredDiscover, locale, t]);
 
   const refreshMarket = async (nextMirror: boolean, toastText: string) => {
     setBusyId("__market__");
@@ -447,7 +484,7 @@ export function PluginsWorkspace() {
     try {
       await berthApi.setExtPlugin(plugin.id, nextEnabled, "", download);
       await store.refreshExtPlugins();
-      store.showToast(nextEnabled ? `已启用 ${plugin.name}` : `已停用 ${plugin.name}`);
+      store.showToast(t(nextEnabled ? "settings.plugins.toastEnabled" : "settings.plugins.toastDisabled", { name: plugin.name }));
     } catch (err) {
       setLocalErr(classifyError(err as Error));
     } finally {
@@ -459,11 +496,11 @@ export function PluginsWorkspace() {
     setBusyId(`locate:${plugin.id}`);
     setLocalErr(null);
     try {
-      const picked = await berthApi.pickExecutable(`定位 ${plugin.name} 可执行文件`);
+      const picked = await berthApi.pickExecutable(t("settings.plugins.pickExecTitle", { name: plugin.name }));
       if (!picked) return;
       await berthApi.setExtPlugin(plugin.id, true, picked, false);
       await store.refreshExtPlugins();
-      store.showToast(`已定位并启用 ${plugin.name}`);
+      store.showToast(t("settings.plugins.toastLocatedEnabled", { name: plugin.name }));
     } catch (err) {
       setLocalErr(classifyError(err as Error));
     } finally {
@@ -491,7 +528,7 @@ export function PluginsWorkspace() {
     try {
       const updated = await berthApi.setPlugin(p.id, next, null);
       store.setBuiltinPlugins(updated);
-      store.showToast(next ? `已启用 ${p.name}` : `已关闭 ${p.name}`);
+      store.showToast(t(next ? "settings.plugins.toastEnabled" : "settings.plugins.toastTurnedOff", { name: p.name }));
     } catch (err) {
       setLocalErr(classifyError(err as Error));
     } finally {
@@ -508,7 +545,7 @@ export function PluginsWorkspace() {
       await berthApi.setExtPlugin(src, true, "", false);
       setCustomSource("");
       await store.refreshExtPlugins();
-      store.showToast("已加载插件包");
+      store.showToast(t("settings.plugins.toastPackageLoaded"));
     } catch (err) {
       setLocalErr(classifyError(err as Error));
     } finally {
@@ -550,7 +587,7 @@ export function PluginsWorkspace() {
       setCustomBin("");
       setCustomArgs("{dir}");
       setCustomOpenerOpen(false);
-      store.showToast(`已添加自定义打开方式「${label}」`);
+      store.showToast(t("settings.plugins.toastOpenerAdded", { label }));
     } catch (err) {
       setLocalErr(classifyError(err as Error));
     } finally {
@@ -567,7 +604,7 @@ export function PluginsWorkspace() {
         .map((o) => toCustomOpenerSpec(o, store.platform));
       const overview = await berthApi.saveOpenersPreference(openerPref, nextCustom);
       store.acceptOpenersOverview(overview);
-      store.showToast(`已移除自定义打开方式「${label}」`);
+      store.showToast(t("settings.plugins.toastOpenerRemoved", { label }));
     } catch (err) {
       setLocalErr(classifyError(err as Error));
     } finally {
@@ -576,18 +613,18 @@ export function PluginsWorkspace() {
   };
 
   const openerKinds: { kind: "editor" | "terminal" | "ssh" | "database" | "browser"; title: string }[] = [
-    { kind: "editor", title: "打开目录 / 文件跳行" },
-    { kind: "terminal", title: "本地终端" },
-    { kind: "ssh", title: "SSH 交互终端" },
-    { kind: "database", title: "数据库客户端" },
-    { kind: "browser", title: "浏览器" },
+    { kind: "editor", title: t("settings.plugins.openerKind.editor") },
+    { kind: "terminal", title: t("settings.plugins.openerKind.terminal") },
+    { kind: "ssh", title: t("settings.plugins.openerKind.ssh") },
+    { kind: "database", title: t("settings.plugins.openerKind.database") },
+    { kind: "browser", title: t("settings.plugins.openerKind.browser") },
   ];
 
   return (
     <ViewStage activeKey={store.pluginsTab} className="workspace-stack">
       <div className="workspace-stack">
       <FeedbackBanner
-        error={localErr ?? (staleReadError ? { ...staleReadError, message: `插件列表可能不是最新：${staleReadError.message}` } : null)}
+        error={localErr ?? (staleReadError ? { ...staleReadError, message: t("settings.plugins.staleList", { message: staleReadError.message }) } : null)}
         onDismiss={localErr ? () => setLocalErr(null) : undefined}
       />
 
@@ -595,16 +632,16 @@ export function PluginsWorkspace() {
         <>
           <div className="desktop-toolbar">
             <div className="desktop-toolbar-lead">
-              <SearchField label="搜索插件" value={query} onChange={setQuery} placeholder="搜索官方与社区插件…" />
+              <SearchField label={t("settings.plugins.searchLabel")} value={query} onChange={setQuery} placeholder={t("settings.plugins.searchPlaceholder")} />
             </div>
             <div className="desktop-toolbar-actions">
-              <span className="collection-note">国内镜像加速</span>
+              <span className="collection-note">{t("settings.plugins.mirrorLabel")}</span>
               <Switch
-                label="国内镜像加速"
+                label={t("settings.plugins.mirrorLabel")}
                 checked={useMirror}
                 disabled={busyId === "__market__"}
                 onChange={(next) =>
-                  void refreshMarket(next, next ? "已开启国内镜像加速并刷新目录" : "已切换为直连源并刷新目录")
+                  void refreshMarket(next, t(next ? "settings.plugins.toastMirrorOn" : "settings.plugins.toastMirrorOff"))
                 }
               />
               <ActionButton
@@ -612,9 +649,9 @@ export function PluginsWorkspace() {
                 variant="ghost"
                 icon="refresh"
                 busy={busyId === "__market__"}
-                onClick={() => void refreshMarket(useMirror, "已刷新插件市场目录")}
+                onClick={() => void refreshMarket(useMirror, t("settings.plugins.toastMarketRefreshed"))}
               >
-                刷新目录
+                {t("settings.plugins.refreshCatalog")}
               </ActionButton>
             </div>
           </div>
@@ -623,28 +660,30 @@ export function PluginsWorkspace() {
             extList.length === 0 && extReadError ? (
               <div role="alert">
                 <EmptyState
-                  summary={`暂时没读到插件目录：${extReadError.message}`}
-                  actionLabel="重试"
+                  summary={t("settings.plugins.catalogReadErr", { message: extReadError.message })}
+                  actionLabel={t("settings.common.retry")}
                   onAction={() => void store.refreshExtPlugins()}
                 />
               </div>
             ) : (
               <EmptyState
-                summary={extList.length === 0 ? "尚未拉取插件目录" : "没有匹配的插件"}
-                actionLabel={extList.length === 0 ? "立即刷新目录" : "清空搜索"}
+                summary={extList.length === 0 ? t("settings.plugins.catalogEmpty") : t("settings.plugins.catalogNoMatch")}
+                actionLabel={extList.length === 0 ? t("settings.plugins.refreshNow") : t("settings.common.clearSearch")}
                 onAction={
                   extList.length === 0
-                    ? () => void refreshMarket(useMirror, "已刷新插件市场目录")
+                    ? () => void refreshMarket(useMirror, t("settings.plugins.toastMarketRefreshed"))
                     : () => setQuery("")
                 }
               />
             )
           ) : (
             categories.map(([catName, items]) => (
-              <SurfacePanel key={catName} title={catName} meta={`${items.length} 个`}>
+              <SurfacePanel key={catName} title={catName} meta={t("settings.plugins.categoryCount", { count: items.length })}>
                 <div className="plugin-cards-grid">
                   {items.map((p) => {
-                    const isOfficial = p.publisher.includes("官方") || p.official_seed;
+                    const isOfficial = p.official_seed || /官方|official/i.test(p.publisher);
+                    const uiLong =
+                      p.ui === "embedded" ? t("settings.plugins.uiEmbeddedLong") : t("settings.plugins.uiExternalLong");
                     return (
                       <article
                         key={p.id}
@@ -662,18 +701,18 @@ export function PluginsWorkspace() {
                                 </strong>
                               </Tooltip>
                               <span className="collection-note">
-                                {isOfficial ? "Berth 官方" : p.publisher || "社区"}
+                                {isOfficial ? t("settings.plugins.officialPublisher") : p.publisher || t("settings.plugins.communityPublisher")}
                               </span>
                             </div>
                             {p.installed ? (
                               <StatusBadge
                                 tone={p.enabled ? "ok" : "neutral"}
-                                label={p.enabled ? "已启用" : "已安装"}
+                                label={p.enabled ? t("settings.plugins.badgeEnabled") : t("settings.plugins.badgeInstalled")}
                                 tooltip={
                                   p.status_note ||
                                   (p.enabled
-                                    ? `${p.name} 已安装并启用（${p.ui === "embedded" ? "内嵌沙箱组件" : "外部可执行程序"}）`
-                                    : `${p.name} 已安装，当前未启用`)
+                                    ? t("settings.plugins.statusEnabledTip", { name: p.name, ui: uiLong })
+                                    : t("settings.plugins.statusDisabledTip", { name: p.name }))
                                 }
                               />
                             ) : (
@@ -683,7 +722,7 @@ export function PluginsWorkspace() {
                                 busy={busyId === p.id}
                                 onClick={() => void toggleExt(p, true, p.portable_available)}
                               >
-                                {p.portable_available ? "安装" : "启用"}
+                                {p.portable_available ? t("settings.common.install") : t("settings.common.enable")}
                               </ActionButton>
                             )}
                           </div>
@@ -693,16 +732,20 @@ export function PluginsWorkspace() {
                           <Tooltip
                             label={
                               p.ui === "embedded"
-                                ? "运行于 Berth 受限沙箱视图，按声明权限调用宿主能力"
-                                : "按需调起本机外部可执行程序，不常驻占用后台内存"
+                                ? t("settings.plugins.sandboxTip")
+                                : t("settings.plugins.externalTip")
                             }
                           >
-                            <span className="slot-role-pill">{p.ui === "embedded" ? "内嵌" : "外部程序"}</span>
+                            <span className="slot-role-pill">
+                              {p.ui === "embedded" ? t("settings.plugins.uiEmbeddedShort") : t("settings.plugins.uiExternalShort")}
+                            </span>
                           </Tooltip>
                           {(p.permissions ?? []).slice(0, 2).map((perm) => (
                             <Tooltip
                               key={perm}
-                              label={`声明权限：${(p.permissions ?? []).join("、")}`}
+                              label={t("settings.plugins.declaredPerms", {
+                                perms: (p.permissions ?? []).join(t("settings.plugins.listSep")),
+                              })}
                             >
                               <span className="slot-role-pill">
                                 {perm}
@@ -718,12 +761,12 @@ export function PluginsWorkspace() {
                               busy={busyId === `locate:${p.id}`}
                               onClick={() => void locateExternalPlugin(p)}
                             >
-                              定位程序…
+                              {t("settings.plugins.locateExec")}
                             </ActionButton>
                           ) : null}
                           {p.installed ? (
                             <Switch
-                              label={`启用 ${p.name}`}
+                              label={t("settings.plugins.enableNamed", { name: p.name })}
                               checked={p.enabled}
                               disabled={busyId === p.id}
                               onChange={(next) => void toggleExt(p, next)}
@@ -738,23 +781,23 @@ export function PluginsWorkspace() {
             ))
           )}
 
-          <SurfacePanel title="从本机目录加载插件">
+          <SurfacePanel title={t("settings.plugins.loadLocalPanel")}>
             <div className="toolbar-row">
               <DirectoryPicker
                 value={customSource}
                 onChange={setCustomSource}
-                placeholder="选择本地插件目录…"
-                title="选择本地插件文件夹"
+                placeholder={t("settings.plugins.localDirPlaceholder")}
+                title={t("settings.plugins.localDirTitle")}
               />
               <ActionButton
                 variant="primary"
                 size="sm"
                 disabled={!customSource.trim()}
-                disabledReason={!customSource.trim() ? "请先选择包含插件清单的本机目录" : undefined}
+                disabledReason={!customSource.trim() ? t("settings.plugins.localDirRequired") : undefined}
                 busy={busyId === "__custom__"}
                 onClick={() => void installFolder()}
               >
-                加载插件
+                {t("settings.plugins.loadPlugin")}
               </ActionButton>
             </div>
           </SurfacePanel>
@@ -763,34 +806,46 @@ export function PluginsWorkspace() {
 
       {store.pluginsTab === "installed" ? (
         <>
-          <SurfacePanel title="内置与已安装插件" flush>
+          <SurfacePanel title={t("settings.plugins.installedPanel")} flush>
             {builtins.map((bp) => (
               <SettingRow
                 key={bp.id}
                 id={`plugin-card-${bp.id}`}
                 focused={focusedPluginId === bp.id}
-                title={`${bp.name} · 内置`}
+                title={t("settings.plugins.builtinTitle", { name: bp.name })}
                 description={
-                  <Tooltip label={bp.reason ? `${bp.description} · 状态说明：${bp.reason}` : bp.description}>
+                  <Tooltip
+                    label={
+                      bp.reason
+                        ? t("settings.plugins.builtinDescWithReason", { desc: bp.description, reason: bp.reason })
+                        : bp.description
+                    }
+                  >
                     <span>{bp.reason || bp.description}</span>
                   </Tooltip>
                 }
               >
                 <StatusBadge
                   tone={bp.status === "active" ? "ok" : bp.status === "failed" ? "danger" : "neutral"}
-                  label={bp.status === "active" ? "运行中" : bp.status === "failed" ? "异常" : "未启用"}
+                  label={
+                    bp.status === "active"
+                      ? t("settings.plugins.statusActive")
+                      : bp.status === "failed"
+                        ? t("settings.plugins.statusFailed")
+                        : t("settings.plugins.statusOff")
+                  }
                   tooltip={
                     bp.reason
-                      ? `${bp.name}：${bp.reason}`
+                      ? t("settings.plugins.builtinReasonTip", { name: bp.name, reason: bp.reason })
                       : bp.status === "active"
-                        ? `内置插件 ${bp.id} 正在提供能力`
+                        ? t("settings.plugins.builtinActiveTip", { id: bp.id })
                         : bp.status === "failed"
-                          ? `内置插件 ${bp.id} 采样或初始化异常`
-                          : `内置插件 ${bp.id} 当前已关闭`
+                          ? t("settings.plugins.builtinFailedTip", { id: bp.id })
+                          : t("settings.plugins.builtinOffTip", { id: bp.id })
                   }
                 />
                 <Switch
-                  label={`启用 ${bp.name}`}
+                  label={t("settings.plugins.enableNamed", { name: bp.name })}
                   checked={bp.enabled}
                   disabled={busyId === bp.id}
                   onChange={(next) => void toggleBuiltin(bp, next)}
@@ -799,113 +854,120 @@ export function PluginsWorkspace() {
             ))}
             {extList
               .filter((p) => p.installed)
-              .map((ep) => (
-                <SettingRow
-                  key={ep.id}
-                  id={`plugin-card-${ep.id}`}
-                  focused={focusedPluginId === ep.id}
-                  title={ep.name}
-                  description={
-                    <Tooltip label={ep.status_note ? `${ep.status_note} · ${ep.summary}` : ep.summary}>
-                      <span>{ep.status_note || ep.summary}</span>
-                    </Tooltip>
-                  }
-                >
-                  <Tooltip
-                    label={
-                      (ep.permissions?.length ?? 0) > 0
-                        ? `${ep.ui === "embedded" ? "内嵌沙箱组件" : "外部可执行程序"} · 权限：${ep.permissions!.join("、")}`
-                        : ep.ui === "embedded"
-                          ? "内嵌沙箱组件"
-                          : "外部可执行程序"
+              .map((ep) => {
+                const uiLong =
+                  ep.ui === "embedded" ? t("settings.plugins.uiEmbeddedLong") : t("settings.plugins.uiExternalLong");
+                return (
+                  <SettingRow
+                    key={ep.id}
+                    id={`plugin-card-${ep.id}`}
+                    focused={focusedPluginId === ep.id}
+                    title={ep.name}
+                    description={
+                      <Tooltip label={ep.status_note ? `${ep.status_note} · ${ep.summary}` : ep.summary}>
+                        <span>{ep.status_note || ep.summary}</span>
+                      </Tooltip>
                     }
                   >
-                    <span className="slot-role-pill">{ep.ui === "embedded" ? "内嵌插槽" : "外部程序"}</span>
-                  </Tooltip>
-                  {ep.version ? <span className="collection-note tabular-nums">v{ep.version}</span> : null}
-                  {ep.ui === "external" ? (
-                    <ActionButton
-                      size="sm"
-                      variant="ghost"
-                      busy={busyId === `locate:${ep.id}`}
-                      onClick={() => void locateExternalPlugin(ep)}
+                    <Tooltip
+                      label={
+                        (ep.permissions?.length ?? 0) > 0
+                          ? t("settings.plugins.extPermTip", {
+                              ui: uiLong,
+                              perms: ep.permissions!.join(t("settings.plugins.listSep")),
+                            })
+                          : uiLong
+                      }
                     >
-                      定位程序…
-                    </ActionButton>
-                  ) : null}
-                  {ep.installed && ep.enabled && ep.page ? (
-                    <span
-                      onAuxClick={(ev) => {
-                        if (ev.button === 1 && store.middleClickNewWindow) {
-                          ev.preventDefault();
-                          openPluginPageWindow(ep);
-                        }
-                      }}
-                    >
+                      <span className="slot-role-pill">
+                        {ep.ui === "embedded" ? t("settings.plugins.uiEmbeddedSlot") : t("settings.plugins.uiExternalShort")}
+                      </span>
+                    </Tooltip>
+                    {ep.version ? <span className="collection-note tabular-nums">v{ep.version}</span> : null}
+                    {ep.ui === "external" ? (
+                      <ActionButton
+                        size="sm"
+                        variant="ghost"
+                        busy={busyId === `locate:${ep.id}`}
+                        onClick={() => void locateExternalPlugin(ep)}
+                      >
+                        {t("settings.plugins.locateExec")}
+                      </ActionButton>
+                    ) : null}
+                    {ep.installed && ep.enabled && ep.page ? (
+                      <span
+                        onAuxClick={(ev) => {
+                          if (ev.button === 1 && store.middleClickNewWindow) {
+                            ev.preventDefault();
+                            openPluginPageWindow(ep);
+                          }
+                        }}
+                      >
+                        <ActionButton
+                          size="sm"
+                          variant="ghost"
+                          icon="external"
+                          title={t("settings.plugins.openInWindowTitle", { name: ep.page?.title || ep.name })}
+                          shortcut={store.middleClickNewWindow ? t("settings.plugins.middleClickHint") : undefined}
+                          onClick={() => openPluginPageWindow(ep)}
+                        >
+                          {t("settings.plugins.openWindow")}
+                        </ActionButton>
+                      </span>
+                    ) : ep.installed && !ep.enabled && ep.page ? (
                       <ActionButton
                         size="sm"
                         variant="ghost"
                         icon="external"
-                        title={`在独立窗口打开 ${ep.page?.title || ep.name}`}
-                        shortcut={store.middleClickNewWindow ? "中键新窗" : undefined}
-                        onClick={() => openPluginPageWindow(ep)}
+                        disabled
+                        disabledReason={t("settings.plugins.enableBeforeOpen", { name: ep.name })}
                       >
-                        打开窗口
+                        {t("settings.plugins.openWindow")}
                       </ActionButton>
-                    </span>
-                  ) : ep.installed && !ep.enabled && ep.page ? (
-                    <ActionButton
-                      size="sm"
-                      variant="ghost"
-                      icon="external"
-                      disabled
-                      disabledReason={`请先启用插件「${ep.name}」，再打开插件窗口`}
-                    >
-                      打开窗口
-                    </ActionButton>
-                  ) : null}
-                  <Switch
-                    label={`启用 ${ep.name}`}
-                    checked={ep.enabled}
-                    disabled={busyId === ep.id}
-                    onChange={(next) => void toggleExt(ep, next)}
-                  />
-                  {!ep.official_seed ? (
-                    <span className="row-hover-actions">
-                      <ActionButton
-                        size="sm"
-                        variant="ghost"
-                        busy={busyId === `rm:${ep.id}`}
-                        onClick={() => {
-                          setBusyId(`rm:${ep.id}`);
-                          setLocalErr(null);
-                          void berthApi
-                            .removeExtPlugin(ep.id)
-                            .then(() => store.refreshExtPlugins())
-                            .then(() => store.showToast(`已卸载插件 ${ep.name}`))
-                            .catch((err) => setLocalErr(classifyError(err as Error)))
-                            .finally(() => setBusyId(null));
-                        }}
-                      >
-                        卸载
-                      </ActionButton>
-                    </span>
-                  ) : null}
-                </SettingRow>
-              ))}
+                    ) : null}
+                    <Switch
+                      label={t("settings.plugins.enableNamed", { name: ep.name })}
+                      checked={ep.enabled}
+                      disabled={busyId === ep.id}
+                      onChange={(next) => void toggleExt(ep, next)}
+                    />
+                    {!ep.official_seed ? (
+                      <span className="row-hover-actions">
+                        <ActionButton
+                          size="sm"
+                          variant="ghost"
+                          busy={busyId === `rm:${ep.id}`}
+                          onClick={() => {
+                            setBusyId(`rm:${ep.id}`);
+                            setLocalErr(null);
+                            void berthApi
+                              .removeExtPlugin(ep.id)
+                              .then(() => store.refreshExtPlugins())
+                              .then(() => store.showToast(t("settings.plugins.toastUninstalled", { name: ep.name })))
+                              .catch((err) => setLocalErr(classifyError(err as Error)))
+                              .finally(() => setBusyId(null));
+                          }}
+                        >
+                          {t("settings.plugins.uninstall")}
+                        </ActionButton>
+                      </span>
+                    ) : null}
+                  </SettingRow>
+                );
+              })}
             {builtins.length === 0 && extList.filter((p) => p.installed).length === 0 ? (
               builtinReadError || extReadError ? (
                 <div role="alert">
                   <EmptyState
-                    summary={`暂时没读到已安装插件：${(builtinReadError ?? extReadError)!.message}`}
-                    actionLabel="重试"
+                    summary={t("settings.plugins.installedReadErr", { message: (builtinReadError ?? extReadError)!.message })}
+                    actionLabel={t("settings.common.retry")}
                     onAction={retryPluginReads}
                   />
                 </div>
               ) : (
                 <EmptyState
-                  summary="暂无已安装插件"
-                  actionLabel="去发现页浏览"
+                  summary={t("settings.plugins.installedEmpty")}
+                  actionLabel={t("settings.plugins.browseDiscover")}
                   onAction={() => store.setPluginsTab("discover")}
                 />
               )
@@ -916,28 +978,34 @@ export function PluginsWorkspace() {
 
       {store.pluginsTab === "openers" ? (
         <>
-          <SurfacePanel title="默认打开方式" flush>
+          <SurfacePanel title={t("settings.plugins.defaultOpenersPanel")} flush>
             {openerKinds.map(({ kind, title }) => {
               const candidates = openers.filter((o) => o.kind === kind);
               const current = openerPref.defaults?.[kind] ?? candidates[0]?.id ?? "";
               if (candidates.length === 0) return null;
               const selectedOpener = candidates.find((c) => c.id === current) ?? candidates[0];
               const selectedCmd = selectedOpener
-                ? `${selectedOpener.detected_bin || "未检测到可执行程序"} ${(selectedOpener.args_template ?? []).join(" ")}`.trim()
+                ? `${selectedOpener.detected_bin || t("settings.plugins.noExecutable")} ${(selectedOpener.args_template ?? []).join(" ")}`.trim()
                 : "";
               return (
                 <SettingRow
                   key={kind}
                   title={title}
                   description={
-                    <Tooltip label={selectedOpener ? `当前选用 ${selectedOpener.label}：${selectedCmd}` : undefined}>
-                      <span>{`就绪 ${candidates.filter((c) => c.ready).length} / ${candidates.length}`}</span>
+                    <Tooltip
+                      label={
+                        selectedOpener
+                          ? t("settings.plugins.selectedOpenerTip", { label: selectedOpener.label, cmd: selectedCmd })
+                          : undefined
+                      }
+                    >
+                      <span>{t("settings.plugins.readyRatio", { ready: candidates.filter((c) => c.ready).length, total: candidates.length })}</span>
                     </Tooltip>
                   }
                 >
                   {candidates.length > 3 ? (
                     <Select
-                      label={`${title}默认应用`}
+                      label={t("settings.plugins.defaultAppLabel", { title })}
                       value={current}
                       onChange={(nextId) => {
                         setLocalErr(null);
@@ -949,18 +1017,18 @@ export function PluginsWorkspace() {
                           .saveOpenersPreference(nextPref)
                           .then((overview) => {
                             store.acceptOpenersOverview(overview);
-                            store.showToast("已更新默认打开方式");
+                            store.showToast(t("settings.plugins.toastDefaultOpenerSaved"));
                           })
                           .catch((err) => setLocalErr(classifyError(err as Error)));
                       }}
                       options={candidates.map((c) => ({
                         value: c.id,
-                        label: c.ready ? c.label : `${c.label}（未装）`,
+                        label: c.ready ? c.label : t("settings.plugins.notInstalledSuffix", { label: c.label }),
                       }))}
                     />
                   ) : (
                     <SegmentedPicker
-                      ariaLabel={`${title}默认应用`}
+                      ariaLabel={t("settings.plugins.defaultAppLabel", { title })}
                       value={current}
                       onChange={(nextId) => {
                         setLocalErr(null);
@@ -972,13 +1040,13 @@ export function PluginsWorkspace() {
                           .saveOpenersPreference(nextPref)
                           .then((overview) => {
                             store.acceptOpenersOverview(overview);
-                            store.showToast("已更新默认打开方式");
+                            store.showToast(t("settings.plugins.toastDefaultOpenerSaved"));
                           })
                           .catch((err) => setLocalErr(classifyError(err as Error)));
                       }}
                       options={candidates.map((c) => ({
                         value: c.id,
-                        label: c.ready ? c.label : `${c.label}（未装）`,
+                        label: c.ready ? c.label : t("settings.plugins.notInstalledSuffix", { label: c.label }),
                       }))}
                     />
                   )}
@@ -988,15 +1056,15 @@ export function PluginsWorkspace() {
           </SurfacePanel>
 
           <SurfacePanel
-            title="自定义打开方式"
-            meta="模板变量：{dir} {file} {line} {host} {url}"
+            title={t("settings.plugins.customOpenersPanel")}
+            meta={t("settings.plugins.templateVarsMeta")}
             actions={
               <ActionButton
                 size="sm"
                 variant={customOpenerOpen ? "ghost" : "primary"}
                 onClick={() => setCustomOpenerOpen((v) => !v)}
               >
-                {customOpenerOpen ? "收起表单" : "+ 添加自定义"}
+                {customOpenerOpen ? t("settings.plugins.collapseForm") : t("settings.plugins.addCustom")}
               </ActionButton>
             }
             flush
@@ -1007,13 +1075,13 @@ export function PluginsWorkspace() {
                   <div className="toolbar-row">
                     <TextField
                       type="text"
-                      aria-label="打开方式名称"
-                      placeholder="显示名称（如 Neovim）"
+                      aria-label={t("settings.plugins.openerNameAria")}
+                      placeholder={t("settings.plugins.openerNamePlaceholder")}
                       value={customLabel}
                       onChange={(e) => setCustomLabel(e.target.value)}
                     />
                     <Select
-                      label="打开方式类型"
+                      label={t("settings.plugins.openerTypeLabel")}
                       value={customKind}
                       onChange={setCustomKind}
                       options={openerKinds.map((k) => ({ value: k.kind, label: k.title }))}
@@ -1021,8 +1089,8 @@ export function PluginsWorkspace() {
                     <TextField
                       type="text"
                       style={{ flex: 1 }}
-                      aria-label="命令参数模板"
-                      placeholder="参数模板，如 --goto {file}:{line} 或 {dir}"
+                      aria-label={t("settings.plugins.argsTemplateAria")}
+                      placeholder={t("settings.plugins.argsTemplatePlaceholder")}
                       value={customArgs}
                       onChange={(e) => setCustomArgs(e.target.value)}
                     />
@@ -1031,8 +1099,8 @@ export function PluginsWorkspace() {
                     <TextField
                       type="text"
                       style={{ flex: 1 }}
-                      aria-label="可执行程序路径"
-                      placeholder="可执行文件绝对路径或 PATH 命令名（如 code / nvim）"
+                      aria-label={t("settings.plugins.binPathAria")}
+                      placeholder={t("settings.plugins.binPathPlaceholder")}
                       value={customBin}
                       onChange={(e) => setCustomBin(e.target.value)}
                     />
@@ -1041,14 +1109,14 @@ export function PluginsWorkspace() {
                       variant="ghost"
                       onClick={() => {
                         void berthApi
-                          .pickExecutable("选择自定义打开方式程序")
+                          .pickExecutable(t("settings.plugins.pickCustomExecTitle"))
                           .then((picked) => {
                             if (picked) setCustomBin(picked);
                           })
                           .catch((err) => setLocalErr(classifyError(err as Error)));
                       }}
                     >
-                      选择程序
+                      {t("settings.plugins.pickProgram")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -1057,14 +1125,14 @@ export function PluginsWorkspace() {
                       disabled={!customLabel.trim() || !customBin.trim()}
                       disabledReason={
                         !customLabel.trim()
-                          ? "请填写打开方式显示名称"
+                          ? t("settings.plugins.missingOpenerName")
                           : !customBin.trim()
-                            ? "请填写或选择可执行程序路径"
+                            ? t("settings.plugins.missingOpenerBin")
                             : undefined
                       }
                       onClick={() => void addCustomOpener()}
                     >
-                      保存打开方式
+                      {t("settings.plugins.saveOpener")}
                     </ActionButton>
                   </div>
                 </div>
@@ -1072,21 +1140,21 @@ export function PluginsWorkspace() {
             </InlineCollapse>
 
             {customOpeners.length === 0 ? (
-              <EmptyState summary="尚未添加自定义打开方式" />
+              <EmptyState summary={t("settings.plugins.noCustomOpeners")} />
             ) : (
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>名称</th>
-                    <th className="col-center">类型</th>
-                    <th>程序与模板</th>
-                    <th className="col-center">状态</th>
-                    <th className="col-actions">操作</th>
+                    <th>{t("settings.plugins.colName")}</th>
+                    <th className="col-center">{t("settings.plugins.colType")}</th>
+                    <th>{t("settings.plugins.colCmdTemplate")}</th>
+                    <th className="col-center">{t("settings.plugins.colStatus")}</th>
+                    <th className="col-actions">{t("settings.plugins.colActions")}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {customOpeners.map((co) => {
-                    const cmdText = `${co.detected_bin || "未检测到"} ${(co.args_template ?? []).join(" ")}`.trim();
+                    const cmdText = `${co.detected_bin || t("settings.plugins.notDetected")} ${(co.args_template ?? []).join(" ")}`.trim();
                     return (
                       <tr key={co.id}>
                         <td><strong>{co.label}</strong></td>
@@ -1094,7 +1162,7 @@ export function PluginsWorkspace() {
                           <span className="slot-role-pill">{co.kind}</span>
                         </td>
                         <td>
-                          <Tooltip label={`完整命令模板：${cmdText}`}>
+                          <Tooltip label={t("settings.plugins.fullCmdTemplateTip", { cmd: cmdText })}>
                             <span style={{ display: "inline-flex" }}>
                               <CopyPill value={cmdText} />
                             </span>
@@ -1104,14 +1172,18 @@ export function PluginsWorkspace() {
                           {co.ready ? (
                             <StatusBadge
                               tone="ok"
-                              label="就绪"
-                              tooltip={co.detected_bin ? `已命中可执行文件：${co.detected_bin}` : "可执行文件已就绪"}
+                              label={t("settings.plugins.statusReady")}
+                              tooltip={
+                                co.detected_bin
+                                  ? t("settings.plugins.detectedBinTip", { bin: co.detected_bin })
+                                  : t("settings.plugins.binReadyTip")
+                              }
                             />
                           ) : (
                             <TagPill
                               tone="muted"
-                              label="路径未命中"
-                              title="未在本机 PATH 或指定候选路径检测到可执行程序"
+                              label={t("settings.plugins.pathNotFound")}
+                              title={t("settings.plugins.pathNotFoundTip")}
                             />
                           )}
                         </td>
@@ -1123,7 +1195,7 @@ export function PluginsWorkspace() {
                               busy={busyId === `rm-opener:${co.id}`}
                               onClick={() => void removeCustomOpener(co.id, co.label)}
                             >
-                              删除
+                              {t("settings.common.delete")}
                             </ActionButton>
                           </span>
                         </td>

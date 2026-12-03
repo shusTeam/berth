@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type {
   AgentCommandSpec,
   ProjectSummary,
@@ -48,16 +49,16 @@ export function volumeSegments(disk: import("./types").DiskGauge, usage: import(
     }
   }
   const categories = [
-    { id: "cache", label: "缓存", details: true },
-    { id: "artifact", label: "构建产物", details: true },
+    { id: "cache", label: t("common.volume.cat.cache"), details: true },
+    { id: "artifact", label: t("common.volume.cat.artifact"), details: true },
     { id: "docker", label: "Docker", details: true },
-    { id: "toolchain", label: "工具链", details: true },
-    { id: "project-data", label: "项目目录", details: true },
-    { id: "tool-data", label: "工具数据", details: true },
-    { id: "applications", label: "应用", details: true },
-    { id: "personal", label: "个人文件", details: true },
-    { id: "system", label: "系统", details: true },
-    { id: "trash", label: "回收站", details: true },
+    { id: "toolchain", label: t("common.volume.cat.toolchain"), details: true },
+    { id: "project-data", label: t("common.volume.cat.projectData"), details: true },
+    { id: "tool-data", label: t("common.volume.cat.toolData"), details: true },
+    { id: "applications", label: t("common.volume.cat.applications"), details: true },
+    { id: "personal", label: t("common.volume.cat.personal"), details: true },
+    { id: "system", label: t("common.volume.cat.system"), details: true },
+    { id: "trash", label: t("common.volume.cat.trash"), details: true },
   ];
   const known = categories.map((category) => ({ ...category, bytes: sizes.get(category.id) ?? 0 })).filter((item) => item.bytes > 0);
   const attributed = known.reduce((sum, item) => sum + item.bytes, 0) + incompleteBytes;
@@ -65,16 +66,16 @@ export function volumeSegments(disk: import("./types").DiskGauge, usage: import(
   const unattributed = Math.max(0, used - attributed);
   const segments = [
     ...known,
-    ...(incompleteBytes > 0 ? [{ id: "incomplete", label: "扫描不完整", bytes: incompleteBytes, details: false }] : []),
-    ...(unattributed > 0 ? [{ id: "other", label: "未覆盖", bytes: unattributed, details: false }] : []),
-    { id: "free", label: "可用", bytes: free, details: false },
+    ...(incompleteBytes > 0 ? [{ id: "incomplete", label: t("common.volume.cat.incomplete"), bytes: incompleteBytes, details: false }] : []),
+    ...(unattributed > 0 ? [{ id: "other", label: t("common.volume.cat.other"), bytes: unattributed, details: false }] : []),
+    { id: "free", label: t("common.volume.cat.free"), bytes: free, details: false },
   ];
   return { total, free, used, incompleteBytes, unattributed, overAllocated, segments };
 }
 
 export function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || Number.isNaN(bytes) || bytes < 0) {
-    return "未知";
+    return t("common.unknown");
   }
   if (bytes === 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -88,7 +89,7 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 export function shortenMiddlePath(raw: string | undefined, maxChars = 42): string {
-  if (!raw) return "未知";
+  if (!raw) return t("common.unknown");
   if (raw.length <= maxChars) return raw;
   const keep = Math.floor((maxChars - 3) / 2);
   return `${raw.slice(0, keep)}…${raw.slice(raw.length - keep)}`;
@@ -96,10 +97,10 @@ export function shortenMiddlePath(raw: string | undefined, maxChars = 42): strin
 
 export function describeService(service: import("./types").ManagedServiceView): ReturnType<typeof translateServiceStatus> {
   if (service.action_issue) return { tone: "danger", label: service.action_issue };
-  if (service.status === "Pending") return { tone: "starting", label: "等待依赖" };
+  if (service.status === "Pending") return { tone: "starting", label: t("common.service.pendingDeps") };
   if (["Running", "Launched", "Foreground"].includes(service.status) && service.pid > 0) {
-    if (service.readiness_check) return service.health === "Ready" ? { tone: "ok", label: "就绪" } : { tone: "starting", label: "等待就绪" };
-    return { tone: "ok", label: "进程已启动" };
+    if (service.readiness_check) return service.health === "Ready" ? { tone: "ok", label: t("common.service.ready") } : { tone: "starting", label: t("common.service.waitingReady") };
+    return { tone: "ok", label: t("common.service.started") };
   }
   return translateServiceStatus(service.status);
 }
@@ -108,64 +109,64 @@ export function translateServiceStatus(status: string): { label: string; tone: "
   switch (status) {
     case "Running":
     case "Launched":
-      return { label: "运行中", tone: "ok" };
+      return { label: t("common.service.running"), tone: "ok" };
     case "Launching":
     case "Restarting":
-      return { label: "启动中", tone: "starting" };
+      return { label: t("common.service.launching"), tone: "starting" };
     case "Failed":
     case "Error":
-      return { label: "异常退出", tone: "danger" };
+      return { label: t("common.service.failed"), tone: "danger" };
     case "Terminating":
-      return { label: "停止中", tone: "warn" };
+      return { label: t("common.service.terminating"), tone: "warn" };
     case "Completed":
-      return { label: "已完成", tone: "neutral" };
+      return { label: t("common.service.completed"), tone: "neutral" };
     default:
-      return { label: "已停止", tone: "neutral" };
+      return { label: t("common.service.stopped"), tone: "neutral" };
   }
 }
 
 export function translateGateViolationCode(code: string): string {
   switch (code) {
     case "port_conflict":
-      return "端口冲突";
+      return t("common.gate.portConflict");
     case "port_drift":
-      return "端口漂移";
+      return t("common.gate.portDrift");
     case "duplicate_instance":
-      return "重复实例";
+      return t("common.gate.duplicateInstance");
     case "orphan_container":
-      return "残留容器";
+      return t("common.gate.orphanContainer");
     case "stale_instance":
-      return "旧构建";
+      return t("common.gate.staleInstance");
     case "preview_down":
-      return "预览未就绪";
+      return t("common.gate.previewDown");
     default:
-      return "门禁异常";
+      return t("common.gate.unknownViolation");
   }
 }
 
 export function translateBoundRole(role: string): string {
   switch (role) {
     case "preview":
-      return "预览容器";
+      return t("common.role.preview");
     case "database":
-      return "常驻数据库";
+      return t("common.role.database");
     case "infra":
-      return "常驻中间件";
+      return t("common.role.infra");
     default:
-      return "服务容器";
+      return t("common.role.service");
   }
 }
 
 export function describeGateStatus(status: string): { label: string; tone: "ok" | "warn" | "danger" | "info" | "neutral" } {
   switch (status) {
     case "blocked":
-      return { label: "门禁拦截", tone: "danger" };
+      return { label: t("common.gate.status.blocked"), tone: "danger" };
     case "warn":
-      return { label: "需核对", tone: "warn" };
+      return { label: t("common.gate.status.warn"), tone: "warn" };
     case "advise":
-      return { label: "待收编契约", tone: "info" };
+      return { label: t("common.gate.status.advise"), tone: "info" };
     default:
-      return { label: "门禁通过", tone: "ok" };
+      return { label: t("common.gate.status.passed"), tone: "ok" };
   }
 }
 
@@ -177,12 +178,12 @@ export function buildStorageTreemapNodes(raw: StorageWorkspaceRaw): TreemapNode[
     nodes.push({
       id: `cache:${tc.tool}`,
       category: "tool-cache",
-      label: `${tc.tool} 缓存`,
-      sublabel: (tc.cache_dir ?? "未知目录") + (tc.complete ? "" : " · 未扫完"),
+      label: t("common.storage.toolCacheTitle", { tool: tc.tool }),
+      sublabel: (tc.cache_dir ?? t("common.storage.unknownDir")) + (tc.complete ? "" : t("common.storage.partialScanSuffix")),
       bytes: tc.bytes,
       estimatedReclaimBytes: tc.complete ? tc.bytes : null,
       locked: Boolean(tc.locked_by),
-      lockReason: tc.locked_by ? `任务 ${tc.locked_by} 正在使用` : undefined,
+      lockReason: tc.locked_by ? t("common.storage.lockedByTask", { task: tc.locked_by }) : undefined,
       sharedLayer: false,
       disposableWarn: false,
       actionTarget: tc.tool,
@@ -198,11 +199,11 @@ export function buildStorageTreemapNodes(raw: StorageWorkspaceRaw): TreemapNode[
         id: `art:${ent.path}`,
         category: "artifact",
         label: `${group.project_name} · ${ent.rel_path}`,
-        sublabel: ent.path + (ent.complete ? "" : " · 未扫完"),
+        sublabel: ent.path + (ent.complete ? "" : t("common.storage.partialScanSuffix")),
         bytes: ent.bytes,
         estimatedReclaimBytes: null,
         locked,
-        lockReason: group.running ? "项目服务运行中" : ent.task_locked ? "活动任务保护中" : undefined,
+        lockReason: group.running ? t("common.storage.projectRunning") : ent.task_locked ? t("common.storage.taskProtected") : undefined,
         sharedLayer: false,
         disposableWarn: false,
         actionTarget: ent.path,
@@ -214,16 +215,16 @@ export function buildStorageTreemapNodes(raw: StorageWorkspaceRaw): TreemapNode[
   if (raw.docker.available) {
     if (raw.docker.build_cache && raw.docker.build_cache.total_bytes > 0) {
       const bc = raw.docker.build_cache;
-      const hasTaskLock = raw.tasks.some((t) => t.status === "active");
+      const hasTaskLock = raw.tasks.some((item) => item.status === "active");
       nodes.push({
         id: `buildcache:${bc.target}`,
         category: "docker-build-cache",
-        label: "Docker 构建缓存 (Buildx)",
-        sublabel: `${bc.entry_count} 条记录`,
+        label: t("common.storage.dockerBuildCache"),
+        sublabel: t("common.storage.recordCount", { count: bc.entry_count }),
         bytes: bc.total_bytes,
         estimatedReclaimBytes: bc.reclaimable_bytes,
         locked: hasTaskLock || bc.in_use_count > 0,
-        lockReason: hasTaskLock ? "存在活动登记任务" : bc.in_use_count > 0 ? "构建进行中" : undefined,
+        lockReason: hasTaskLock ? t("common.storage.activeTaskExists") : bc.in_use_count > 0 ? t("common.storage.buildInProgress") : undefined,
         sharedLayer: false,
         disposableWarn: false,
         actionTarget: bc.target,
@@ -237,11 +238,11 @@ export function buildStorageTreemapNodes(raw: StorageWorkspaceRaw): TreemapNode[
         id: `img:${img.id}`,
         category: "docker-image",
         label: primaryTag,
-        sublabel: img.shared_hint ? "Docker 镜像（含共享层）" : "Docker 镜像",
+        sublabel: img.shared_hint ? t("common.storage.dockerImageShared") : t("common.storage.dockerImage"),
         bytes: img.logical_bytes,
         estimatedReclaimBytes: null,
         locked: referenced,
-        lockReason: referenced ? `被 ${img.container_refs.length} 个容器引用` : undefined,
+        lockReason: referenced ? t("common.storage.referencedByContainers", { count: img.container_refs.length }) : undefined,
         sharedLayer: img.shared_hint,
         disposableWarn: false,
         actionTarget: img.id,
@@ -325,18 +326,30 @@ export interface RecycleItem {
   actionTarget: string;
 }
 
-export const RECYCLE_GROUP_LABELS: Record<RecycleGroupKey, string> = {
-  cache: "缓存",
-  artifact: "构建产物",
-  docker: "Docker",
-  toolchain: "旧工具链版本",
-  backup: "迁移备份",
-};
+export function getRecycleGroupLabel(key: RecycleGroupKey): string {
+  switch (key) {
+    case "cache":
+      return t("common.recycle.group.cache");
+    case "artifact":
+      return t("common.recycle.group.artifact");
+    case "docker":
+      return "Docker";
+    case "toolchain":
+      return t("common.recycle.group.toolchain");
+    case "backup":
+      return t("common.recycle.group.backup");
+  }
+}
+
+export function getAllVolumesLabel(): string {
+  return t("common.allVolumes");
+}
 
 export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): RecycleItem[] {
   if (!raw) return [];
   const out: RecycleItem[] = [];
-  const mountOf = (p?: string) => (p && p.length >= 2 && p[1] === ":" ? p.slice(0, 2).toUpperCase() : "全部卷");
+  const allVolumes = t("common.allVolumes");
+  const mountOf = (p?: string) => (p && p.length >= 2 && p[1] === ":" ? p.slice(0, 2).toUpperCase() : allVolumes);
 
   for (const tc of raw.tool_caches) {
     if (!tc.available || tc.bytes <= 0) continue;
@@ -344,11 +357,15 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
       id: `cache:${tc.tool}`,
       group: "cache",
       grade: tc.locked_by ? "skip" : tc.tool === "gradle" ? "warn" : "safe",
-      title: `${tc.tool} 缓存`,
-      path: tc.cache_dir ?? "未知目录",
+      title: t("common.storage.toolCacheTitle", { tool: tc.tool }),
+      path: tc.cache_dir ?? t("common.storage.unknownDir"),
       mount: mountOf(tc.cache_dir),
       bytes: tc.bytes,
-      note: tc.locked_by ? `任务占用` : tc.complete ? "可安全清理" : "部分统计",
+      note: tc.locked_by
+        ? t("common.recycle.note.taskLocked")
+        : tc.complete
+          ? t("common.recycle.note.safeClean")
+          : t("common.recycle.note.partialStats"),
       actionKind: "cache",
       actionTarget: tc.tool,
     });
@@ -366,7 +383,11 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         path: ent.path,
         mount: mountOf(ent.path),
         bytes: ent.bytes,
-        note: group.running ? "运行中跳过" : ent.task_locked ? "任务保护" : "移入回收站",
+        note: group.running
+          ? t("common.recycle.note.runningSkip")
+          : ent.task_locked
+            ? t("common.recycle.note.taskProtected")
+            : t("common.recycle.note.moveToTrash"),
         actionKind: "artifact",
         actionTarget: ent.path,
       });
@@ -379,11 +400,11 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         id: `docker:buildcache:${raw.docker.build_cache.target}`,
         group: "docker",
         grade: raw.docker.build_cache.in_use_count > 0 ? "skip" : "safe",
-        title: `Docker 构建缓存 (${raw.docker.build_cache.entry_count} 层)`,
+        title: t("common.recycle.dockerBuildCacheTitle", { count: raw.docker.build_cache.entry_count }),
         path: `Docker · ${raw.docker.build_cache.target}`,
-        mount: "全部卷",
+        mount: allVolumes,
         bytes: raw.docker.build_cache.reclaimable_bytes,
-        note: "BuildKit 缓存",
+        note: t("common.recycle.buildkitCache"),
         actionKind: "docker-buildcache",
         actionTarget: raw.docker.build_cache.target,
       });
@@ -394,11 +415,11 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         id: `docker:img:${img.id}`,
         group: "docker",
         grade: "safe",
-        title: `未引用镜像 · ${img.tags[0] ?? img.id.slice(0, 12)}`,
-        path: "Docker 镜像存储",
-        mount: "全部卷",
+        title: t("common.recycle.danglingImageTitle", { name: img.tags[0] ?? img.id.slice(0, 12) }),
+        path: t("common.recycle.dockerImageStore"),
+        mount: allVolumes,
         bytes: img.logical_bytes,
-        note: img.shared_hint ? "含共享层" : "无容器引用",
+        note: img.shared_hint ? t("common.recycle.sharedLayers") : t("common.recycle.noContainerRefs"),
         actionKind: "docker-image",
         actionTarget: img.id,
       });
@@ -409,11 +430,11 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         id: `docker:vol:${vol.id}`,
         group: "docker",
         grade: vol.declared_disposable ? "safe" : "warn",
-        title: `未挂载数据卷 · ${vol.id.slice(0, 18)}`,
-        path: `Docker 卷 (${vol.driver})`,
-        mount: "全部卷",
+        title: t("common.recycle.unmountedVolumeTitle", { id: vol.id.slice(0, 18) }),
+        path: t("common.recycle.dockerVolumeDriver", { driver: vol.driver }),
+        mount: allVolumes,
         bytes: 64 * 1024 * 1024,
-        note: vol.declared_disposable ? "声明可丢弃" : "需确认无业务数据",
+        note: vol.declared_disposable ? t("common.recycle.declaredDisposable") : t("common.recycle.confirmNoBusinessData"),
         actionKind: "docker-volume",
         actionTarget: vol.id,
       });
@@ -429,11 +450,13 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         id: `tool:${tc.id}:${dup}`,
         group: "toolchain",
         grade: isActive ? "skip" : "warn",
-        title: isActive ? `${tc.id} 当前激活版本` : `${tc.id} 旧版本 / 重复安装`,
+        title: isActive
+          ? t("common.recycle.toolchainActiveTitle", { id: tc.id })
+          : t("common.recycle.toolchainDupTitle", { id: tc.id }),
         path: dup,
         mount: mountOf(dup),
         bytes: 120 * 1024 * 1024,
-        note: isActive ? "当前激活版本，已受保护" : "多余副本，可移入回收站",
+        note: isActive ? t("common.recycle.toolchainActiveNote") : t("common.recycle.toolchainDupNote"),
         actionKind: "artifact",
         actionTarget: dup,
       });
@@ -447,11 +470,11 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
       id: `backup:${bak.operation_id}`,
       group: "backup",
       grade: "safe",
-      title: `迁移备份 · ${srcLabel}`,
+      title: t("common.recycle.backupTitle", { label: srcLabel }),
       path: bak.backup_path || bak.source || bak.operation_id,
       mount: mountOf(bak.backup_path || bak.source),
       bytes: Math.max(0, bak.bytes ?? 0),
-      note: bak.created_at ? formatRelativeTime(bak.created_at) : "可安全清理",
+      note: bak.created_at ? formatRelativeTime(bak.created_at) : t("common.recycle.note.safeClean"),
       actionKind: "relocation-backup",
       actionTarget: bak.operation_id,
     });
@@ -462,6 +485,7 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
 
 /** 将统一回收清单条目映射为 StorageTreemap 所需的节点列表（保持 id 一致以支持双向勾选联动）。 */
 export function buildRecycleTreemapNodes(items: RecycleItem[]): TreemapNode[] {
+  const allVolumes = t("common.allVolumes");
   const categoryOf = (item: RecycleItem): TreemapNode["category"] => {
     if (item.actionKind === "cache") return "tool-cache";
     if (item.actionKind === "docker-buildcache") return "docker-build-cache";
@@ -485,20 +509,20 @@ export function buildRecycleTreemapNodes(items: RecycleItem[]): TreemapNode[] {
       sharedLayer: false,
       disposableWarn: item.grade === "warn",
       actionTarget: item.actionTarget,
-      volumeMount: item.mount === "全部卷" ? undefined : item.mount,
+      volumeMount: item.mount === allVolumes ? undefined : item.mount,
     }))
     .sort((a, b) => b.bytes - a.bytes);
 }
 
 export function formatRelativeTime(iso?: string): string {
-  if (!iso) return "未知";
+  if (!iso) return t("common.unknown");
   const ts = Date.parse(iso);
   if (Number.isNaN(ts)) return iso;
   const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
-  return `${Math.floor(diffSec / 86400)} 天前`;
+  if (diffSec < 60) return t("common.unit.justNow");
+  if (diffSec < 3600) return t("common.unit.minsAgo", { count: Math.floor(diffSec / 60) });
+  if (diffSec < 86400) return t("common.unit.hoursAgo", { count: Math.floor(diffSec / 3600) });
+  return t("common.unit.daysAgo", { count: Math.floor(diffSec / 86400) });
 }
 
 /** 本地时区的绝对时间 YYYY-MM-DD HH:mm:ss，供相对时间的悬停提示使用；无法解析时返回空串。 */
@@ -535,7 +559,7 @@ export function groupUnregisteredByProject(items: import("./types").Unregistered
   const map = new Map<string, { key: string; label: string; projectId?: string; items: import("./types").UnregisteredService[] }>();
   for (const u of items) {
     const key = u.project_id || "__unknown__";
-    const label = u.project_name || u.project_id || "无法推断归属";
+    const label = u.project_name || u.project_id || t("common.fleet.unattributedGroup");
     const existing = map.get(key) ?? { key, label, projectId: u.project_id, items: [] };
     existing.items.push(u);
     map.set(key, existing);
@@ -550,16 +574,16 @@ export function groupUnregisteredByProject(items: import("./types").Unregistered
 export const MONITOR_METRIC_META: Record<string, { label: string; group: "hardware" | "dev"; pairRows?: boolean }> = {
   cpu: { label: "CPU", group: "hardware" },
   gpu: { label: "GPU", group: "hardware" },
-  memory: { label: "内存", group: "hardware" },
-  sensors: { label: "温度", group: "hardware" },
-  fan: { label: "风扇", group: "hardware" },
-  network: { label: "网络", group: "hardware", pairRows: true },
-  disk: { label: "磁盘吞吐", group: "hardware" },
-  ssd: { label: "系统盘", group: "hardware" },
-  services: { label: "服务", group: "dev" },
-  wild: { label: "未登记", group: "dev" },
-  task: { label: "后台任务", group: "dev" },
-  agent: { label: "待确认", group: "dev" },
+  memory: { get label() { return t("common.metric.memory"); }, group: "hardware" },
+  sensors: { get label() { return t("common.metric.sensors"); }, group: "hardware" },
+  fan: { get label() { return t("common.metric.fan"); }, group: "hardware" },
+  network: { get label() { return t("common.metric.network"); }, group: "hardware", pairRows: true },
+  disk: { get label() { return t("common.metric.disk"); }, group: "hardware" },
+  ssd: { get label() { return t("common.metric.ssd"); }, group: "hardware" },
+  services: { get label() { return t("common.metric.services"); }, group: "dev" },
+  wild: { get label() { return t("common.metric.wild"); }, group: "dev" },
+  task: { get label() { return t("common.metric.task"); }, group: "dev" },
+  agent: { get label() { return t("common.metric.agent"); }, group: "dev" },
 };
 
 export interface MonitorCardReadout {
@@ -588,19 +612,31 @@ export function buildMonitorReadoutCards(m: import("./types").MonitorView | null
   const activeTasks = m?.active_tasks ?? 0;
   const taskPct = m?.active_task_pct ?? 0;
   const pendingAg = m?.pending_approvals ?? 0;
+  const unknown = t("common.unknown");
 
   return [
-    { key: "cpu", label: "CPU", value: m ? `${Math.round(m.cpu_pct)}%` : "未知", stripValue: m ? `${Math.round(m.cpu_pct)}%` : "--", level: m?.levels.cpu ?? "unknown", ratio: m ? m.cpu_pct / 100 : null },
-    { key: "gpu", label: "GPU", value: m?.gpu_pct != null ? `${Math.round(m.gpu_pct)}%` : "未知", stripValue: m?.gpu_pct != null ? `${Math.round(m.gpu_pct)}%` : "--", level: m?.levels.gpu ?? "unknown", ratio: m?.gpu_pct != null ? m.gpu_pct / 100 : null },
-    { key: "memory", label: "内存", value: m ? `${Math.round(m.mem_pct)}%` : "未知", stripValue: m ? `${Math.round(m.mem_pct)}%` : "--", level: m?.levels.memory ?? "unknown", ratio: m ? m.mem_pct / 100 : null },
-    { key: "sensors", label: "温度", value: hottest !== null ? `${hottest}°C` : "未知", stripValue: hottest !== null ? `${hottest}°` : "--°", level: m?.levels.sensors ?? "unknown", ratio: hottest !== null ? Math.min(1, hottest / 100) : null },
-    { key: "fan", label: "风扇", value: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)} rpm` : "未知", stripValue: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)}` : "--", level: "ok", ratio: m?.fan_rpm != null ? Math.min(1, m.fan_rpm / 4000) : null },
-    { key: "network", label: "网络", value: m ? `↓${rx} ↑${tx}` : "未知", stripValue: `↓${rx} ↑${tx}`, level: "ok", ratio: null, sparkKind: "net" },
-    { key: "disk", label: "磁盘吞吐", value: m ? `${dsk}/s` : "未知", stripValue: dsk, level: "ok", ratio: null, sparkKind: "disk" },
-    { key: "ssd", label: "系统盘", value: m?.ssd_free_gb != null ? `${Math.round(m.ssd_free_gb)} GB` : "未知", stripValue: m?.ssd_free_gb != null ? `${Math.round(m.ssd_free_gb)}G` : "--", level: m?.levels.ssd ?? "unknown", ratio: m?.ssd_free_gb != null ? Math.max(0.05, 1 - m.ssd_free_gb / Math.max(256, m.min_free_gb * 2)) : null },
-    { key: "services", label: "服务", value: m?.dev_known ? `${m.running_services}${m.failed_services ? ` · 失败 ${m.failed_services}` : " 运行中"}` : "未知", stripValue: m?.dev_known ? `${m.running_services}${m.failed_services ? `·${m.failed_services}!` : ""}` : "--", level: m?.levels.services ?? "unknown", ratio: null },
-    { key: "wild", label: "未登记", value: m?.dev_known ? `${m.wild_processes} 个进程` : "未知", stripValue: m?.dev_known ? `${m.wild_processes}` : "--", level: m?.levels.wild ?? "unknown", ratio: null },
-    { key: "task", label: "后台任务", value: activeTasks > 0 ? `${taskPct}%` : "空闲", stripValue: activeTasks > 0 ? `${taskPct}%` : "—", level: activeTasks > 0 ? "info" : "dim", ratio: activeTasks > 0 ? taskPct / 100 : null },
-    { key: "agent", label: "待确认", value: `${pendingAg} 项`, stripValue: `${pendingAg}`, level: pendingAg > 0 ? "danger" : "dim", ratio: null },
+    { key: "cpu", label: "CPU", value: m ? `${Math.round(m.cpu_pct)}%` : unknown, stripValue: m ? `${Math.round(m.cpu_pct)}%` : "--", level: m?.levels.cpu ?? "unknown", ratio: m ? m.cpu_pct / 100 : null },
+    { key: "gpu", label: "GPU", value: m?.gpu_pct != null ? `${Math.round(m.gpu_pct)}%` : unknown, stripValue: m?.gpu_pct != null ? `${Math.round(m.gpu_pct)}%` : "--", level: m?.levels.gpu ?? "unknown", ratio: m?.gpu_pct != null ? m.gpu_pct / 100 : null },
+    { key: "memory", label: t("common.metric.memory"), value: m ? `${Math.round(m.mem_pct)}%` : unknown, stripValue: m ? `${Math.round(m.mem_pct)}%` : "--", level: m?.levels.memory ?? "unknown", ratio: m ? m.mem_pct / 100 : null },
+    { key: "sensors", label: t("common.metric.sensors"), value: hottest !== null ? `${hottest}°C` : unknown, stripValue: hottest !== null ? `${hottest}°` : "--°", level: m?.levels.sensors ?? "unknown", ratio: hottest !== null ? Math.min(1, hottest / 100) : null },
+    { key: "fan", label: t("common.metric.fan"), value: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)} rpm` : unknown, stripValue: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)}` : "--", level: "ok", ratio: m?.fan_rpm != null ? Math.min(1, m.fan_rpm / 4000) : null },
+    { key: "network", label: t("common.metric.network"), value: m ? `↓${rx} ↑${tx}` : unknown, stripValue: `↓${rx} ↑${tx}`, level: "ok", ratio: null, sparkKind: "net" },
+    { key: "disk", label: t("common.metric.disk"), value: m ? `${dsk}/s` : unknown, stripValue: dsk, level: "ok", ratio: null, sparkKind: "disk" },
+    { key: "ssd", label: t("common.metric.ssd"), value: m?.ssd_free_gb != null ? `${Math.round(m.ssd_free_gb)} GB` : unknown, stripValue: m?.ssd_free_gb != null ? `${Math.round(m.ssd_free_gb)}G` : "--", level: m?.levels.ssd ?? "unknown", ratio: m?.ssd_free_gb != null ? Math.max(0.05, 1 - m.ssd_free_gb / Math.max(256, m.min_free_gb * 2)) : null },
+    {
+      key: "services",
+      label: t("common.metric.services"),
+      value: m?.dev_known
+        ? m.failed_services
+          ? t("common.metric.servicesFailed", { running: m.running_services, failed: m.failed_services })
+          : t("common.metric.servicesRunning", { running: m.running_services })
+        : unknown,
+      stripValue: m?.dev_known ? `${m.running_services}${m.failed_services ? `·${m.failed_services}!` : ""}` : "--",
+      level: m?.levels.services ?? "unknown",
+      ratio: null,
+    },
+    { key: "wild", label: t("common.metric.wild"), value: m?.dev_known ? t("common.metric.wildCount", { count: m.wild_processes }) : unknown, stripValue: m?.dev_known ? `${m.wild_processes}` : "--", level: m?.levels.wild ?? "unknown", ratio: null },
+    { key: "task", label: t("common.metric.task"), value: activeTasks > 0 ? `${taskPct}%` : t("common.metric.taskIdle"), stripValue: activeTasks > 0 ? `${taskPct}%` : "—", level: activeTasks > 0 ? "info" : "dim", ratio: activeTasks > 0 ? taskPct / 100 : null },
+    { key: "agent", label: t("common.metric.agent"), value: t("common.metric.agentCount", { count: pendingAg }), stripValue: `${pendingAg}`, level: pendingAg > 0 ? "danger" : "dim", ratio: null },
   ];
 }

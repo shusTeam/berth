@@ -7,6 +7,7 @@ import type {
   SSHMigrationCandidate,
   SSHMigrationSpec,
 } from "../api/types";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { Checkbox, InlineCollapse, Select, SettingRow, TextField } from "../ui/controls";
 import {
@@ -39,6 +40,7 @@ export function SSHBackupRightPane({
   policyId?: string;
   onSelectPolicy?: (id: string) => void;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = hostsProp ?? store.sshHosts ?? [];
 
@@ -177,7 +179,11 @@ export function SSHBackupRightPane({
       const saved = await berthApi.saveSSHBackupPolicy(
         {
           id: "",
-          title: title.trim() || `${hosts.find((h) => h.id === sourceHostId)?.name ?? sourceHostId} 定时增量容灾`,
+          title:
+            title.trim() ||
+            t("ssh.backup.defaultPolicyTitle", {
+              name: hosts.find((h) => h.id === sourceHostId)?.name ?? sourceHostId,
+            }),
           source_host_id: sourceHostId,
           target_kind: targetKind,
           target_host_id: targetKind === "remote_host" ? targetHostId : undefined,
@@ -193,7 +199,7 @@ export function SSHBackupRightPane({
         true,
       );
       setTitle("");
-      store.showToast(`已保存备份策略「${saved.title}」`);
+      store.showToast(t("ssh.backup.savedPolicyToast", { title: saved.title }));
       notifyBackupChanged();
       if (onSelectPolicy) {
         onSelectPolicy(saved.id);
@@ -218,7 +224,7 @@ export function SSHBackupRightPane({
     setLocalError(null);
     try {
       const run = await berthApi.runSSHBackupNow(p.id, true);
-      store.showToast(`已启动增量备份任务：${run.title}`);
+      store.showToast(t("ssh.backup.startedBackupToast", { title: run.title }));
       notifyBackupChanged();
       await store.refreshActivityData();
       void actionApi.show(run.run_id);
@@ -268,7 +274,7 @@ export function SSHBackupRightPane({
         verify_smoke: migVerifySmoke,
       };
       const run = await berthApi.runSSHHostMigration(spec, true);
-      store.showToast(`已启动零停机跨机迁移：${run.title}`);
+      store.showToast(t("ssh.backup.startedMigrationToast", { title: run.title }));
       await store.refreshActivityData();
       void actionApi.show(run.run_id);
     } catch (err) {
@@ -285,28 +291,28 @@ export function SSHBackupRightPane({
       <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
 
       {mode === "create" ? (
-        <SurfacePanel title="新建定时增量备份策略">
+        <SurfacePanel title={t("ssh.backup.createPanelTitle")}>
           <div className="workspace-stack">
             <div className="host-form-grid">
               <div className="host-form-field">
-                <span className="host-form-label">源主机</span>
+                <span className="host-form-label">{t("ssh.backup.sourceHostLabel")}</span>
                 <Select
-                  label="源主机"
+                  label={t("ssh.backup.sourceHostLabel")}
                   value={sourceHostId}
                   onChange={setSourceHostId}
-                  options={hostOptions.length > 0 ? hostOptions : [{ value: "", label: "请先添加主机" }]}
+                  options={hostOptions.length > 0 ? hostOptions : [{ value: "", label: t("ssh.backup.noHostsOption") }]}
                 />
               </div>
               <div className="host-form-field">
-                <span className="host-form-label">备份目标</span>
+                <span className="host-form-label">{t("ssh.backup.targetLabel")}</span>
                 <SegmentedPicker
                   size="sm"
-                  ariaLabel="备份目标类型"
+                  ariaLabel={t("ssh.backup.targetTypeAria")}
                   value={targetKind}
                   onChange={(v) => setTargetKind(v)}
                   options={[
-                    { value: "remote_host", label: "异地备份主机" },
-                    { value: "local_vault", label: "本机保险库" },
+                    { value: "remote_host", label: t("ssh.backup.targetRemote") },
+                    { value: "local_vault", label: t("ssh.backup.targetLocal") },
                   ]}
                 />
               </div>
@@ -314,9 +320,9 @@ export function SSHBackupRightPane({
               <div className="host-form-span">
                 <InlineCollapse open={targetKind === "remote_host"}>
                   <div className="host-form-field">
-                    <span className="host-form-label">异地备份服务器（由该机定时拉取源机）</span>
+                    <span className="host-form-label">{t("ssh.backup.remoteTargetLabel")}</span>
                     <Select
-                      label="异地备份主机"
+                      label={t("ssh.backup.remoteTargetAria")}
                       value={targetHostId}
                       onChange={setTargetHostId}
                       options={hostOptions.filter((o) => o.value !== sourceHostId)}
@@ -327,22 +333,22 @@ export function SSHBackupRightPane({
 
               <label className="host-form-field">
                 <span className="host-form-label">
-                  {targetKind === "remote_host" ? "备份机存储路径" : "本机保险库目录（留空存默认数据目录）"}
+                  {targetKind === "remote_host" ? t("ssh.backup.remoteDirLabel") : t("ssh.backup.localDirLabel")}
                 </span>
                 <TextField
                   className="tabular-nums"
-                  aria-label="存储路径"
-                  placeholder={targetKind === "remote_host" ? "/var/backups/berth/prod" : "留空使用默认本机保险库"}
+                  aria-label={t("ssh.backup.storagePathAria")}
+                  placeholder={targetKind === "remote_host" ? "/var/backups/berth/prod" : t("ssh.backup.localDirPlaceholder")}
                   value={targetDir}
                   onChange={(e) => setTargetDir(e.target.value)}
                 />
               </label>
 
               <label className="host-form-field">
-                <span className="host-form-label">定时 Cron 计划（UTC/服务器时间）</span>
+                <span className="host-form-label">{t("ssh.backup.cronLabel")}</span>
                 <TextField
                   className="tabular-nums"
-                  aria-label="定时 Cron"
+                  aria-label={t("ssh.backup.cronAria")}
                   placeholder="20 3 * * *"
                   value={schedule}
                   onChange={(e) => setSchedule(e.target.value)}
@@ -350,11 +356,11 @@ export function SSHBackupRightPane({
               </label>
 
               <label className="host-form-field">
-                <span className="host-form-label">滚动保留历史快照份数</span>
+                <span className="host-form-label">{t("ssh.backup.keepLabel")}</span>
                 <TextField
                   type="number"
                   className="tabular-nums"
-                  aria-label="保留份数"
+                  aria-label={t("ssh.backup.keepAria")}
                   min={1}
                   max={365}
                   value={keepCount}
@@ -363,20 +369,20 @@ export function SSHBackupRightPane({
               </label>
 
               <label className="host-form-field">
-                <span className="host-form-label">策略名称（可选）</span>
+                <span className="host-form-label">{t("ssh.backup.policyNameLabel")}</span>
                 <TextField
-                  aria-label="策略名称"
-                  placeholder="如 caowo.fun -> 154 每日异地热备"
+                  aria-label={t("ssh.backup.policyNameAria")}
+                  placeholder={t("ssh.backup.policyNamePlaceholder")}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                 />
               </label>
 
               <label className="host-form-field">
-                <span className="host-form-label">额外包含目录（逗号分隔，已默认含全部业务栈与站点）</span>
+                <span className="host-form-label">{t("ssh.backup.extraPathsLabel")}</span>
                 <TextField
                   className="tabular-nums"
-                  aria-label="额外目录"
+                  aria-label={t("ssh.backup.extraPathsAria")}
                   value={extraPathsText}
                   onChange={(e) => setExtraPathsText(e.target.value)}
                 />
@@ -384,16 +390,16 @@ export function SSHBackupRightPane({
             </div>
 
             <SettingRow
-              title="备份前自动执行无锁数据库一致性热导出"
-              description="自动识别运行中 Postgres / MySQL / SQLite / Redis 执行 pg_dumpall、mysqldump --single-transaction 与 sqlite3 .backup，无需停容器"
+              title={t("ssh.backup.dumpDbTitle")}
+              description={t("ssh.backup.dumpDbDesc")}
             >
-              <Checkbox checked={dumpDatabases} onChange={setDumpDatabases} label="启用无锁热备" />
+              <Checkbox checked={dumpDatabases} onChange={setDumpDatabases} label={t("ssh.backup.dumpDbLabel")} />
             </SettingRow>
 
             <div className="host-form-footer">
               {!onSelectPolicy ? (
                 <ActionButton size="sm" variant="ghost" onClick={() => store.clearRightDockFocus()}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               ) : null}
               <ActionButton
@@ -403,7 +409,7 @@ export function SSHBackupRightPane({
                 disabled={!sourceHostId || (targetKind === "remote_host" && !targetHostId)}
                 onClick={() => void handleSavePolicy()}
               >
-                保存并下发定时策略
+                {t("ssh.backup.savePolicyBtn")}
               </ActionButton>
             </div>
           </div>
@@ -412,15 +418,15 @@ export function SSHBackupRightPane({
 
       {mode === "migrate" ? (
         <SurfacePanel
-          title="零停机跨主机整站与业务栈迁移"
-          meta="源主机全程只读不停服，经本机内存加密管道直传目标主机"
+          title={t("ssh.backup.migTitle")}
+          meta={t("ssh.backup.migMeta")}
         >
           <div className="workspace-stack">
             <div className="host-form-grid">
               <div className="host-form-field">
-                <span className="host-form-label">迁出源主机（只读）</span>
+                <span className="host-form-label">{t("ssh.backup.migSourceLabel")}</span>
                 <Select
-                  label="迁出源主机"
+                  label={t("ssh.backup.migSourceAria")}
                   value={migSourceId}
                   onChange={(v) => {
                     setMigSourceId(v);
@@ -430,9 +436,9 @@ export function SSHBackupRightPane({
                 />
               </div>
               <div className="host-form-field">
-                <span className="host-form-label">迁入目标主机</span>
+                <span className="host-form-label">{t("ssh.backup.migTargetLabel")}</span>
                 <Select
-                  label="迁入目标主机"
+                  label={t("ssh.backup.migTargetAria")}
                   value={migTargetId}
                   onChange={setMigTargetId}
                   options={hostOptions.filter((o) => o.value !== migSourceId)}
@@ -448,12 +454,15 @@ export function SSHBackupRightPane({
                 disabled={!migSourceId}
                 onClick={() => void handleInspectMigration()}
               >
-                扫描可迁资产
+                {t("ssh.backup.scanAssetsBtn")}
               </ActionButton>
               {migCandidate ? (
                 <span className="collection-note">
-                  发现 {migCandidate.sites.length} 个站点 · {migCandidate.stacks.length} 个业务栈 ·{" "}
-                  {migCandidate.db_containers.length} 个数据库
+                  {t("ssh.backup.scanSummary", {
+                    sites: migCandidate.sites.length,
+                    stacks: migCandidate.stacks.length,
+                    dbs: migCandidate.db_containers.length,
+                  })}
                 </span>
               ) : null}
             </div>
@@ -463,7 +472,7 @@ export function SSHBackupRightPane({
                 <div className="workspace-stack">
                   {activeMigCandidate.sites.length > 0 ? (
                     <div className="panel-inset">
-                      <strong>反代与静态站点（自动关联上游容器栈与证书）</strong>
+                      <strong>{t("ssh.backup.migSitesHeading")}</strong>
                       <div className="workspace-stack" style={{ marginTop: "var(--space-2)" }}>
                         {activeMigCandidate.sites.map((site) => (
                           <Checkbox
@@ -481,7 +490,7 @@ export function SSHBackupRightPane({
                               }
                               setSelectedSiteDomains(next);
                             }}
-                            label={`${site.domain} (${site.engine} -> ${site.target}${site.matched_stack ? ` · 关联栈 ${site.matched_stack}` : ""})`}
+                            label={`${site.domain} (${site.engine} -> ${site.target}${site.matched_stack ? t("ssh.backup.linkedStackSuffix", { dir: site.matched_stack }) : ""})`}
                           />
                         ))}
                       </div>
@@ -490,7 +499,7 @@ export function SSHBackupRightPane({
 
                   {activeMigCandidate.stacks.length > 0 ? (
                     <div className="panel-inset">
-                      <strong>Docker Compose 业务栈</strong>
+                      <strong>{t("ssh.backup.migStacksHeading")}</strong>
                       <div className="workspace-stack" style={{ marginTop: "var(--space-2)" }}>
                         {activeMigCandidate.stacks.map((st) => (
                           <Checkbox
@@ -510,24 +519,24 @@ export function SSHBackupRightPane({
                   ) : null}
 
                   <SettingRow
-                    title="目标网关落地方式"
-                    description="可将历史面板站点自动转译为简洁 Caddy 配置并复用原证书"
+                    title={t("ssh.backup.gatewayModeTitle")}
+                    description={t("ssh.backup.gatewayModeDesc")}
                   >
                     <SegmentedPicker
                       size="sm"
-                      ariaLabel="网关落地策略"
+                      ariaLabel={t("ssh.backup.gatewayModeAria")}
                       value={migRewriteGateway}
                       onChange={setMigRewriteGateway}
                       options={[
-                        { value: "caddy", label: "转译为 Caddy" },
-                        { value: "preserve", label: "保留原网关路径" },
+                        { value: "caddy", label: t("ssh.backup.gatewayCaddy") },
+                        { value: "preserve", label: t("ssh.backup.gatewayPreserve") },
                       ]}
                     />
                   </SettingRow>
 
-                  <SettingRow title="数据库热导出与切流前连通验证">
-                    <Checkbox checked={migDumpDB} onChange={setMigDumpDB} label="无锁热导出数据库" />
-                    <Checkbox checked={migVerifySmoke} onChange={setMigVerifySmoke} label="启动后自动验证站点响应" />
+                  <SettingRow title={t("ssh.backup.migOptionsTitle")}>
+                    <Checkbox checked={migDumpDB} onChange={setMigDumpDB} label={t("ssh.backup.migDumpLabel")} />
+                    <Checkbox checked={migVerifySmoke} onChange={setMigVerifySmoke} label={t("ssh.backup.migSmokeLabel")} />
                   </SettingRow>
 
                   <div className="host-form-footer">
@@ -542,7 +551,7 @@ export function SSHBackupRightPane({
                       }
                       onClick={() => void handleStartMigration()}
                     >
-                      启动零停机流式迁移
+                      {t("ssh.backup.startMigBtn")}
                     </ActionButton>
                   </div>
                 </div>
@@ -558,8 +567,8 @@ export function SSHBackupRightPane({
             <SkeletonRows rows={3} />
           ) : !activePolicy ? (
             <EmptyState
-              summary="尚未配置定时增量备份策略；配置后可查看历史快照点并执行原机回滚或异地容灾拉起"
-              actionLabel="+ 新建备份策略"
+              summary={t("ssh.backup.snapsEmptyPolicy")}
+              actionLabel={t("ssh.backup.newPolicyBtn")}
               onAction={() =>
                 store.focusRightDock({
                   entityType: "ssh-backup-create",
@@ -571,13 +580,13 @@ export function SSHBackupRightPane({
             />
           ) : (
             <SurfacePanel
-              title={`历史快照点 · ${activePolicy.title}`}
-              meta={`共 ${snaps.length} 个可恢复时间点（支持原机回滚或一键容灾拉起到新服务器）`}
+              title={t("ssh.backup.snapsTitle", { title: activePolicy.title })}
+              meta={t("ssh.backup.snapsMeta", { count: snaps.length })}
               actions={
                 <>
                   {policies.length > 1 ? (
                     <Select
-                      label="切换备份策略"
+                      label={t("ssh.backup.switchPolicyAria")}
                       value={activePolicy.id}
                       onChange={(nextId) => {
                         setSelectedPolicyId(nextId);
@@ -599,7 +608,7 @@ export function SSHBackupRightPane({
                   ) : null}
                   <IconButton
                     icon="refresh"
-                    label="刷新快照列表"
+                    label={t("ssh.backup.refreshSnapsAria")}
                     spinning={loadingSnaps}
                     onClick={() => void loadSnapshots(activePolicy.id)}
                   />
@@ -609,7 +618,7 @@ export function SSHBackupRightPane({
                     busy={busyKey === `run:${activePolicy.id}`}
                     onClick={() => void handleRunNow(activePolicy)}
                   >
-                    立即备份
+                    {t("ssh.backup.backupNowBtn")}
                   </ActionButton>
                 </>
               }
@@ -618,8 +627,8 @@ export function SSHBackupRightPane({
                 <SkeletonRows rows={3} />
               ) : snaps.length === 0 ? (
                 <EmptyState
-                  summary="尚无已生成的历史快照，请点击「立即备份」生成首个基线快照"
-                  actionLabel="立即备份"
+                  summary={t("ssh.backup.snapsEmpty")}
+                  actionLabel={t("ssh.backup.backupNowBtn")}
                   onAction={() => void handleRunNow(activePolicy)}
                 />
               ) : (
@@ -627,26 +636,31 @@ export function SSHBackupRightPane({
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>快照编号</th>
-                        <th>创建时间</th>
-                        <th className="col-num">总规模 / 本次增量</th>
-                        <th className="col-center">数据库热备</th>
-                        <th className="col-actions">恢复 / 容灾拉起</th>
+                        <th>{t("ssh.backup.colSnapId")}</th>
+                        <th>{t("ssh.backup.colCreatedAt")}</th>
+                        <th className="col-num">{t("ssh.backup.colSizeDelta")}</th>
+                        <th className="col-center">{t("ssh.backup.colDbDump")}</th>
+                        <th className="col-actions">{t("ssh.backup.colRestore")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {snaps.map((sn) => (
                         <tr key={sn.id}>
                           <td className="tabular-nums">
-                            <strong>{sn.id}</strong> {sn.is_latest ? <StatusBadge tone="ok" label="最新" /> : null}
+                            <strong>{sn.id}</strong> {sn.is_latest ? <StatusBadge tone="ok" label={t("ssh.backup.latestBadge")} /> : null}
                           </td>
                           <td className="tabular-nums">{sn.created_at}</td>
                           <td className="col-num tabular-nums">
                             {formatRemoteBytes(sn.total_bytes)}
-                            {sn.delta_bytes !== undefined ? ` (增量 ${formatRemoteBytes(sn.delta_bytes)})` : ""}
+                            {sn.delta_bytes !== undefined
+                              ? t("ssh.backup.deltaSize", { size: formatRemoteBytes(sn.delta_bytes) })
+                              : ""}
                           </td>
                           <td className="col-center">
-                            <StatusBadge tone={sn.has_db_dump ? "ok" : "neutral"} label={sn.has_db_dump ? "含热备" : "纯文件"} />
+                            <StatusBadge
+                              tone={sn.has_db_dump ? "ok" : "neutral"}
+                              label={sn.has_db_dump ? t("ssh.backup.hasDbDump") : t("ssh.backup.filesOnly")}
+                            />
                           </td>
                           <td className="col-actions">
                             <ActionButton
@@ -660,7 +674,7 @@ export function SSHBackupRightPane({
                                 })
                               }
                             >
-                              恢复 / 容灾拉起…
+                              {t("ssh.backup.restoreBtn")}
                             </ActionButton>
                           </td>
                         </tr>
@@ -675,18 +689,23 @@ export function SSHBackupRightPane({
           <ConfirmDialog
             open={Boolean(restoreConfirm)}
             danger
-            title="从快照恢复或异地容灾拉起"
+            title={t("ssh.backup.restoreDialogTitle")}
             items={
               restoreConfirm
-                ? [`快照 ${restoreConfirm.snap.id} (${formatRemoteBytes(restoreConfirm.snap.total_bytes)})`]
+                ? [
+                    t("ssh.backup.restoreDialogItem", {
+                      id: restoreConfirm.snap.id,
+                      size: formatRemoteBytes(restoreConfirm.snap.total_bytes),
+                    }),
+                  ]
                 : []
             }
             consequence={
               restoreConfirm ? (
                 <div className="workspace-stack">
-                  <span>选择要恢复到的目标主机（选原主机即原位回滚，选其他备用机即异地容灾拉起）：</span>
+                  <span>{t("ssh.backup.restoreDialogHint")}</span>
                   <Select
-                    label="恢复目标主机"
+                    label={t("ssh.backup.restoreTargetAria")}
                     value={restoreConfirm.targetHostId}
                     onChange={(val) => setRestoreConfirm((cur) => (cur ? { ...cur, targetHostId: val } : null))}
                     options={hostOptions}
@@ -694,7 +713,7 @@ export function SSHBackupRightPane({
                 </div>
               ) : null
             }
-            confirmLabel="确认流式恢复"
+            confirmLabel={t("ssh.backup.restoreConfirmBtn")}
             busy={busyKey === "restoreSnap"}
             onCancel={() => setRestoreConfirm(null)}
             onConfirm={() => {
@@ -705,7 +724,7 @@ export function SSHBackupRightPane({
                 .restoreSSHBackupSnapshot(rc.policy.id, rc.snap.id, rc.targetHostId, true)
                 .then((run) => {
                   setRestoreConfirm(null);
-                  store.showToast(`已启动快照恢复任务：${run.title}`);
+                  store.showToast(t("ssh.backup.restoringToast", { title: run.title }));
                   void actionApi.show(run.run_id);
                   return store.refreshActivityData();
                 })
@@ -728,6 +747,7 @@ export function SSHBackupMigrationView({
   initialHostId?: string;
   detached?: boolean;
 } = {}) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const { refreshSSH, refreshActivityData } = store;
   useEffect(() => {
@@ -780,7 +800,7 @@ export function SSHBackupMigrationView({
     setLocalError(null);
     try {
       const run = await berthApi.runSSHBackupNow(p.id, true);
-      store.showToast(`已启动增量备份任务：${run.title}`);
+      store.showToast(t("ssh.backup.startedBackupToast", { title: run.title }));
       await store.refreshActivityData();
       void actionApi.show(run.run_id);
     } catch (err) {
@@ -795,7 +815,7 @@ export function SSHBackupMigrationView({
     void berthApi
       .deleteSSHBackupPolicy(p.id, true)
       .then(() => {
-        store.showToast(`已移除策略 ${p.title}`);
+        store.showToast(t("ssh.backup.deletedPolicyToast", { title: p.title }));
         if (!detached && store.rightDockFocus?.entityType === "ssh-backup-snaps" && store.rightDockFocus?.entityId === p.id) {
           store.clearRightDockFocus();
         }
@@ -844,8 +864,8 @@ export function SSHBackupMigrationView({
     if (policies.length === 0) {
       return (
         <EmptyState
-          summary="尚未配置定时增量备份策略；配置后无论是两台服务器互备还是同步回本机电脑，均可全自动去重留存历史快照"
-          actionLabel="+ 创建第一条备份策略"
+          summary={t("ssh.backup.policiesEmpty")}
+          actionLabel={t("ssh.backup.createFirstPolicyBtn")}
           onAction={openCreatePolicy}
         />
       );
@@ -856,11 +876,11 @@ export function SSHBackupMigrationView({
           <table className="data-table">
             <thead>
               <tr>
-                <th>备份策略</th>
-                <th>拓扑流向</th>
-                <th>周期 / 保留</th>
-                <th className="col-center">最近状态</th>
-                <th className="col-actions">操作</th>
+                <th>{t("ssh.backup.colPolicy")}</th>
+                <th>{t("ssh.backup.colTopology")}</th>
+                <th>{t("ssh.backup.colScheduleKeep")}</th>
+                <th className="col-center">{t("ssh.backup.colLastStatus")}</th>
+                <th className="col-actions">{t("ssh.common.colActions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -868,7 +888,7 @@ export function SSHBackupMigrationView({
                 const srcName = hosts.find((h) => h.id === p.source_host_id)?.name ?? p.source_host_id;
                 const dstName =
                   p.target_kind === "local_vault"
-                    ? "本机内容寻址保险库"
+                    ? t("ssh.backup.localVaultName")
                     : (hosts.find((h) => h.id === p.target_host_id)?.name ?? p.target_host_id);
                 const isSelected = detached
                   ? detachedMode === "snaps" && detachedPolicyId === p.id
@@ -893,7 +913,7 @@ export function SSHBackupMigrationView({
                     </td>
                     <td className="tabular-nums">
                       <span className="slot-role-pill">{p.schedule}</span>
-                      <span className="collection-note"> · 留 {p.keep_count} 份</span>
+                      <span className="collection-note">{t("ssh.backup.keepCountLabel", { count: p.keep_count })}</span>
                     </td>
                     <td className="col-center">
                       <StatusBadge
@@ -908,12 +928,12 @@ export function SSHBackupMigrationView({
                         }
                         label={
                           p.last_status === "succeeded"
-                            ? "已成功"
+                            ? t("ssh.backup.statusSucceeded")
                             : p.last_status === "failed"
-                              ? "失败告警"
+                              ? t("ssh.backup.statusFailed")
                               : p.last_status === "pending_provision"
-                                ? "待下发"
-                                : "待首跑"
+                                ? t("ssh.backup.statusPending")
+                                : t("ssh.backup.statusIdle")
                         }
                       />
                     </td>
@@ -925,10 +945,10 @@ export function SSHBackupMigrationView({
                           busy={busyKey === `run:${p.id}`}
                           onClick={() => void handleRunNow(p)}
                         >
-                          立即备份
+                          {t("ssh.backup.backupNowBtn")}
                         </ActionButton>
                         <ActionButton size="sm" variant="secondary" onClick={() => openPolicySnaps(p)}>
-                          快照与恢复
+                          {t("ssh.backup.snapsActionBtn")}
                         </ActionButton>
                         <ActionButton
                           size="sm"
@@ -936,7 +956,7 @@ export function SSHBackupMigrationView({
                           busy={busyKey === `del:${p.id}`}
                           onClick={() => handleDeletePolicy(p)}
                         >
-                          移除
+                          {t("ssh.common.remove")}
                         </ActionButton>
                       </span>
                     </td>
@@ -958,20 +978,20 @@ export function SSHBackupMigrationView({
           <div className="desktop-toolbar-lead">
             <SegmentedPicker
               size="sm"
-              ariaLabel="备份与迁移切换"
+              ariaLabel={t("ssh.backup.detachedTabAria")}
               value={detachedMode}
               onChange={setDetachedMode}
               options={[
-                { value: "snaps", label: `备份策略与快照 (${policies.length})` },
-                { value: "create", label: "+ 新建策略" },
-                { value: "migrate", label: "零停机跨机迁移" },
+                { value: "snaps", label: t("ssh.backup.detachedTabSnaps", { count: policies.length }) },
+                { value: "create", label: t("ssh.backup.detachedTabCreate") },
+                { value: "migrate", label: t("ssh.backup.detachedTabMigrate") },
               ]}
             />
           </div>
           <div className="desktop-toolbar-actions">
             <IconButton
               icon="refresh"
-              label="刷新备份策略"
+              label={t("ssh.backup.refreshPoliciesAria")}
               spinning={loadingPolicies}
               onClick={() => void loadPolicies()}
             />
@@ -999,12 +1019,12 @@ export function SSHBackupMigrationView({
       <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
       <div className="desktop-toolbar">
         <div className="desktop-toolbar-lead">
-          <StatusBadge tone="neutral" label={`定时增量备份 (${policies.length})`} />
+          <StatusBadge tone="neutral" label={t("ssh.backup.summaryBadge", { count: policies.length })} />
         </div>
         <div className="desktop-toolbar-actions">
           <IconButton
             icon="refresh"
-            label="刷新备份策略"
+            label={t("ssh.backup.refreshPoliciesAria")}
             spinning={loadingPolicies}
             onClick={() => void loadPolicies()}
           />
@@ -1020,14 +1040,14 @@ export function SSHBackupMigrationView({
               })
             }
           >
-            跨机迁移
+            {t("ssh.backup.migrateBtn")}
           </ActionButton>
           <ActionButton size="sm" variant="primary" onClick={openCreatePolicy}>
-            + 新建策略
+            {t("ssh.backup.detachedTabCreate")}
           </ActionButton>
           <IconButton
             icon="external"
-            label="在独立窗口打开备份与迁移"
+            label={t("ssh.backup.openWindowAria")}
             onClick={() =>
               void berthApi.openSSHBackupWindow().catch((e) => setLocalError(classifyError(e as Error)))
             }

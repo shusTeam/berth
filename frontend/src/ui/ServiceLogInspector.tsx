@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { berthApi, classifyError, onDesktopEvent, type StructuredUIError } from "../api/client";
 import type { ManagedServiceView } from "../api/types";
+import { useI18n } from "../i18n";
 import { Select, TextField } from "./controls";
 import { ActionButton, FeedbackBanner, IconButton, SkeletonPanel } from "./primitives";
 
@@ -29,6 +30,7 @@ export function ServiceLogInspector({ services, target, visible, onSelect, onClo
 }
 
 function LogPane({ services, target, visible, onSelect, onClose, detached }: Parameters<typeof ServiceLogInspector>[0]) {
+  const { t } = useI18n();
   const [lines, setLines] = useState<string[]>([]);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [unread, setUnread] = useState(0);
@@ -96,13 +98,13 @@ function LogPane({ services, target, visible, onSelect, onClose, detached }: Par
   return (
     <section
       className={detached ? "inline-log-panel inline-log-panel-detached" : "inline-log-panel"}
-      aria-label={`实时日志 · ${target.name}`}
+      aria-label={t("common.log.aria", { name: target.name })}
     >
       <div className="toolbar-row log-inspector-toolbar">
-        <strong>实时输出 · {target.name}</strong>
+        <strong>{t("common.log.title", { name: target.name })}</strong>
         {selectable ? (
           <Select
-            label="切换服务日志"
+            label={t("common.log.switchService")}
             value={target.name}
             options={(services.some((service) => service.name === target.name) ? services : [target, ...services]).map(
               (service) => ({ value: service.name, label: service.name }),
@@ -116,8 +118,8 @@ function LogPane({ services, target, visible, onSelect, onClose, detached }: Par
         <TextField
           type="search"
           style={{ flex: 1 }}
-          aria-label="筛选日志行"
-          placeholder="筛选日志关键词…"
+          aria-label={t("common.log.filterAria")}
+          placeholder={t("common.log.filterPlaceholder")}
           value={search}
           onChange={(event) => {
             follow.current = event.target.value === "";
@@ -125,11 +127,11 @@ function LogPane({ services, target, visible, onSelect, onClose, detached }: Par
           }}
         />
         <ActionButton size="sm" onClick={() => { setSearch(""); latest(); }}>
-          跳到最新{unread > 0 ? ` · 新增 ${unread} 条` : ""}
+          {unread > 0 ? t("common.log.jumpLatestUnread", { count: unread }) : t("common.log.jumpLatest")}
         </ActionButton>
         {!detached ? <>
-          <ActionButton size="sm" onClick={() => void berthApi.openServiceLogWindow(target.project_id, target.name, target.container_ref ?? "", target.since_start ?? true).catch((reason) => setError(classifyError(String(reason))))}>在新窗口打开</ActionButton>
-          <IconButton icon="close" label="收起日志" onClick={onClose} />
+          <ActionButton size="sm" onClick={() => void berthApi.openServiceLogWindow(target.project_id, target.name, target.container_ref ?? "", target.since_start ?? true).catch((reason) => setError(classifyError(String(reason))))}>{t("common.openInNewWindow")}</ActionButton>
+          <IconButton icon="close" label={t("common.log.collapse")} onClick={onClose} />
         </> : null}
       </div>
       <FeedbackBanner error={error} onDismiss={() => setError(null)} />
@@ -148,7 +150,7 @@ function LogPane({ services, target, visible, onSelect, onClose, detached }: Par
             if (atBottom && unread > 0) setUnread(0);
           }}
         >
-          {filtered.length > 0 ? filtered.join("\n") : "暂无日志输出"}
+          {filtered.length > 0 ? filtered.join("\n") : t("common.log.empty")}
         </pre>
       )}
     </section>

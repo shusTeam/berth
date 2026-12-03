@@ -1,31 +1,32 @@
-//go:build !windows
+//go:build darwin
 
 package safety
 
+/*
+#cgo darwin CFLAGS: -x objective-c -fobjc-arc
+#cgo darwin LDFLAGS: -framework Foundation
+#include <stdlib.h>
+#include "trash_darwin.h"
+*/
+import "C"
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"time"
+	"unsafe"
 )
 
 func platformMoveToTrash(absPath string) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	trashDir := filepath.Join(home, ".Trash")
-	if err := os.MkdirAll(trashDir, 0o700); err != nil {
-		return err
-	}
-	base := filepath.Base(absPath)
-	dst := filepath.Join(trashDir, base)
-	if _, err := os.Lstat(dst); err == nil {
-		rnd, _ := RandomHex(4)
-		dst = filepath.Join(trashDir, fmt.Sprintf("%s-%s-%s", base, time.Now().Format("150405"), rnd))
-	}
-	if err := os.Rename(absPath, dst); err != nil {
-		return fmt.Errorf("移入废纸篓失败 (%s -> %s): %w", absPath, dst, err)
+	cPath := C.CString(absPath)
+	defer C.free(unsafe.Pointer(cPath))
+
+	var cErr *C.char
+	rc := C.berthMoveToTrash(cPath, &cErr)
+	if rc != 0 {
+		msg := "trashItemAtURL failed"
+		if cErr != nil {
+			msg = C.GoString(cErr)
+			C.free(unsafe.Pointer(cErr))
+		}
+		return fmt.Errorf("移入废纸篓失败 (%s): %s", absPath, msg)
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from "react";
 import { berthApi, onDesktopEvent } from "../api/client";
 import type { Appearance } from "../api/types";
+import { applyLocalePref, LOCALE_STORAGE_KEY, normalizeLocalePref, syncLocaleFromStorage } from "../i18n";
 import type { ThemeMode } from "./primitives";
 
 const THEME_STORAGE_KEY = "berth.theme.mode";
@@ -100,6 +101,10 @@ function applyAppearanceToDocument(ap: AppearanceLike | null): void {
   } else {
     root.removeAttribute("data-compact-rows");
   }
+
+  if (typeof ap?.locale === "string" && ap.locale.trim()) {
+    applyLocalePref(normalizeLocalePref(ap.locale), { persist: true });
+  }
 }
 
 export function WindowThemeSync({ isPrimary = false, children }: { isPrimary?: boolean; children?: ReactNode }) {
@@ -128,6 +133,9 @@ export function WindowThemeSync({ isPrimary = false, children }: { isPrimary?: b
 
     syncThemeFromStorage();
     syncAppearanceFromStorage();
+    if (typeof localStorage !== "undefined" && localStorage.getItem(LOCALE_STORAGE_KEY) !== null) {
+      syncLocaleFromStorage();
+    }
 
     if (!isPrimary && typeof berthApi?.getAppearance === "function") {
       void berthApi
@@ -143,6 +151,9 @@ export function WindowThemeSync({ isPrimary = false, children }: { isPrimary?: b
     const onStorage = (event: StorageEvent) => {
       if (event.key === null || event.key === THEME_STORAGE_KEY) {
         syncThemeFromStorage(event.key === THEME_STORAGE_KEY ? event.newValue : undefined);
+      }
+      if (event.key === null || event.key === LOCALE_STORAGE_KEY) {
+        syncLocaleFromStorage(event.key === LOCALE_STORAGE_KEY ? event.newValue : null);
       }
       if (event.key === null || event.key === APPEARANCE_CACHE_KEY) {
         if (event.key === APPEARANCE_CACHE_KEY && event.newValue === null) {
@@ -180,6 +191,19 @@ export function WindowThemeSync({ isPrimary = false, children }: { isPrimary?: b
       offs.push(
         onDesktopEvent<unknown>("appearance:changed", (payload) => {
           applyAppearanceToDocument(unwrapAppearance(payload));
+        }),
+      );
+      offs.push(
+        onDesktopEvent<unknown>("locale:changed", (payload) => {
+          if (typeof payload === "string") {
+            applyLocalePref(normalizeLocalePref(payload), { persist: true });
+          } else if (payload && typeof payload === "object") {
+            const rec = payload as { pref?: unknown; effective?: unknown };
+            const pref = typeof rec.pref === "string" ? normalizeLocalePref(rec.pref) : "system";
+            const forceEffective =
+              rec.effective === "zh-CN" || rec.effective === "en-US" ? rec.effective : undefined;
+            applyLocalePref(pref, { persist: true, forceEffective });
+          }
         }),
       );
     }

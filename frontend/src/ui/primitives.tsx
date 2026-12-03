@@ -7,6 +7,7 @@ import {
   type DockBackPayload, type StructuredUIError, type ToolWindowState,
 } from "../api/client";
 import { formatAbsoluteTime, formatRelativeTime, shortenMiddlePath } from "../api/viewModels";
+import { t, useI18n, type LocalePref } from "../i18n";
 import { moveWithin } from "./useChartPreview";
 import { useDialogFocus } from "./useDialogFocus";
 import { InlineCollapse, TextField } from "./controls";
@@ -14,7 +15,7 @@ import { MorphIcon, type IconName } from "./MorphIcon";
 import { AnchoredMenu, menuAnchor, type MenuAnchorPoint } from "./AnchoredMenu";
 import { prefersReducedMotion, usePresence } from "./usePresence";
 import { MOTION_MS } from "./designTokens";
-import { useCopy, COPY_FAILED_TEXT } from "./useCopy";
+import { getCopyFailedText, useCopy } from "./useCopy";
 import { CopyPill } from "./CopyPill";
 import { Tooltip, useTooltip, type TooltipOptions } from "./useTooltip";
 export { Tooltip };
@@ -100,17 +101,28 @@ export interface TitleBreadcrumb {
   statusText?: string;
 }
 
-export const WORKSPACE_TITLES: Record<WorkspaceKey, string> = {
-  overview: "概览",
-  projects: "项目",
-  machine: "本机",
-  hosts: "远程主机",
-  space: "空间",
-  env: "开发环境",
-  plugins: "插件",
-  settings: "设置",
-  activity: "活动",
-};
+export function getWorkspaceTitle(key: WorkspaceKey): string {
+  switch (key) {
+    case "overview":
+      return t("common.workspace.overview");
+    case "projects":
+      return t("common.workspace.projects");
+    case "machine":
+      return t("common.workspace.machine");
+    case "hosts":
+      return t("common.workspace.hosts");
+    case "space":
+      return t("common.workspace.space");
+    case "env":
+      return t("common.workspace.env");
+    case "plugins":
+      return t("common.workspace.plugins");
+    case "settings":
+      return t("common.workspace.settings");
+    case "activity":
+      return t("common.workspace.activity");
+  }
+}
 
 const MAC_SPINNER_PETALS = Array.from({ length: 12 }, (_, idx) => ({
   angle: idx * 30,
@@ -402,7 +414,7 @@ export function FilterChipBar<T extends string>({
   value,
   onChange,
   moreItems,
-  moreLabel = "更多筛选",
+  moreLabel,
 }: {
   ariaLabel: string;
   items: { value: T; label: string; count?: number | string }[];
@@ -411,6 +423,8 @@ export function FilterChipBar<T extends string>({
   moreItems?: { value: T; label: string; count?: number | string }[];
   moreLabel?: string;
 }) {
+  const { t } = useI18n();
+  const effectiveMoreLabel = moreLabel ?? t("common.filter.more");
   const [anchor, setAnchor] = useState<MenuAnchorPoint | null>(null);
   const [moreHovered, setMoreHovered] = useState(false);
   const activeMoreItem = moreItems?.find((item) => item.value === value);
@@ -450,7 +464,7 @@ export function FilterChipBar<T extends string>({
             onMouseLeave={() => setMoreHovered(false)}
             onClick={(event) => setAnchor(anchor ? null : menuAnchor(event))}
           >
-            <span>{activeMoreItem ? activeMoreItem.label : moreLabel}</span>
+            <span>{activeMoreItem ? activeMoreItem.label : effectiveMoreLabel}</span>
             {activeMoreItem && activeMoreItem.count !== undefined && activeMoreItem.count !== "" ? (
               <span className="filter-chip-count tabular-nums">{activeMoreItem.count}</span>
             ) : null}
@@ -459,7 +473,7 @@ export function FilterChipBar<T extends string>({
           {anchor ? (
             <AnchoredMenu
               anchor={anchor}
-              label={moreLabel}
+              label={effectiveMoreLabel}
               onClose={() => setAnchor(null)}
               items={moreItems.map((item) => ({
                 label: item.label,
@@ -568,6 +582,7 @@ export function TagPill({
 }
 
 export function PathChip({ path, maxChars = 42 }: { path: string; maxChars?: number }) {
+  const { t } = useI18n();
   const { copied, failed, copy } = useCopy();
   const shortened = shortenMiddlePath(path, maxChars);
 
@@ -578,10 +593,10 @@ export function PathChip({ path, maxChars = 42 }: { path: string; maxChars?: num
       </Tooltip>
       <IconButton
         icon={copied ? "check" : "copy"}
-        label={copied ? "路径已复制" : `复制路径 ${path}`}
+        label={copied ? t("common.path.copied") : t("common.path.copy", { path })}
         onClick={() => void copy(path)}
       />
-      {failed ? <span className="path-chip-fail" role="alert">{COPY_FAILED_TEXT}</span> : null}
+      {failed ? <span className="path-chip-fail" role="alert">{getCopyFailedText()}</span> : null}
     </span>
   );
 }
@@ -654,6 +669,7 @@ export function FeedbackBanner({
   onDismiss?: () => void;
   dismissLabel?: string;
 }) {
+  const { t } = useI18n();
   const [lastError, setLastError] = useState<StructuredUIError | null>(error);
   useEffect(() => {
     if (error) setLastError(error);
@@ -671,7 +687,7 @@ export function FeedbackBanner({
       <span title={shown.detail}>{shown.message}</span>
       {onDismiss ? (
         dismissLabel ? <ActionButton size="sm" onClick={onDismiss}>{dismissLabel}</ActionButton>
-          : <IconButton icon="close" label={shown.kind === "info" || shown.kind === "success" ? "关闭提示" : "关闭错误提示"} onClick={onDismiss} />
+          : <IconButton icon="close" label={shown.kind === "info" || shown.kind === "success" ? t("common.banner.dismissInfo") : t("common.banner.dismissError")} onClick={onDismiss} />
       ) : null}
     </div>
   );
@@ -772,12 +788,13 @@ export function SkeletonPanel({
   error?: StructuredUIError | null;
   onRetry?: () => void;
 }) {
+  const { t } = useI18n();
   if (error) {
     return (
       <div role="alert">
         <EmptyState
-          summary={`暂时没读到数据：${error.message}`}
-          actionLabel={onRetry ? "重试" : undefined}
+          summary={t("common.skeleton.readFailed", { message: error.message })}
+          actionLabel={onRetry ? t("common.retry") : undefined}
           onAction={onRetry}
         />
       </div>
@@ -786,7 +803,7 @@ export function SkeletonPanel({
 
   if (variant === "cards") {
     return (
-      <div className="fold-card-list" role="status" aria-label="正在加载视图">
+      <div className="fold-card-list" role="status" aria-label={t("common.skeleton.cards")}>
         {Array.from({ length: rows }).map((_, idx) => (
           <div key={idx} className="fold-card" aria-hidden="true">
             <div className="fold-card-head">
@@ -807,7 +824,7 @@ export function SkeletonPanel({
 
   if (variant === "volumes") {
     return (
-      <div className="volume-list" role="status" aria-label="正在测量磁盘容量">
+      <div className="volume-list" role="status" aria-label={t("common.skeleton.volumes")}>
         {Array.from({ length: Math.max(1, rows) }).map((_, idx) => (
           <div key={idx} className="volume-row" aria-hidden="true">
             <div className="macos-storage-top">
@@ -828,7 +845,7 @@ export function SkeletonPanel({
 
   if (variant === "workbench") {
     return (
-      <div className="gate-stage-grid" role="status" aria-label="正在识别项目门禁与容器线索">
+      <div className="gate-stage-grid" role="status" aria-label={t("common.skeleton.workbench")}>
         {[0, 1, 2].map((col) => (
           <div key={col} className="gate-stage-col" aria-hidden="true">
             <span className="skel-bar skeleton-shimmer" style={{ width: "45%" }} />
@@ -844,7 +861,7 @@ export function SkeletonPanel({
 
   if (variant === "terminal") {
     return (
-      <div className="log-terminal" role="status" aria-label="正在读取输出">
+      <div className="log-terminal" role="status" aria-label={t("common.skeleton.terminal")}>
         <div className="skel-row-stack" aria-hidden="true">
           <span className="skel-bar skeleton-shimmer" style={{ width: "69%" }} />
           <span className="skel-bar skeleton-shimmer" style={{ width: "51%" }} />
@@ -857,7 +874,7 @@ export function SkeletonPanel({
   if (variant === "table") {
     const nameWidths = ["59%", "47%", "67%", "53%"];
     return (
-      <div className="surface-card skel-table" role="status" aria-label="正在加载列表数据">
+      <div className="surface-card skel-table" role="status" aria-label={t("common.skeleton.table")}>
         <div className="skel-table-head" aria-hidden="true">
           <span className="skel-bar skeleton-shimmer" style={{ width: "37%" }} />
           <span className="skel-bar skeleton-shimmer" style={{ width: "45%" }} />
@@ -879,7 +896,7 @@ export function SkeletonPanel({
   if (variant === "git-diff") {
     const widths = ["71%", "49%", "83%", "61%", "39%", "75%"];
     return (
-      <div className="git-diff-pane" data-detached={detached ? "true" : undefined} role="status" aria-label="正在读取代码差异">
+      <div className="git-diff-pane" data-detached={detached ? "true" : undefined} role="status" aria-label={t("common.skeleton.gitDiff")}>
         <div className="git-diff-head" aria-hidden="true">
           <span className="skel-bar skel-bar-title skeleton-shimmer" style={{ width: "33%" }} />
           <span className="toolbar-spacer" />
@@ -913,7 +930,7 @@ export function SkeletonPanel({
   if (variant === "git-graph") {
     const widths = ["65%", "51%", "73%", "45%"];
     return (
-      <div className="surface-card" role="status" aria-label="正在加载提交历史">
+      <div className="surface-card" role="status" aria-label={t("common.skeleton.gitGraph")}>
         {Array.from({ length: rows }).map((_, idx) => (
           <div key={idx} className="skel-graph-row" aria-hidden="true">
             <span className="skel-graph-node skeleton-shimmer" />
@@ -930,7 +947,7 @@ export function SkeletonPanel({
 
   if (variant === "git-workbench") {
     return (
-      <div className="git-workbench-root" data-detached={detached ? "true" : undefined} role="status" aria-label="正在加载 Git 工作台">
+      <div className="git-workbench-root" data-detached={detached ? "true" : undefined} role="status" aria-label={t("common.skeleton.gitWorkbench")}>
         <div className="toolbar-row" aria-hidden="true">
           <span className="skel-pill skeleton-shimmer" />
           <span className="skel-pill skeleton-shimmer" />
@@ -961,7 +978,7 @@ export function SkeletonPanel({
 
   if (variant === "db-grid") {
     return (
-      <div className="skel-db-grid" role="status" aria-label="正在读取数据表样本">
+      <div className="skel-db-grid" role="status" aria-label={t("common.skeleton.dbGrid")}>
         <div className="skel-db-grid-row skel-db-grid-head" aria-hidden="true">
           {[0, 1, 2, 3].map((c) => (
             <span key={c} className="skel-bar skeleton-shimmer" style={{ width: "55%" }} />
@@ -980,7 +997,7 @@ export function SkeletonPanel({
 
   if (variant === "db-workbench") {
     return (
-      <div className="git-workbench-root" data-detached={detached ? "true" : undefined} role="status" aria-label="正在连接并扫描数据库结构">
+      <div className="git-workbench-root" data-detached={detached ? "true" : undefined} role="status" aria-label={t("common.skeleton.dbWorkbench")}>
         <div className="toolbar-row" aria-hidden="true">
           <span className="skel-pill skeleton-shimmer" />
           <span className="skel-bar skeleton-shimmer" style={{ width: "29%" }} />
@@ -1009,7 +1026,7 @@ export function SkeletonPanel({
 
   if (variant === "form-card") {
     return (
-      <div className="sunken-groove" role="status" aria-label="正在读取配置">
+      <div className="sunken-groove" role="status" aria-label={t("common.skeleton.formCard")}>
         <div className="groove-row" aria-hidden="true">
           <span className="skel-bar skel-bar-title skeleton-shimmer" style={{ width: "27%" }} />
           <span className="skel-pill skeleton-shimmer" />
@@ -1036,6 +1053,7 @@ export function SkeletonPanel({
 
 /** 相对时间统一入口：显示「x 分钟前」，悬停给出本地绝对时间。 */
 export function RelativeTime({ iso }: { iso?: string }) {
+  useI18n();
   const absolute = formatAbsoluteTime(iso);
   const tip = useTooltip<HTMLTimeElement>(absolute || undefined);
   return (
@@ -1069,6 +1087,7 @@ export function StageProgressBar({
   warn?: number;
   label?: string;
 }) {
+  const { t } = useI18n();
   const safeTotal = Math.max(total, 1);
   const okPct = Math.min(100, (done / safeTotal) * 100);
   const actPct = Math.min(100 - okPct, (active / safeTotal) * 100);
@@ -1076,7 +1095,7 @@ export function StageProgressBar({
   return (
     <div className="stage-progress" role="status" aria-live="polite">
       <div className="stage-progress-head">
-        <span>{label ?? "执行进度"}</span>
+        <span>{label ?? t("common.progress.defaultLabel")}</span>
         <span className="tabular-nums">
           {done} / {total}
         </span>
@@ -1144,12 +1163,8 @@ export function OverlayDialog({
 /** toast 只承载成功与中性提示；失败留在所在区块用 FeedbackBanner，不走 toast。 */
 export type ToastTone = "ok" | "info";
 
-const TOAST_BADGE: Record<ToastTone, { tone: BadgeTone; label: string }> = {
-  ok: { tone: "ok", label: "完成" },
-  info: { tone: "info", label: "提示" },
-};
-
 export function ToastPill({ message, tone = "ok" }: { message: string | null; tone?: ToastTone }) {
+  const { t } = useI18n();
   const [last, setLast] = useState<{ message: string; tone: ToastTone } | null>(message ? { message, tone } : null);
   useEffect(() => {
     if (message) setLast({ message, tone });
@@ -1157,10 +1172,11 @@ export function ToastPill({ message, tone = "ok" }: { message: string | null; to
   const { mounted, stage } = usePresence(Boolean(message));
   const shown = message ? { message, tone } : last;
   if (!mounted || !shown) return null;
-  const badge = TOAST_BADGE[shown.tone];
+  const badgeTone: BadgeTone = shown.tone === "ok" ? "ok" : "info";
+  const badgeLabel = shown.tone === "ok" ? t("common.toast.ok") : t("common.toast.info");
   return (
     <div className="toast-pill" data-tone={shown.tone} data-stage={stage} role="status" aria-live="polite">
-      <StatusBadge tone={badge.tone} label={badge.label} />
+      <StatusBadge tone={badgeTone} label={badgeLabel} />
       <span>{shown.message}</span>
     </div>
   );
@@ -1203,6 +1219,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
   const confirmFieldId = useId();
   const canConfirm = !disabled && !busy && (!confirmation || confirmation.value.trim() === confirmation.expected);
   return (
@@ -1214,7 +1231,7 @@ export function ConfirmDialog({
             <div key={idx} className="groove-row">
               <code>{it}</code>
               {confirmation && it === confirmation.expected ? (
-                <CopyPill value={it} label="复制" title={`点击复制 ${it}`} />
+                <CopyPill value={it} label={t("common.copy")} title={t("common.copyPill.clickToCopy", { value: it })} />
               ) : null}
             </div>
           ))}
@@ -1245,7 +1262,7 @@ export function ConfirmDialog({
       ) : null}
       <FeedbackBanner error={error} />
       <div className="dialog-actions">
-        <ActionButton disabled={busy} onClick={onCancel}>取消</ActionButton>
+        <ActionButton disabled={busy} onClick={onCancel}>{t("common.cancel")}</ActionButton>
         {secondary}
         <ActionButton variant={danger ? "danger-solid" : "primary"} busy={busy} disabled={!canConfirm} onClick={onConfirm}>
           {confirmLabel}
@@ -1273,6 +1290,8 @@ export function TitleBar({
   pendingApprovalsCount = 0,
   themeMode,
   onCycleTheme,
+  localePref,
+  onChangeLocale,
   extraActions,
   summary,
   maximised,
@@ -1298,6 +1317,8 @@ export function TitleBar({
   pendingApprovalsCount?: number;
   themeMode?: ThemeMode;
   onCycleTheme?: () => void;
+  localePref?: LocalePref;
+  onChangeLocale?: (next: LocalePref) => void;
   extraActions?: ReactNode;
   summary: HeaderSummary | null;
   maximised: boolean;
@@ -1306,6 +1327,8 @@ export function TitleBar({
   onToggleMaximise: () => void;
   onHideToTray: () => void;
 }) {
+  const { t } = useI18n();
+  const [langAnchor, setLangAnchor] = useState<MenuAnchorPoint | null>(null);
   const platform = summary?.platform ?? detectClientPlatform();
   const isMac = platform === "darwin";
   const shortcutLabel = isMac ? "⌘K" : "Ctrl+K";
@@ -1316,10 +1339,10 @@ export function TitleBar({
   const ringDash = runningTasksCount > 0 ? (ringCircumference * Math.max(8, runningTasksPct)) / 100 : 0;
   const activityTipLabel =
     runningTasksCount > 0
-      ? `${runningTasksCount} 个任务执行中 · 点击查看实时步骤`
+      ? t("common.titlebar.tasksRunningTip", { count: runningTasksCount })
       : pendingApprovalsCount > 0
-        ? `${pendingApprovalsCount} 项待确认审批 · 点击前往活动中心`
-        : "活动与回滚中心";
+        ? t("common.titlebar.approvalsTip", { count: pendingApprovalsCount })
+        : t("common.titlebar.activityCenter");
 
   return (
     <header
@@ -1342,7 +1365,7 @@ export function TitleBar({
           <span className="titlebar-no-drag titlebar-fixed-item">
             <IconButton
               icon={sidebarCollapsed ? "sidebar-closed" : "sidebar-open"}
-              label={sidebarCollapsed ? "展开导航侧栏" : "收起导航侧栏"}
+              label={sidebarCollapsed ? t("common.titlebar.expandSidebar") : t("common.titlebar.collapseSidebar")}
               shortcut={modSidebar}
               onClick={onToggleSidebar}
             />
@@ -1360,7 +1383,7 @@ export function TitleBar({
               </>
             ) : null}
             <b className="titlebar-page-title">
-              {breadcrumb?.currentLabel ?? WORKSPACE_TITLES[activeWorkspace]}
+              {breadcrumb?.currentLabel ?? getWorkspaceTitle(activeWorkspace)}
             </b>
           </div>
         </Tooltip>
@@ -1370,31 +1393,31 @@ export function TitleBar({
         {pageTools ? <div className="titlebar-tools">{pageTools}</div> : null}
         {extraActions}
         {onOpenPalette ? (
-          <Tooltip label="全局搜索与命令跳转" shortcut={shortcutLabel} placement="bottom">
+          <Tooltip label={t("common.titlebar.paletteTip")} shortcut={shortcutLabel} placement="bottom">
             <button
               type="button"
               className="cmdk-trigger ctrl-focus"
               onClick={onOpenPalette}
-              aria-label={`搜索或跳转 (${shortcutLabel})`}
+              aria-label={t("common.titlebar.paletteAria", { shortcut: shortcutLabel })}
             >
               <MorphIcon name="search" />
-              <span className="cmdk-label">搜索或跳转</span>
+              <span className="cmdk-label">{t("common.titlebar.paletteLabel")}</span>
               <kbd className="kbd-hint">{isMac ? "⌘K" : "Ctrl K"}</kbd>
             </button>
           </Tooltip>
         ) : null}
         {onOpenActivity ? (
-          <Tooltip label={activityTipLabel} shortcut="中键新窗" placement="bottom">
+          <Tooltip label={activityTipLabel} shortcut={t("common.titlebar.middleClickNewWin")} placement="bottom">
             <button
               type="button"
               className="titlebar-activity-btn ctrl-focus"
               data-active={activeWorkspace === "activity" || runningTasksCount > 0 ? "true" : undefined}
-              aria-label="打开活动中心"
+              aria-label={t("common.titlebar.openActivityAria")}
               onClick={onOpenActivity}
               onAuxClick={(event) => {
                 if (event.button !== 1) return;
                 event.preventDefault();
-                void berthApi.openToolWindow("activity", "/?view=activity", "Berth 活动", 855, 633, true).catch(() => undefined);
+                void berthApi.openToolWindow("activity", "/?view=activity", t("common.titlebar.activityWinTitle"), 855, 633, true).catch(() => undefined);
               }}
             >
               <svg className="activity-ring-svg" viewBox="0 0 17 17" aria-hidden="true">
@@ -1412,7 +1435,9 @@ export function TitleBar({
                   />
                 ) : null}
               </svg>
-              <span className="tabular-nums">{runningTasksCount > 0 ? `${runningTasksCount} 运行中` : "活动"}</span>
+              <span className="tabular-nums">
+                {runningTasksCount > 0 ? t("common.titlebar.tasksRunningShort", { count: runningTasksCount }) : getWorkspaceTitle("activity")}
+              </span>
               {pendingApprovalsCount > 0 ? (
                 <span className="activity-approval-badge tabular-nums">{pendingApprovalsCount}</span>
               ) : null}
@@ -1422,14 +1447,63 @@ export function TitleBar({
         {onCycleTheme ? (
           <IconButton
             icon={themeMode === "dark" ? "moon" : themeMode === "light" ? "sun" : "system"}
-            label={"切换主题，当前" + (themeMode === "dark" ? "深色" : themeMode === "light" ? "浅色" : "跟随系统")}
+            label={t("common.theme.switchLabel", {
+              current:
+                themeMode === "dark"
+                  ? t("common.theme.dark")
+                  : themeMode === "light"
+                    ? t("common.theme.light")
+                    : t("common.theme.system"),
+            })}
             onClick={onCycleTheme}
+          />
+        ) : null}
+        {onChangeLocale ? (
+          <IconButton
+            icon="globe"
+            label={t("common.locale.switchLabel", {
+              current:
+                localePref === "zh-CN"
+                  ? t("common.locale.zh")
+                  : localePref === "en-US"
+                    ? t("common.locale.en")
+                    : t("common.locale.system"),
+            })}
+            expanded={Boolean(langAnchor)}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect();
+              setLangAnchor({ left: rect.left, top: rect.top, bottom: rect.bottom + 3 });
+            }}
+          />
+        ) : null}
+        {langAnchor && onChangeLocale ? (
+          <AnchoredMenu
+            anchor={langAnchor}
+            onClose={() => setLangAnchor(null)}
+            label={t("common.locale.menuLabel")}
+            items={[
+              {
+                label: t("common.locale.system"),
+                checked: !localePref || localePref === "system",
+                action: () => onChangeLocale("system"),
+              },
+              {
+                label: t("common.locale.zh"),
+                checked: localePref === "zh-CN",
+                action: () => onChangeLocale("zh-CN"),
+              },
+              {
+                label: t("common.locale.en"),
+                checked: localePref === "en-US",
+                action: () => onChangeLocale("en-US"),
+              },
+            ]}
           />
         ) : null}
         {onToggleOverviewCard ? (
           <IconButton
             icon={overviewCardOpen ? "overview-open" : "overview-closed"}
-            label={overviewCardOpen ? "收起概览卡片" : "展开概览卡片"}
+            label={overviewCardOpen ? t("common.titlebar.collapseOverview") : t("common.titlebar.expandOverview")}
             shortcut={modOverview}
             pressed={Boolean(overviewCardOpen)}
             onClick={() => onToggleOverviewCard()}
@@ -1438,7 +1512,13 @@ export function TitleBar({
         {onToggleRightDock ? (
           <IconButton
             icon={rightDockDisabled ? "dock-closed" : rightDockOpen ? "dock-open" : "dock-closed"}
-            label={rightDockDisabled ? "当前页面无右侧操作面板" : rightDockOpen ? "关闭右侧操作面板" : "打开右侧操作面板"}
+            label={
+              rightDockDisabled
+                ? t("common.titlebar.noRightDock")
+                : rightDockOpen
+                  ? t("common.titlebar.closeRightDock")
+                  : t("common.titlebar.openRightDock")
+            }
             shortcut={rightDockDisabled ? undefined : modRightDock}
             pressed={Boolean(!rightDockDisabled && rightDockOpen)}
             disabled={Boolean(rightDockDisabled)}
@@ -1451,18 +1531,18 @@ export function TitleBar({
 
       {platform !== "darwin" ? (
         <div className="win-controls titlebar-no-drag">
-          <button type="button" className="win-btn win-btn-min" aria-label="最小化窗口" onClick={onMinimise}>
+          <button type="button" className="win-btn win-btn-min" aria-label={t("common.window.minimise")} onClick={onMinimise}>
             <MorphIcon name="minimise" />
           </button>
           <button
             type="button"
             className="win-btn win-btn-max"
-            aria-label={maximised ? "向下还原窗口" : "最大化窗口"}
+            aria-label={maximised ? t("common.window.restore") : t("common.window.maximise")}
             onClick={onToggleMaximise}
           >
             <MorphIcon name={maximised ? "restore" : "maximise"} />
           </button>
-          <button type="button" className="win-btn win-btn-close" aria-label="关闭窗口" onClick={onHideToTray}>
+          <button type="button" className="win-btn win-btn-close" aria-label={t("common.window.close")} onClick={onHideToTray}>
             <MorphIcon name="close" />
           </button>
         </div>
@@ -1488,6 +1568,7 @@ export function CompactWindowBar({
   dockBackTarget?: DockBackPayload;
   onDockBack?: () => void;
 }) {
+  const { t } = useI18n();
   const platform = detectClientPlatform();
   const session = currentToolSession();
   const [state, setState] = useState<ToolWindowState>();
@@ -1524,7 +1605,7 @@ export function CompactWindowBar({
     }
   }
 
-  const maximiseLabel = state?.maximised ? "向下还原窗口" : "最大化窗口";
+  const maximiseLabel = state?.maximised ? t("common.window.restore") : t("common.window.maximise");
   const handleToggleMaximise = () =>
     void operate(async (id) => {
       const maximised = await toggleToolWindowMaximise(id);
@@ -1550,7 +1631,7 @@ export function CompactWindowBar({
           {dockBackTarget || onDockBack ? (
             <IconButton
               icon="dock-in"
-              label="收回至主窗口右侧操作栏"
+              label={t("common.window.dockBack")}
               disabled={pending}
               onClick={() => {
                 if (onDockBack) {
@@ -1569,7 +1650,7 @@ export function CompactWindowBar({
           ) : null}
           {session ? <IconButton
             icon={state?.pinned ? "pin" : "unpin"}
-            label={state?.pinned ? "取消窗口置顶" : "窗口置顶"}
+            label={state?.pinned ? t("common.window.unpin") : t("common.window.pin")}
             disabled={pending || !state}
             onClick={() => void operate(async (id) => {
               const pinned = await setToolWindowPinned(id, !state?.pinned);
@@ -1578,13 +1659,13 @@ export function CompactWindowBar({
           /> : null}
           {session && platform !== "darwin" ? (
             <span className="compact-win-controls">
-              <button type="button" className="win-btn win-btn-min" aria-label="最小化窗口" title="最小化窗口" disabled={pending} onClick={() => void operate(minimiseToolWindow)}>
+              <button type="button" className="win-btn win-btn-min" aria-label={t("common.window.minimise")} title={t("common.window.minimise")} disabled={pending} onClick={() => void operate(minimiseToolWindow)}>
                 <MorphIcon name="minimise" />
               </button>
               <button type="button" className="win-btn win-btn-max" aria-label={maximiseLabel} title={maximiseLabel} disabled={pending || !state} onClick={handleToggleMaximise}>
                 <MorphIcon name={state?.maximised ? "restore" : "maximise"} />
               </button>
-              <button type="button" className="win-btn win-btn-close compact-winbar-close" aria-label="关闭窗口" title="关闭窗口" disabled={pending} onClick={() => void operate(closeToolWindow)}>
+              <button type="button" className="win-btn win-btn-close compact-winbar-close" aria-label={t("common.window.close")} title={t("common.window.close")} disabled={pending} onClick={() => void operate(closeToolWindow)}>
                 <MorphIcon name="close" />
               </button>
             </span>
@@ -1599,7 +1680,7 @@ export function CompactWindowBar({
 export function InlineConfirmRow({
   open,
   message,
-  label = "操作确认",
+  label,
   secondary,
   confirmLabel,
   danger = true,
@@ -1621,6 +1702,8 @@ export function InlineConfirmRow({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const { t } = useI18n();
+  const effectiveLabel = label ?? t("common.confirm.actionTitle");
   const rowRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const presence = usePresence(open);
@@ -1651,7 +1734,7 @@ export function InlineConfirmRow({
       inert={exiting}
       data-tone={danger ? "danger" : "accent"}
       role="alertdialog"
-      aria-label={label}
+      aria-label={effectiveLabel}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || busy) return;
         event.preventDefault();
@@ -1674,7 +1757,7 @@ export function InlineConfirmRow({
         </label>
       ) : null}
       <div className="inline-confirm-actions">
-        <ActionButton size="sm" disabled={busy} onClick={onCancel}>取消</ActionButton>
+        <ActionButton size="sm" disabled={busy} onClick={onCancel}>{t("common.cancel")}</ActionButton>
         {secondary}
         <ActionButton size="sm" variant={danger ? "danger-solid" : "primary"} busy={busy} disabled={!canConfirm} onClick={onConfirm}>
           {confirmLabel}
@@ -1761,6 +1844,7 @@ export function NavRail({
   pluginCount?: number;
   onSelect: (ws: WorkspaceKey) => void;
 }) {
+  const { t } = useI18n();
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Partial<Record<WorkspaceKey, boolean>>>(() => ({ [active]: true }));
   const railInnerRef = useRef<HTMLDivElement>(null);
@@ -1791,64 +1875,64 @@ export function NavRail({
         {
           key: "overview",
           num: 1,
-          title: "概览",
+          title: t("common.workspace.overview"),
           icon: "runtime",
           badge: unregAndConflict || undefined,
-          badgeMeaning: unregAndConflict > 0 ? `${unregAndConflict} 项未收编或端口冲突待处理` : undefined,
+          badgeMeaning: unregAndConflict > 0 ? t("common.nav.badge.overview", { count: unregAndConflict }) : undefined,
         },
       ],
     },
     {
-      group: "工作",
-      items: [{ key: "projects", num: 2, title: "项目", icon: "fleet" }],
+      group: t("common.nav.group.work"),
+      items: [{ key: "projects", num: 2, title: t("common.workspace.projects"), icon: "fleet" }],
     },
     {
-      group: "设备",
+      group: t("common.nav.group.device"),
       items: [
         {
           key: "machine",
           num: 3,
-          title: "本机",
+          title: t("common.workspace.machine"),
           icon: "terminal",
           badge: (summary?.unreg_count ?? 0) || undefined,
-          badgeMeaning: (summary?.unreg_count ?? 0) > 0 ? `${summary?.unreg_count} 个未收编本机监听进程` : undefined,
+          badgeMeaning: (summary?.unreg_count ?? 0) > 0 ? t("common.nav.badge.machine", { count: summary?.unreg_count ?? 0 }) : undefined,
         },
-        { key: "hosts", num: 4, title: "远程主机", icon: "server" },
+        { key: "hosts", num: 4, title: t("common.workspace.hosts"), icon: "server" },
       ],
     },
     {
-      group: "维护",
+      group: t("common.nav.group.maintain"),
       items: [
         {
           key: "space",
           num: 5,
-          title: "空间",
+          title: t("common.workspace.space"),
           icon: "storage",
           badge: hotFreeText,
           badgeMeaning:
-            summary && summary.hot_free_gb >= 0 ? `热盘剩余可用空间 ${Math.round(summary.hot_free_gb)} GB` : undefined,
+            summary && summary.hot_free_gb >= 0 ? t("common.nav.badge.space", { gb: Math.round(summary.hot_free_gb) }) : undefined,
         },
         {
           key: "env",
           num: 6,
-          title: "开发环境",
+          title: t("common.workspace.env"),
           icon: "code",
           badge: (summary?.config_error_cnt ?? 0) || undefined,
           badgeMeaning:
-            (summary?.config_error_cnt ?? 0) > 0 ? `${summary?.config_error_cnt} 处 TOML 配置诊断报错` : undefined,
+            (summary?.config_error_cnt ?? 0) > 0 ? t("common.nav.badge.env", { count: summary?.config_error_cnt ?? 0 }) : undefined,
         },
       ],
     },
     {
-      group: "扩展",
+      group: t("common.nav.group.extend"),
       items: [
         {
           key: "plugins",
           num: 7,
-          title: "插件",
+          title: t("common.workspace.plugins"),
           icon: "puzzle",
           badge: pluginCount || undefined,
-          badgeMeaning: pluginCount ? `${pluginCount} 款内置与扩展插件已启用` : undefined,
+          badgeMeaning: pluginCount ? t("common.nav.badge.plugins", { count: pluginCount }) : undefined,
         },
       ],
     },
@@ -1935,7 +2019,7 @@ export function NavRail({
   const settingsOpen = Boolean(expanded.settings) && settingsSubs.length > 0;
 
   return (
-    <nav ref={railInnerRef} className="nav-rail" aria-label="主工作区导航">
+    <nav ref={railInnerRef} className="nav-rail" aria-label={t("common.nav.ariaLabel")}>
       {pillPos ? (
         <span
           className="nav-active-pill"
@@ -1999,7 +2083,11 @@ export function NavRail({
                       <button
                         type="button"
                         className="nav-item-chevron nav-item-chevron-btn ctrl-focus"
-                        aria-label={`${isOpen ? "收起" : "展开"}${it.title}子菜单`}
+                        aria-label={
+                          isOpen
+                            ? t("common.nav.collapseSub", { title: it.title })
+                            : t("common.nav.expandSub", { title: it.title })
+                        }
                         aria-expanded={isOpen}
                         onClick={(event) => {
                           event.stopPropagation();
@@ -2018,7 +2106,7 @@ export function NavRail({
                       inert={!isOpen}
                     >
                       <div className="collapse-grid-inner">
-                        <div className="nav-sub" role="group" aria-label={`${it.title}子页面`}>
+                        <div className="nav-sub" role="group" aria-label={t("common.nav.subGroupAria", { title: it.title })}>
                           {subs.map((sub) => {
                             const badgeVal = sub.badge ?? sub.count;
                             return (
@@ -2059,7 +2147,7 @@ export function NavRail({
             inert={!settingsOpen}
           >
             <div className="collapse-grid-inner">
-              <div className="nav-sub nav-sub-foot" role="group" aria-label="设置子页面">
+              <div className="nav-sub nav-sub-foot" role="group" aria-label={t("common.nav.settingsSubGroupAria")}>
                 {settingsSubs.map((sub) => {
                   const badgeVal = sub.badge ?? sub.count;
                   return (
@@ -2086,7 +2174,7 @@ export function NavRail({
         ) : null}
         <div className="nav-item-row" data-has-subs={settingsSubs.length > 0 ? "true" : undefined}>
           <Tooltip
-            label={collapsed ? "设置" : undefined}
+            label={collapsed ? t("common.workspace.settings") : undefined}
             shortcut={collapsed ? modNum(8) : undefined}
             placement="right"
             className="nav-tip-anchor"
@@ -2097,7 +2185,7 @@ export function NavRail({
               className="nav-item ctrl-focus"
               aria-current={isSettingsActive && !settingsOpen ? "page" : undefined}
               aria-expanded={settingsSubs.length > 0 ? settingsOpen : undefined}
-              aria-label="设置"
+              aria-label={t("common.workspace.settings")}
               onMouseEnter={() => setHoveredKey("settings")}
               onMouseLeave={() => setHoveredKey(null)}
               onClick={() => handleParentClick("settings", settingsSubs.length > 0)}
@@ -2106,7 +2194,7 @@ export function NavRail({
                 <MorphIcon name="layers" hovered={hoveredKey === "settings"} />
               </span>
               <span className="nav-item-copy">
-                <span className="nav-item-title">设置</span>
+                <span className="nav-item-title">{t("common.workspace.settings")}</span>
               </span>
             </button>
           </Tooltip>
@@ -2114,7 +2202,7 @@ export function NavRail({
             <button
               type="button"
               className="nav-item-chevron nav-item-chevron-btn ctrl-focus"
-              aria-label={`${settingsOpen ? "收起" : "展开"}设置子菜单`}
+              aria-label={settingsOpen ? t("common.nav.collapseSettingsSub") : t("common.nav.expandSettingsSub")}
               aria-expanded={settingsOpen}
               onClick={(event) => {
                 event.stopPropagation();

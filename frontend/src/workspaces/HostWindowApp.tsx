@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { berthApi, classifyError, onDesktopEvent, type StructuredUIError } from "../api/client";
 import { describeHostLiveState, HostStatusPill } from "../charts/HostVitalMiniBars";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { IconTile } from "../ui/controls";
 import { ActionButton, CompactWindowBar, FeedbackBanner, StatusBadge, TagPill, Tooltip } from "../ui/primitives";
@@ -24,6 +25,7 @@ export function HostWindowApp({
   initialTab?: string | null;
   initialTitle?: string | null;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [tab, setTab] = useState<string>(() => initialTab || "overview");
   const [localError, setLocalError] = useState<StructuredUIError | null>(null);
@@ -62,7 +64,7 @@ export function HostWindowApp({
             <span className="toolbar-row">
               <TagPill
                 tone={host.env_tag === "prod" ? "indigo" : "neutral"}
-                label={host.env_tag === "prod" ? "生产" : host.env_tag === "staging" ? "测试" : "开发"}
+                label={host.env_tag === "prod" ? t("ssh.env.prod") : host.env_tag === "staging" ? t("ssh.env.staging") : t("ssh.env.dev")}
                 title={describeHostEnvTooltip(host.env_tag, host.require_confirm)}
               />
               {expiryInfo?.urgent ? (
@@ -89,26 +91,26 @@ export function HostWindowApp({
               <ActionButton
                 size="sm"
                 variant="ghost"
-                title="打开本地与远端双栏 SFTP 传输窗口"
+                title={t("ssh.window.openSftpTitle")}
                 onClick={() =>
                   void berthApi
                     .openSSHSFTPWindow(host.id)
                     .catch((e) => setLocalError(classifyError(e as Error)))
                 }
               >
-                双栏 SFTP
+                {t("ssh.common.dualSftp")}
               </ActionButton>
               <ActionButton
                 size="sm"
                 variant="secondary"
-                title="弹出独立多标签交互终端窗口"
+                title={t("ssh.window.openTerminalTitle")}
                 onClick={() =>
                   void berthApi
                     .openSSHTerminalWindow(host.id)
                     .catch((e) => setLocalError(classifyError(e as Error)))
                 }
               >
-                独立终端窗
+                {t("ssh.window.standaloneTerminal")}
               </ActionButton>
             </>
           ) : undefined

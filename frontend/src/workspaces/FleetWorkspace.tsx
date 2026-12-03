@@ -8,6 +8,7 @@ import type {
   ProjectSummary,
 } from "../api/types";
 import { formatBytes, formatRelativeTime, groupProjectsByActivity } from "../api/viewModels";
+import { useI18n } from "../i18n";
 import { useBerthStore, type FleetFilter } from "../state/BerthStore";
 import { FleetOverviewCharts } from "../charts/ProjectMosaicGrid";
 import { TuckStrip } from "../ui/RightOpsDock";
@@ -88,6 +89,7 @@ export function ProjectImportPane({
   initialCloneUrl?: string;
   onDone?: (openedProjectId?: string) => void;
 }) {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const [mode, setMode] = useState<"scan" | "clone" | "roots">(initialMode);
   const [scanDir, setScanDir] = useState("");
@@ -122,13 +124,13 @@ export function ProjectImportPane({
       <div className="toolbar-row">
         <SegmentedPicker
           size="sm"
-          ariaLabel="导入方式"
+          ariaLabel={tr("projects.import.modeAria")}
           value={mode}
           onChange={setMode}
           options={[
-            { value: "scan", label: "扫描本机目录" },
-            { value: "clone", label: "克隆远端仓库" },
-            { value: "roots", label: `扫描根目录 (${store.fleet?.scan_roots.length ?? 0})` },
+            { value: "scan", label: tr("projects.import.modeScan") },
+            { value: "clone", label: tr("projects.import.modeClone") },
+            { value: "roots", label: tr("projects.import.modeRoots", { count: store.fleet?.scan_roots.length ?? 0 }) },
           ]}
         />
       </div>
@@ -141,15 +143,15 @@ export function ProjectImportPane({
             <DirectoryPicker
               value={scanDir}
               onChange={setScanDir}
-              placeholder="选择工作区根目录（如 C:\develop）…"
-              title="选择扫描目录"
+              placeholder={tr("projects.import.scanPlaceholder")}
+              title={tr("projects.import.scanTitle")}
             />
             <ActionButton
               size="sm"
               variant="primary"
               busy={busyKey === "scanFolder"}
               disabled={!scanDir.trim()}
-              disabledReason={!scanDir.trim() ? "请先选择要扫描的本机目录" : undefined}
+              disabledReason={!scanDir.trim() ? tr("projects.import.scanEmptyReason") : undefined}
               onClick={() => {
                 setBusyKey("scanFolder");
                 setLocalError(null);
@@ -160,7 +162,7 @@ export function ProjectImportPane({
                   .finally(() => setBusyKey(null));
               }}
             >
-              扫描仓库
+              {tr("projects.import.scanBtn")}
             </ActionButton>
           </div>
 
@@ -168,7 +170,10 @@ export function ProjectImportPane({
             <div className="workspace-stack">
               <div className="toolbar-row">
                 <span className="collection-note">
-                  扫描发现 {scanResult.candidates.length} 个候选项目，待登记 {scanUnregisteredDirs.length} 个
+                  {tr("projects.import.scanSummary", {
+                    total: scanResult.candidates.length,
+                    pending: scanUnregisteredDirs.length,
+                  })}
                 </span>
                 <span className="toolbar-spacer" />
                 <ActionButton
@@ -176,7 +181,7 @@ export function ProjectImportPane({
                   variant="primary"
                   busy={busyKey === "importScan"}
                   disabled={scanUnregisteredDirs.length === 0}
-                  disabledReason={scanUnregisteredDirs.length === 0 ? "扫描结果中的所有候选仓库均已登记" : undefined}
+                  disabledReason={scanUnregisteredDirs.length === 0 ? tr("projects.import.allImportedReason") : undefined}
                   onClick={() => {
                     if (scanUnregisteredDirs.length === 0) return;
                     const targetDirs = [...scanUnregisteredDirs];
@@ -186,7 +191,7 @@ export function ProjectImportPane({
                       .importProjectDirs({ dirs: targetDirs, add_scan_root: scanResult.root_dir })
                       .then(() => {
                         setScanResult(null);
-                        store.showToast(`已导入 ${targetDirs.length} 个项目`);
+                        store.showToast(tr("projects.import.toastImported", { count: targetDirs.length }));
                         return store.refreshFleet(true);
                       })
                       .then(() => {
@@ -196,7 +201,9 @@ export function ProjectImportPane({
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  {scanUnregisteredDirs.length === 0 ? "均已登记" : `一键导入未登记项 (${scanUnregisteredDirs.length})`}
+                  {scanUnregisteredDirs.length === 0
+                    ? tr("projects.import.allImportedBtn")
+                    : tr("projects.import.importUnregisteredBtn", { count: scanUnregisteredDirs.length })}
                 </ActionButton>
               </div>
               {scanResult.candidates.length > 0 ? (
@@ -208,41 +215,46 @@ export function ProjectImportPane({
                       title={cand.name}
                       meta={<span>{cand.kind}</span>}
                       detail={<PathChip path={cand.directory} maxChars={52} />}
-                      status={<StatusBadge tone={cand.imported ? "neutral" : "ok"} label={cand.imported ? "已登记" : "待导入"} />}
+                      status={
+                        <StatusBadge
+                          tone={cand.imported ? "neutral" : "ok"}
+                          label={cand.imported ? tr("projects.import.badgeImported") : tr("projects.import.badgePending")}
+                        />
+                      }
                     />
                   ))}
                 </SurfacePanel>
               ) : null}
             </div>
           ) : (
-            <EmptyState summary="选择包含代码仓库的本机目录并扫描，可批量导入未登记项目" />
+            <EmptyState summary={tr("projects.import.scanEmptyState")} />
           )}
         </div>
       ) : mode === "clone" ? (
         <div className="workspace-stack">
           <div className="confirm-dialog-field">
-            <span className="confirm-dialog-label">仓库地址</span>
+            <span className="confirm-dialog-label">{tr("projects.import.repoUrlLabel")}</span>
             <TextField
               type="text"
-              aria-label="仓库地址"
-              placeholder="owner/repo 或 https://github.com/..."
+              aria-label={tr("projects.import.repoUrlLabel")}
+              placeholder={tr("projects.import.repoUrlPlaceholder")}
               value={cloneUrl}
               onChange={(e) => setCloneUrl(e.target.value)}
             />
           </div>
           <div className="confirm-dialog-field">
-            <span className="confirm-dialog-label">克隆目标父目录</span>
+            <span className="confirm-dialog-label">{tr("projects.import.cloneParentLabel")}</span>
             <DirectoryPicker
               value={cloneRoot}
               onChange={setCloneRoot}
-              placeholder="选择克隆目标父目录…"
-              title="选择克隆目录"
+              placeholder={tr("projects.import.cloneParentPlaceholder")}
+              title={tr("projects.import.cloneParentTitle")}
             />
           </div>
           <div className="host-form-footer">
             {onDone ? (
               <ActionButton size="sm" variant="ghost" onClick={() => onDone()}>
-                取消
+                {tr("projects.common.cancel")}
               </ActionButton>
             ) : null}
             <ActionButton
@@ -252,9 +264,9 @@ export function ProjectImportPane({
               disabled={!cloneUrl.trim() || !cloneRoot.trim()}
               disabledReason={
                 !cloneUrl.trim()
-                  ? "请先填写远端仓库地址"
+                  ? tr("projects.import.cloneNoUrlReason")
                   : !cloneRoot.trim()
-                    ? "请先选择本机克隆目标父目录"
+                    ? tr("projects.import.cloneNoRootReason")
                     : undefined
               }
               onClick={() => {
@@ -264,7 +276,7 @@ export function ProjectImportPane({
                   .cloneRepository(cloneUrl.trim(), cloneRoot.trim())
                   .then(() => {
                     setCloneUrl("");
-                    store.showToast("已完成仓库克隆并导入");
+                    store.showToast(tr("projects.import.toastCloned"));
                     return store.refreshFleet(true);
                   })
                   .then(() => {
@@ -274,14 +286,14 @@ export function ProjectImportPane({
                   .finally(() => setBusyKey(null));
               }}
             >
-              克隆并登记
+              {tr("projects.import.cloneBtn")}
             </ActionButton>
           </div>
         </div>
       ) : (
         <div className="workspace-stack">
           {(store.fleet?.scan_roots ?? []).length === 0 ? (
-            <EmptyState summary="尚未配置自动扫描根目录" />
+            <EmptyState summary={tr("projects.import.noRoots")} />
           ) : (
             <SurfacePanel flush>
               {(store.fleet?.scan_roots ?? []).map((rootDir) => (
@@ -300,12 +312,12 @@ export function ProjectImportPane({
                         void berthApi
                           .manageScanRoot("remove", rootDir)
                           .then(() => store.refreshFleet(true))
-                          .then(() => store.showToast("已移除扫描根目录"))
+                          .then(() => store.showToast(tr("projects.import.toastRootRemoved")))
                           .catch((e) => setLocalError(classifyError(e as Error)))
                           .finally(() => setBusyKey(null));
                       }}
                     >
-                      移除
+                      {tr("projects.common.remove")}
                     </ActionButton>
                   }
                 />
@@ -316,15 +328,15 @@ export function ProjectImportPane({
             <DirectoryPicker
               value={newScanRoot}
               onChange={setNewScanRoot}
-              placeholder="选择要加入扫描的根目录…"
-              title="选择扫描根目录"
+              placeholder={tr("projects.import.addRootPlaceholder")}
+              title={tr("projects.import.addRootTitle")}
             />
             <ActionButton
               size="sm"
               variant="primary"
               busy={busyKey === "addScanRoot"}
               disabled={!newScanRoot.trim()}
-              disabledReason={!newScanRoot.trim() ? "请先选择要加入自动扫描的根目录" : undefined}
+              disabledReason={!newScanRoot.trim() ? tr("projects.import.addRootReason") : undefined}
               onClick={() => {
                 const dir = newScanRoot.trim();
                 if (!dir) return;
@@ -336,12 +348,12 @@ export function ProjectImportPane({
                     setNewScanRoot("");
                     return store.refreshFleet(true);
                   })
-                  .then(() => store.showToast("已添加扫描根目录"))
+                  .then(() => store.showToast(tr("projects.import.toastRootAdded")))
                   .catch((e) => setLocalError(classifyError(e as Error)))
                   .finally(() => setBusyKey(null));
               }}
             >
-              添加根目录
+              {tr("projects.import.addRootBtn")}
             </ActionButton>
           </div>
         </div>
@@ -356,6 +368,7 @@ export function ProjectImportPane({
  * - `remote` / `starred`：纯净单栏 GitHub 仓库与星标管理，不启用右侧面板，克隆时跳转至本地项目克隆面板。
  */
 export function ProjectsWorkspace() {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [projectMenu, setProjectMenu] = useState<{ project: ProjectSummary; anchor: MenuAnchorPoint } | null>(null);
@@ -515,12 +528,12 @@ export function ProjectsWorkspace() {
 
   const getRemoteDeleteTooltip = (repoFullName: string): string => {
     if (canDeleteRemoteRepo) {
-      return `删除远端仓库 ${repoFullName}（不可撤销）`;
+      return tr("projects.fleet.tipDeleteRemote", { repo: repoFullName });
     }
     if (store.githubAuth?.state === "authorized") {
-      return "缺少 GitHub delete_repo 权限，点击打开授权窗口";
+      return tr("projects.fleet.tipMissingDeleteScope");
     }
-    return "GitHub 尚未完成登录授权，点击打开授权窗口";
+    return tr("projects.fleet.tipNeedLogin");
   };
 
   const openRemoteDeleteDialog = (repo: GitHubRepoItem, cloned: boolean) => {
@@ -556,7 +569,7 @@ export function ProjectsWorkspace() {
             setReadmeTarget(null);
           }
           closeRemoteDeleteDialog();
-          store.showToast(`已删除远端仓库 ${repoFullName}`);
+          store.showToast(tr("projects.fleet.toastDeletedRemote", { repo: repoFullName }));
         })
         .catch((e) => {
           const uiErr = classifyError(e as Error);
@@ -571,27 +584,31 @@ export function ProjectsWorkspace() {
     return (
       <OverlayDialog
         open={Boolean(target)}
-        label={canDeleteRemoteRepo ? "删除远端仓库" : "授权删除远端仓库"}
+        label={canDeleteRemoteRepo ? tr("projects.fleet.deleteRemoteTitle") : tr("projects.fleet.authDeleteRemoteLabel")}
         onCancel={busy ? () => undefined : closeRemoteDeleteDialog}
       >
         {target ? (
           <>
             <h3 className="drawer-title">
               {canDeleteRemoteRepo
-                ? "删除远端仓库"
+                ? tr("projects.fleet.deleteRemoteTitle")
                 : authPurpose === "delete_scope"
-                  ? "追加远端仓库删除授权"
-                  : "登录并授权 GitHub"}
+                  ? tr("projects.fleet.addDeleteScopeTitle")
+                  : tr("projects.fleet.loginAuthGitHubTitle")}
             </h3>
             <SunkenGroove>
               <div className="groove-row">
                 <span className="toolbar-row">
                   <code>{repoFullName}</code>
-                  <CopyPill value={repoFullName} label="复制" title={`点击复制 ${repoFullName}`} />
+                  <CopyPill
+                    value={repoFullName}
+                    label={tr("projects.fleet.copyLabel")}
+                    title={tr("projects.fleet.copyTip", { value: repoFullName })}
+                  />
                 </span>
                 <StatusBadge
                   tone={target.repo.is_private ? "neutral" : "info"}
-                  label={target.repo.is_private ? "私有" : "公开"}
+                  label={target.repo.is_private ? tr("projects.fleet.visibilityPrivate") : tr("projects.fleet.visibilityPublic")}
                 />
               </div>
             </SunkenGroove>
@@ -603,10 +620,10 @@ export function ProjectsWorkspace() {
                   session={store.githubAuth?.device_flow}
                   idleText={
                     authPurpose === "delete_scope"
-                      ? "当前 gh 令牌不含 delete_repo 权限，完成一次设备码授权后将自动解锁远端删除（无需刷新页面）"
-                      : "当前 gh 尚未完成登录授权，完成设备码登录后即可继续管理远端仓库"
+                      ? tr("projects.fleet.idleDeleteScope")
+                      : tr("projects.fleet.idleLoginScope")
                   }
-                  startLabel="获取授权码"
+                  startLabel={tr("projects.fleet.startAuthBtn")}
                   onStart={() => store.startGitHubDeviceAuth(authPurpose)}
                   onCancel={store.cancelGitHubDeviceAuth}
                   onAuthorized={() => {
@@ -615,19 +632,19 @@ export function ProjectsWorkspace() {
                 />
                 <FeedbackBanner error={remoteDeleteError} onDismiss={() => setRemoteDeleteError(null)} />
                 <div className="dialog-actions">
-                  <ActionButton onClick={closeRemoteDeleteDialog}>取消</ActionButton>
+                  <ActionButton onClick={closeRemoteDeleteDialog}>{tr("projects.common.cancel")}</ActionButton>
                 </div>
               </>
             ) : (
               <>
                 <div className="confirm-dialog-consequence">
                   {target.cloned
-                    ? "将永久删除 GitHub 上的远端仓库、Issues、PR 与 Release，操作无法撤回；本机已克隆目录将保留。"
-                    : "将永久删除 GitHub 上的远端仓库、Issues、PR 与 Release，操作无法撤回。"}
+                    ? tr("projects.fleet.deleteRemoteWarnCloned")
+                    : tr("projects.fleet.deleteRemoteWarn")}
                 </div>
                 <div className="confirm-dialog-field">
                   <span id="remote-delete-confirm-label" className="confirm-dialog-label">
-                    {`输入仓库全名 ${repoFullName} 确认删除`}
+                    {tr("projects.fleet.confirmRepoInputLabel", { repo: repoFullName })}
                   </span>
                   <TextField
                     data-autofocus=""
@@ -649,7 +666,7 @@ export function ProjectsWorkspace() {
                 <FeedbackBanner error={remoteDeleteError} onDismiss={() => setRemoteDeleteError(null)} />
                 <div className="dialog-actions">
                   <ActionButton disabled={busy} onClick={closeRemoteDeleteDialog}>
-                    取消
+                    {tr("projects.common.cancel")}
                   </ActionButton>
                   <ActionButton
                     variant="danger-solid"
@@ -657,14 +674,14 @@ export function ProjectsWorkspace() {
                     disabled={!canConfirmDelete}
                     disabledReason={
                       !canDeleteRemoteRepo
-                        ? "尚未取得 GitHub delete_repo 授权"
+                        ? tr("projects.fleet.reasonMissingDeleteScope")
                         : remoteDeleteConfirm.trim() !== repoFullName
-                          ? `请输入完整仓库全名 ${repoFullName} 确认删除`
+                          ? tr("projects.fleet.reasonInputRepo", { repo: repoFullName })
                           : undefined
                     }
                     onClick={submitRemoteDelete}
                   >
-                    永久删除远端仓库
+                    {tr("projects.fleet.confirmDeleteRemoteBtn")}
                   </ActionButton>
                 </div>
               </>
@@ -686,24 +703,30 @@ export function ProjectsWorkspace() {
       <ConfirmDialog
         open={Boolean(p)}
         danger
-        title="删除项目"
+        title={tr("projects.fleet.deleteProjectTitle")}
         items={p ? [p.name, ...(repoSlug ? [repoSlug] : [])] : []}
         consequence={
           delRemote
-            ? "GitHub 上的删除无法撤回。"
+            ? tr("projects.fleet.deleteConsequenceRemote")
             : delLocal && !hasUnsavedGit
-              ? "所选本地目录将移入系统回收站，可以恢复。"
+              ? tr("projects.fleet.deleteConsequenceTrash")
               : hasUnsavedGit
-                ? "本地目录因存在未提交或未推送改动被拦截，不会删除任何内容。"
-                : "未选择任何删除操作。"
+                ? tr("projects.fleet.deleteConsequenceBlocked")
+                : tr("projects.fleet.deleteConsequenceNone")
         }
         confirmation={delRemote && repoSlug ? {
-          label: `输入仓库全名 ${repoSlug} 确认删除`,
+          label: tr("projects.fleet.confirmRepoInputLabel", { repo: repoSlug }),
           expected: repoSlug,
           value: delRepoConfirm,
           onChange: setDelRepoConfirm,
         } : undefined}
-        confirmLabel={delRemote ? (delLocal ? "删除本地与远端" : "删除远端仓库") : "移入回收站"}
+        confirmLabel={
+          delRemote
+            ? delLocal
+              ? tr("projects.fleet.confirmDeleteBoth")
+              : tr("projects.fleet.deleteRemoteTitle")
+            : tr("projects.fleet.confirmMoveToTrash")
+        }
         disabled={(!delLocal && !delRemote) || (delRemote && (!repoSlug || !hasDeleteScope))}
         busy={Boolean(p) && busyKey === `del:${p?.id}`}
         error={deleteError}
@@ -724,7 +747,7 @@ export function ProjectsWorkspace() {
             .then(
               () => {
                 closeDeleteDialog();
-                store.showToast("删除任务已启动，可在活动窗口查看");
+                store.showToast(tr("projects.fleet.toastDeleteStarted"));
                 return Promise.all([store.refreshFleet(true), store.refreshActivityData()])
                   .then(() => undefined)
                   .catch((e) => setLocalError(classifyError(e as Error)));
@@ -737,15 +760,15 @@ export function ProjectsWorkspace() {
         <SettingRow
           title={
             hasUnsavedGit
-              ? "本地仓库有未提交或未推送改动（按规则拦截本地目录删除）"
-              : "本地工作区干净，移入系统回收站后可恢复"
+              ? tr("projects.fleet.deleteDirtyHint")
+              : tr("projects.fleet.deleteCleanHint")
           }
         >
-          <Checkbox label="先做 git clone --mirror 完整镜像备份" checked={delMirror} onChange={setDelMirror} />
-          <Checkbox label="本地目录移入回收站" checked={delLocal} disabled={hasUnsavedGit} onChange={setDelLocal} />
+          <Checkbox label={tr("projects.fleet.optMirrorBackup")} checked={delMirror} onChange={setDelMirror} />
+          <Checkbox label={tr("projects.fleet.optTrashLocal")} checked={delLocal} disabled={hasUnsavedGit} onChange={setDelLocal} />
           {repoSlug ? (
             <Checkbox
-              label="同时删除 GitHub 远端仓库（不可撤销）"
+              label={tr("projects.fleet.optDeleteRemote")}
               checked={delRemote}
               disabled={!hasDeleteScope}
               onChange={setDelRemote}
@@ -756,8 +779,8 @@ export function ProjectsWorkspace() {
           <GitHubDeviceAuth
             purpose="delete_scope"
             session={store.githubAuth?.device_flow}
-            idleText="当前 gh 令牌不含 delete_repo 权限，删除远端仓库前需要先追加授权"
-            startLabel="获取授权码"
+            idleText={tr("projects.fleet.idleDeleteProjectScope")}
+            startLabel={tr("projects.fleet.startAuthBtn")}
             onStart={() => store.startGitHubDeviceAuth("delete_scope")}
             onCancel={store.cancelGitHubDeviceAuth}
           />
@@ -774,9 +797,9 @@ export function ProjectsWorkspace() {
     const activePort = svcs.find((s) => s.pid > 0 && (s.port ?? 0) > 0)?.port ?? svcs.find((s) => (s.port ?? 0) > 0)?.port;
     const subtitleText =
       p.running_count > 0
-        ? `${p.running_count} 个服务运行中`
+        ? tr("projects.fleet.cardServicesRunning", { count: p.running_count })
         : p.git.last_commit_at
-          ? `最近提交 ${formatRelativeTime(p.git.last_commit_at)}`
+          ? tr("projects.fleet.cardLastCommit", { time: formatRelativeTime(p.git.last_commit_at) })
           : p.kind;
 
     return (
@@ -811,21 +834,31 @@ export function ProjectsWorkspace() {
         badges={
           <div className="toolbar-row">
             <span className="fold-card-meta-inline">
-              <Tooltip label={p.git.branch ? `当前分支：${p.git.branch} · 目录：${p.local_path}` : p.local_path}>
+              <Tooltip
+                label={
+                  p.git.branch
+                    ? tr("projects.fleet.branchDirTip", { branch: p.git.branch, path: p.local_path })
+                    : p.local_path
+                }
+              >
                 <span>{p.git.branch || p.kind}</span>
               </Tooltip>
               {p.artifact_bytes > 0 ? (
-                <span className="tabular-nums">· 产物 {formatBytes(p.artifact_bytes)}</span>
+                <span className="tabular-nums">{tr("projects.fleet.artifactSizeMeta", { size: formatBytes(p.artifact_bytes) })}</span>
               ) : null}
             </span>
             {p.git.dirty_count > 0 || p.git.unpushed_count > 0 ? (
               <TagPill
                 tone="accent"
-                label={p.git.dirty_count > 0 ? `${p.git.dirty_count} 未提交` : `${p.git.unpushed_count} 未推送`}
+                label={
+                  p.git.dirty_count > 0
+                    ? tr("projects.fleet.tagDirty", { count: p.git.dirty_count })
+                    : tr("projects.fleet.tagUnpushed", { count: p.git.unpushed_count })
+                }
                 title={[
-                  p.git.dirty_count > 0 ? `${p.git.dirty_count} 处未提交改动` : "",
-                  p.git.unpushed_count > 0 ? `${p.git.unpushed_count} 个提交未推送` : "",
-                  "删除本地目录时将自动拦截保护",
+                  p.git.dirty_count > 0 ? tr("projects.fleet.tipDirtyCount", { count: p.git.dirty_count }) : "",
+                  p.git.unpushed_count > 0 ? tr("projects.fleet.tipUnpushedCount", { count: p.git.unpushed_count }) : "",
+                  tr("projects.fleet.tipDeleteGuard"),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -834,8 +867,8 @@ export function ProjectsWorkspace() {
             {unregCnt > 0 ? (
               <StatusBadge
                 tone="warn"
-                label={`未登记 ${unregCnt}`}
-                tooltip={`检测到 ${unregCnt} 个属于此项目目录但尚未纳入受管服务的进程`}
+                label={tr("projects.fleet.badgeUnreg", { count: unregCnt })}
+                tooltip={tr("projects.fleet.tipUnregCount", { count: unregCnt })}
               />
             ) : null}
           </div>
@@ -846,15 +879,15 @@ export function ProjectsWorkspace() {
               {p.running_count > 0 ? (
                 <StatusBadge
                   tone="ok"
-                  label={`${p.running_count} 运行中`}
-                  tooltip={`${p.running_count} 个受管服务正在运行`}
+                  label={tr("projects.fleet.badgeRunning", { count: p.running_count })}
+                  tooltip={tr("projects.fleet.tipRunningServices", { count: p.running_count })}
                 />
               ) : null}
               {activePort ? (
                 <CopyPill
                   label={`:${activePort}`}
                   value={`http://localhost:${activePort}`}
-                  title={`点击在浏览器打开 http://localhost:${activePort}`}
+                  title={tr("projects.fleet.openBrowserUrlTip", { port: activePort })}
                   onActivate={() =>
                     void berthApi
                       .openLocalURL(activePort)
@@ -890,11 +923,11 @@ export function ProjectsWorkspace() {
                   .catch((e) => setLocalError(classifyError(e as Error)));
               }}
             >
-              {p.running_count > 0 ? "停止" : "启动"}
+              {p.running_count > 0 ? tr("projects.common.stop") : tr("projects.common.start")}
             </ActionButton>
             <IconButton
               icon="menu"
-              label={`更多操作 · ${p.name}`}
+              label={tr("projects.fleet.moreActionsAria", { name: p.name })}
               expanded={projectMenu?.project.id === p.id}
               onClick={(e) => openProjectMenu(p, e)}
             />
@@ -956,36 +989,39 @@ export function ProjectsWorkspace() {
           <>
             {activeProjects.length > 0 ? (
               <MetricStrip
-                ariaLabel="项目态势摘要"
+                ariaLabel={tr("projects.fleet.metricAria")}
                 items={[
                   {
                     key: "all",
-                    label: "本机项目",
+                    label: tr("projects.fleet.metricLocal"),
                     value: String(activeProjects.length),
-                    sub: archivedProjects.length > 0 ? `另有 ${archivedProjects.length} 个已归档` : `${store.fleet?.scan_roots.length ?? 0} 个扫描根目录`,
+                    sub:
+                      archivedProjects.length > 0
+                        ? tr("projects.fleet.metricArchivedSub", { count: archivedProjects.length })
+                        : tr("projects.fleet.metricScanRootsSub", { count: store.fleet?.scan_roots.length ?? 0 }),
                     onClick: () => store.setFleetFilter("all"),
                   },
                   {
                     key: "running",
-                    label: "运行中",
+                    label: tr("projects.common.running"),
                     value: String(runningActiveCount),
-                    sub: runningActiveCount > 0 ? "点击只看运行中" : "当前无活跃服务",
+                    sub: runningActiveCount > 0 ? tr("projects.fleet.metricClickRunning") : tr("projects.fleet.metricNoActiveServices"),
                     tone: runningActiveCount > 0 ? "ok" : "neutral",
                     onClick: () => store.setFleetFilter(runningActiveCount > 0 ? "running" : "all"),
                   },
                   {
                     key: "dirty",
-                    label: "待提交 / 推送",
+                    label: tr("projects.fleet.metricDirty"),
                     value: String(dirtyActiveCount),
-                    sub: dirtyActiveCount > 0 ? "含本地改动或未推送提交" : "全部工作区干净",
+                    sub: dirtyActiveCount > 0 ? tr("projects.fleet.metricHasDirty") : tr("projects.fleet.metricAllClean"),
                     tone: "neutral",
                     onClick: () => store.setFleetFilter(dirtyActiveCount > 0 ? "dirty" : "all"),
                   },
                   {
                     key: "artifacts",
-                    label: "构建产物",
+                    label: tr("projects.fleet.metricArtifacts"),
                     value: artifactTotalBytes > 0 ? formatBytes(artifactTotalBytes) : "0 B",
-                    sub: artifactProjectCount > 0 ? `分布在 ${artifactProjectCount} 个项目` : "无大型产物残留",
+                    sub: artifactProjectCount > 0 ? tr("projects.fleet.metricArtifactProjects", { count: artifactProjectCount }) : tr("projects.fleet.metricNoArtifacts"),
                     onClick: () => store.setFleetFilter(artifactProjectCount > 0 ? "artifacts" : "all"),
                   },
                 ]}
@@ -994,8 +1030,12 @@ export function ProjectsWorkspace() {
 
             {activeProjects.length > 0 ? (
               <TuckStrip
-                title="项目与仓库分布图表"
-                summary={`共 ${activeProjects.length} 个本地项目 · ${runningActiveCount} 运行中 · ${dirtyActiveCount} 有改动`}
+                title={tr("projects.fleet.chartsTitle")}
+                summary={tr("projects.fleet.chartsSummary", {
+                  total: activeProjects.length,
+                  running: runningActiveCount,
+                  dirty: dirtyActiveCount,
+                })}
                 storageKey="projects.overviewCharts"
                 defaultOpen={false}
               >
@@ -1018,22 +1058,27 @@ export function ProjectsWorkspace() {
 
             <div className="desktop-toolbar">
               <div className="desktop-toolbar-lead">
-                <SearchField label="搜索项目" value={store.searchQuery} onChange={store.setSearchQuery} placeholder="搜索项目…" />
+                <SearchField
+                  label={tr("projects.fleet.searchLabel")}
+                  value={store.searchQuery}
+                  onChange={store.setSearchQuery}
+                  placeholder={tr("projects.fleet.searchPlaceholder")}
+                />
                 <FilterChipBar<FleetFilter>
-                  ariaLabel="项目筛选"
+                  ariaLabel={tr("projects.fleet.filterAria")}
                   value={store.fleetFilter}
                   onChange={store.setFleetFilter}
                   items={[
-                    { value: "all", label: "全部", count: activeProjects.length },
-                    { value: "running", label: "运行中", count: runningActiveCount },
-                    { value: "dirty", label: "有改动", count: dirtyActiveCount },
+                    { value: "all", label: tr("projects.common.all"), count: activeProjects.length },
+                    { value: "running", label: tr("projects.common.running"), count: runningActiveCount },
+                    { value: "dirty", label: tr("projects.fleet.filterDirty"), count: dirtyActiveCount },
                   ]}
-                  moreLabel="更多筛选"
+                  moreLabel={tr("projects.fleet.filterMore")}
                   moreItems={[
-                    { value: "artifacts", label: "有构建产物", count: artifactProjectCount },
+                    { value: "artifacts", label: tr("projects.fleet.filterArtifacts"), count: artifactProjectCount },
                     {
                       value: "unregistered",
-                      label: "有未登记进程",
+                      label: tr("projects.fleet.filterUnreg"),
                       count: activeProjects.filter((p) => Boolean(unregByProj.get(p.id))).length,
                     },
                   ]}
@@ -1042,12 +1087,12 @@ export function ProjectsWorkspace() {
               <div className="desktop-toolbar-actions">
                 <SegmentedPicker
                   size="sm"
-                  ariaLabel="视图模式"
+                  ariaLabel={tr("projects.fleet.viewModeAria")}
                   value={viewMode}
                   onChange={setViewMode}
                   options={[
-                    { value: "list", label: "列表" },
-                    { value: "grid", label: "宫格" },
+                    { value: "list", label: tr("projects.fleet.viewList") },
+                    { value: "grid", label: tr("projects.fleet.viewGrid") },
                   ]}
                 />
                 <ActionButton
@@ -1064,7 +1109,7 @@ export function ProjectsWorkspace() {
                     })
                   }
                 >
-                  导入
+                  {tr("projects.fleet.importBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -1074,15 +1119,15 @@ export function ProjectsWorkspace() {
                     void Promise.all([store.refreshFleet(true), store.refreshRuntime(true)]);
                   }}
                 >
-                  刷新
+                  {tr("projects.common.refresh")}
                 </ActionButton>
               </div>
             </div>
 
             {[
-              { key: "running", title: "运行中", list: grouped.running, defaultOpen: true },
-              { key: "recent", title: "最近 30 天活跃", list: grouped.recent, defaultOpen: true },
-              { key: "idle", title: "闲置超过 30 天", list: grouped.idle, defaultOpen: false },
+              { key: "running", title: tr("projects.common.running"), list: grouped.running, defaultOpen: true },
+              { key: "recent", title: tr("projects.fleet.groupRecent"), list: grouped.recent, defaultOpen: true },
+              { key: "idle", title: tr("projects.fleet.groupIdle"), list: grouped.idle, defaultOpen: false },
             ].map((sec) =>
               sec.list.length > 0 ? (
                 <CollapsibleGroup
@@ -1090,7 +1135,7 @@ export function ProjectsWorkspace() {
                   title={sec.title}
                   count={sec.list.length}
                   defaultOpen={Boolean(store.searchQuery) || store.fleetFilter !== "all" || sec.defaultOpen}
-                  summary={sec.list.slice(0, 5).map((p) => p.name).join("、")}
+                  summary={sec.list.slice(0, 5).map((p) => p.name).join(tr("projects.common.listSep"))}
                 >
                   {viewMode === "grid" ? (
                     <div className="app-cards-grid">{sec.list.map(renderProjectCard)}</div>
@@ -1103,10 +1148,10 @@ export function ProjectsWorkspace() {
 
             {archivedProjects.length > 0 ? (
               <CollapsibleGroup
-                title="已归档"
+                title={tr("projects.fleet.groupArchived")}
                 count={archivedProjects.length}
                 defaultOpen={false}
-                summary={archivedProjects.slice(0, 5).map((p) => p.name).join("、")}
+                summary={archivedProjects.slice(0, 5).map((p) => p.name).join(tr("projects.common.listSep"))}
               >
                 <SurfacePanel flush>
                   {archivedProjects.map((p) => {
@@ -1130,9 +1175,11 @@ export function ProjectsWorkspace() {
                         title={p.name}
                         meta={
                           <>
-                            <span>已归档</span>
+                            <span>{tr("projects.fleet.groupArchived")}</span>
                             {p.artifact_bytes > 0 ? (
-                              <span className="tabular-nums">· 产物 {formatBytes(p.artifact_bytes)}</span>
+                              <span className="tabular-nums">
+                                {tr("projects.fleet.artifactSizeMeta", { size: formatBytes(p.artifact_bytes) })}
+                              </span>
                             ) : null}
                           </>
                         }
@@ -1148,16 +1195,16 @@ export function ProjectsWorkspace() {
                                 void berthApi
                                   .setProjectArchived(p.id, false)
                                   .then(() => store.refreshFleet(true))
-                                  .then(() => store.showToast(`已恢复项目 ${p.name}`))
+                                  .then(() => store.showToast(tr("projects.fleet.toastRestored", { name: p.name })))
                                   .catch((e) => setLocalError(classifyError(e as Error)))
                                   .finally(() => setBusyKey(null));
                               }}
                             >
-                              恢复
+                              {tr("projects.common.restore")}
                             </ActionButton>
                             <IconButton
                               icon="menu"
-                              label={`更多操作 · ${p.name}`}
+                              label={tr("projects.fleet.moreActionsAria", { name: p.name })}
                               expanded={projectMenu?.project.id === p.id}
                               onClick={(e) => openProjectMenu(p, e)}
                             />
@@ -1172,8 +1219,8 @@ export function ProjectsWorkspace() {
 
             {filteredActive.length === 0 && archivedProjects.length === 0 ? (
               <EmptyState
-                summary="没有匹配的本地项目"
-                actionLabel="重置筛选"
+                summary={tr("projects.fleet.emptyLocal")}
+                actionLabel={tr("projects.fleet.resetFilter")}
                 onAction={() => {
                   store.setFleetFilter("all");
                   store.setSearchQuery("");
@@ -1187,15 +1234,20 @@ export function ProjectsWorkspace() {
           <>
             <div className="desktop-toolbar">
               <div className="desktop-toolbar-lead">
-                <SearchField label="搜索远端仓库" value={remoteQuery} onChange={setRemoteQuery} placeholder="搜索仓库名、简介或标签…" />
+                <SearchField
+                  label={tr("projects.fleet.remoteSearchLabel")}
+                  value={remoteQuery}
+                  onChange={setRemoteQuery}
+                  placeholder={tr("projects.fleet.remoteSearchPlaceholder")}
+                />
                 <FilterChipBar<"all" | "uncloned" | "archived">
-                  ariaLabel="筛选远端仓库"
+                  ariaLabel={tr("projects.fleet.remoteFilterAria")}
                   value={remoteFilter}
                   onChange={setRemoteFilter}
                   items={[
-                    { value: "all", label: "全部", count: store.githubRepos.length },
-                    { value: "uncloned", label: "本机未克隆", count: remoteUnclonedCount },
-                    { value: "archived", label: "远端已归档", count: remoteArchivedCount },
+                    { value: "all", label: tr("projects.common.all"), count: store.githubRepos.length },
+                    { value: "uncloned", label: tr("projects.fleet.remoteUncloned"), count: remoteUnclonedCount },
+                    { value: "archived", label: tr("projects.fleet.remoteArchived"), count: remoteArchivedCount },
                   ]}
                 />
               </div>
@@ -1205,7 +1257,7 @@ export function ProjectsWorkspace() {
                   onOpenSettings={() => store.navigate({ workspace: "settings", settingsTab: "accounts" })}
                 />
                 <ActionButton size="sm" variant="ghost" icon="refresh" onClick={refreshGitHubAll}>
-                  刷新
+                  {tr("projects.common.refresh")}
                 </ActionButton>
               </div>
             </div>
@@ -1214,7 +1266,7 @@ export function ProjectsWorkspace() {
               auth={store.githubAuth}
               readError={githubError}
               hasCachedData={store.githubRepos.length > 0}
-              featureLabel="GitHub 远端仓库"
+              featureLabel={tr("projects.fleet.remoteFeature")}
               onRetry={refreshGitHubAll}
               onDismissError={store.clearGitHubReadError}
               onStartAuth={() => store.startGitHubDeviceAuth("login")}
@@ -1224,13 +1276,13 @@ export function ProjectsWorkspace() {
             />
 
             {!githubBlocked || store.githubRepos.length > 0 ? (
-              <SurfacePanel title="GitHub 远端仓库" flush>
+              <SurfacePanel title={tr("projects.fleet.remoteFeature")} flush>
                 {filteredRemoteRepos.length === 0 ? (
                   <EmptyState
                     summary={
                       store.githubRepos.length > 0
-                        ? "没有匹配的远端仓库"
-                        : "当前 GitHub 账号下还没有仓库"
+                        ? tr("projects.fleet.remoteEmptyFiltered")
+                        : tr("projects.fleet.remoteEmptyNone")
                     }
                   />
                 ) : (
@@ -1266,7 +1318,9 @@ export function ProjectsWorkspace() {
                         }
                         meta={
                           <>
-                            <span>{r.is_private ? "私有" : "公开"}</span>
+                            <span>
+                              {r.is_private ? tr("projects.fleet.visibilityPrivate") : tr("projects.fleet.visibilityPublic")}
+                            </span>
                             {r.primary_language ? <span> · {r.primary_language}</span> : null}
                             {(r.stargazer_count ?? 0) > 0 ? (
                               <span className="tabular-nums"> · ★ {r.stargazer_count}</span>
@@ -1288,9 +1342,9 @@ export function ProjectsWorkspace() {
                         }
                         status={
                           r.is_archived ? (
-                            <TagPill tone="muted" label="只读归档" />
+                            <TagPill tone="muted" label={tr("projects.fleet.badgeReadonlyArchived")} />
                           ) : cloned ? (
-                            <StatusBadge tone="ok" label="已克隆" />
+                            <StatusBadge tone="ok" label={tr("projects.fleet.badgeCloned")} />
                           ) : undefined
                         }
                         onActivate={openSheet}
@@ -1305,7 +1359,7 @@ export function ProjectsWorkspace() {
                                 variant="ghost"
                                 onClick={() => openCloneRightPane(r.url || r.name_with_owner)}
                               >
-                                克隆
+                                {tr("projects.common.clone")}
                               </ActionButton>
                             ) : null}
                             <ActionButton
@@ -1317,24 +1371,24 @@ export function ProjectsWorkspace() {
                                 void berthApi
                                   .mutateRemoteGitHubRepo(r.name_with_owner, r.is_archived ? "unarchive" : "archive")
                                   .then(() => store.refreshGitHubCatalog())
-                                  .then(() => store.showToast("已更新远端仓库归档状态"))
+                                  .then(() => store.showToast(tr("projects.fleet.toastRemoteArchiveUpdated")))
                                   .catch((e) => setLocalError(classifyError(e as Error)))
                                   .finally(() => setBusyKey(null));
                               }}
                             >
-                              {r.is_archived ? "取消归档" : "归档"}
+                              {r.is_archived ? tr("projects.common.unarchive") : tr("projects.common.archive")}
                             </ActionButton>
                             {r.url ? (
                               <ActionButton
                                 size="sm"
                                 variant="ghost"
                                 icon="external"
-                                title="在浏览器打开"
+                                title={tr("projects.fleet.openInBrowser")}
                                 onClick={() =>
                                   void berthApi.openExternalURL(r.url!).catch((e) => setLocalError(classifyError(e as Error)))
                                 }
                               >
-                                网页
+                                {tr("projects.fleet.webBtn")}
                               </ActionButton>
                             ) : null}
                             <ActionButton
@@ -1345,7 +1399,7 @@ export function ProjectsWorkspace() {
                               busy={busyKey === `ghdel:${r.name_with_owner}`}
                               onClick={() => openRemoteDeleteDialog(r, cloned)}
                             >
-                              删除
+                              {tr("projects.common.delete")}
                             </ActionButton>
                           </span>
                         }
@@ -1362,14 +1416,19 @@ export function ProjectsWorkspace() {
           <>
             <div className="desktop-toolbar">
               <div className="desktop-toolbar-lead">
-                <SearchField label="搜索星标仓库" value={starQuery} onChange={setStarQuery} placeholder="搜索星标、简介或标签…" />
+                <SearchField
+                  label={tr("projects.fleet.starSearchLabel")}
+                  value={starQuery}
+                  onChange={setStarQuery}
+                  placeholder={tr("projects.fleet.starSearchPlaceholder")}
+                />
                 <FilterChipBar<"all" | "stale">
-                  ariaLabel="筛选星标仓库"
+                  ariaLabel={tr("projects.fleet.starFilterAria")}
                   value={starFilter}
                   onChange={setStarFilter}
                   items={[
-                    { value: "all", label: "全部星标", count: store.starredRepos.length },
-                    { value: "stale", label: "超过 1 年未更新", count: staleStarCount },
+                    { value: "all", label: tr("projects.fleet.starAll"), count: store.starredRepos.length },
+                    { value: "stale", label: tr("projects.fleet.starStale"), count: staleStarCount },
                   ]}
                 />
               </div>
@@ -1385,14 +1444,14 @@ export function ProjectsWorkspace() {
                       void Promise.all(targets.map((repo) => berthApi.mutateRemoteGitHubRepo(repo, "unstar")))
                         .then(() => {
                           setSelectedStars(new Set());
-                          store.showToast(`已批量取消 ${targets.length} 个星标`);
+                          store.showToast(tr("projects.fleet.toastBulkUnstarred", { count: targets.length }));
                           return store.refreshGitHubCatalog();
                         })
                         .catch((e) => setLocalError(classifyError(e as Error)))
                         .finally(() => setBusyKey(null));
                     }}
                   >
-                    取消星标 ({selectedStars.size})
+                    {tr("projects.fleet.unstarCountBtn", { count: selectedStars.size })}
                   </ActionButton>
                 ) : null}
                 <GitHubAccountPill
@@ -1400,7 +1459,7 @@ export function ProjectsWorkspace() {
                   onOpenSettings={() => store.navigate({ workspace: "settings", settingsTab: "accounts" })}
                 />
                 <ActionButton size="sm" variant="ghost" icon="refresh" onClick={refreshGitHubAll}>
-                  刷新
+                  {tr("projects.common.refresh")}
                 </ActionButton>
               </div>
             </div>
@@ -1409,7 +1468,7 @@ export function ProjectsWorkspace() {
               auth={store.githubAuth}
               readError={githubError}
               hasCachedData={store.starredRepos.length > 0}
-              featureLabel="GitHub 星标仓库"
+              featureLabel={tr("projects.fleet.starFeature")}
               onRetry={refreshGitHubAll}
               onDismissError={store.clearGitHubReadError}
               onStartAuth={() => store.startGitHubDeviceAuth("login")}
@@ -1420,11 +1479,11 @@ export function ProjectsWorkspace() {
 
             {!githubBlocked || store.starredRepos.length > 0 ? (
               <SurfacePanel
-                title="GitHub 星标仓库"
+                title={tr("projects.fleet.starFeature")}
                 actions={
                   filteredStarredRepos.length > 0 ? (
                     <Checkbox
-                      label="全选当前星标"
+                      label={tr("projects.fleet.starSelectAll")}
                       checked={allStarsSelected}
                       onChange={(next) => {
                         if (next) setSelectedStars(new Set(filteredStarredRepos.map((s) => s.full_name)));
@@ -1439,8 +1498,8 @@ export function ProjectsWorkspace() {
                   <EmptyState
                     summary={
                       store.starredRepos.length > 0
-                        ? "没有匹配的星标仓库"
-                        : "暂无星标仓库"
+                        ? tr("projects.fleet.starEmptyFiltered")
+                        : tr("projects.fleet.starEmptyNone")
                     }
                   />
                 ) : (
@@ -1470,7 +1529,7 @@ export function ProjectsWorkspace() {
                         selected={selectedStars.has(s.full_name)}
                         leading={
                           <Checkbox
-                            label={`选择 ${s.full_name}`}
+                            label={tr("projects.fleet.selectRepo", { name: s.full_name })}
                             checked={selectedStars.has(s.full_name)}
                             onChange={(next) => {
                               const copy = new Set(selectedStars);
@@ -1506,9 +1565,9 @@ export function ProjectsWorkspace() {
                         }
                         status={
                           s.archived ? (
-                            <TagPill tone="muted" label="已归档" />
+                            <TagPill tone="muted" label={tr("projects.fleet.groupArchived")} />
                           ) : cloned ? (
-                            <StatusBadge tone="ok" label="已克隆" />
+                            <StatusBadge tone="ok" label={tr("projects.fleet.badgeCloned")} />
                           ) : undefined
                         }
                         onActivate={openSheet}
@@ -1523,7 +1582,7 @@ export function ProjectsWorkspace() {
                                 variant="ghost"
                                 onClick={() => openCloneRightPane(s.html_url || s.full_name)}
                               >
-                                克隆
+                                {tr("projects.common.clone")}
                               </ActionButton>
                             ) : null}
                             {s.html_url ? (
@@ -1531,12 +1590,12 @@ export function ProjectsWorkspace() {
                                 size="sm"
                                 variant="ghost"
                                 icon="external"
-                                title="在浏览器打开"
+                                title={tr("projects.fleet.openInBrowser")}
                                 onClick={() =>
                                   void berthApi.openExternalURL(s.html_url!).catch((e) => setLocalError(classifyError(e as Error)))
                                 }
                               >
-                                网页
+                                {tr("projects.fleet.webBtn")}
                               </ActionButton>
                             ) : null}
                             <ActionButton
@@ -1548,12 +1607,12 @@ export function ProjectsWorkspace() {
                                 void berthApi
                                   .mutateRemoteGitHubRepo(s.full_name, "unstar")
                                   .then(() => store.refreshGitHubCatalog())
-                                  .then(() => store.showToast(`已取消星标 ${s.full_name}`))
+                                  .then(() => store.showToast(tr("projects.fleet.toastUnstarred", { name: s.full_name })))
                                   .catch((e) => setLocalError(classifyError(e as Error)))
                                   .finally(() => setBusyKey(null));
                               }}
                             >
-                              取消星标
+                              {tr("projects.fleet.unstarBtn")}
                             </ActionButton>
                           </span>
                         }
@@ -1569,7 +1628,7 @@ export function ProjectsWorkspace() {
 
       <OverlayDialog
         open={Boolean(readmeTarget)}
-        label={readmeTarget ? `${readmeTarget.repo} README` : "仓库 README"}
+        label={readmeTarget ? `${readmeTarget.repo} README` : tr("projects.fleet.readmeDialogLabel")}
         dialogClassName="overlay-dialog-wide"
         onCancel={() => setReadmeTarget(null)}
       >
@@ -1583,8 +1642,8 @@ export function ProjectsWorkspace() {
                     <Tooltip label={readmeTarget.htmlUrl || readmeTarget.repo}>
                       <strong className="fold-card-name">{readmeTarget.repo}</strong>
                     </Tooltip>
-                    {readmeTarget.archived ? <TagPill tone="muted" label="已归档" /> : null}
-                    {readmeTarget.cloned ? <StatusBadge tone="ok" label="已克隆" /> : null}
+                    {readmeTarget.archived ? <TagPill tone="muted" label={tr("projects.fleet.groupArchived")} /> : null}
+                    {readmeTarget.cloned ? <StatusBadge tone="ok" label={tr("projects.fleet.badgeCloned")} /> : null}
                   </div>
                   <span className="fold-card-meta-inline">
                     {readmeTarget.language ? <span>{readmeTarget.language}</span> : null}
@@ -1614,7 +1673,7 @@ export function ProjectsWorkspace() {
                       openCloneRightPane(targetUrl);
                     }}
                   >
-                    克隆
+                    {tr("projects.common.clone")}
                   </ActionButton>
                 ) : null}
                 {readmeTarget.homepage ? (
@@ -1626,7 +1685,7 @@ export function ProjectsWorkspace() {
                       void berthApi.openExternalURL(readmeTarget.homepage!).catch((e) => setLocalError(classifyError(e as Error)))
                     }
                   >
-                    主页
+                    {tr("projects.fleet.homepageBtn")}
                   </ActionButton>
                 ) : null}
                 {readmeTarget.htmlUrl ? (
@@ -1658,18 +1717,18 @@ export function ProjectsWorkspace() {
 
             <div className="sheet-scroll-body">
               {readmeLoading ? (
-                <InlineActivity label={`正在通过 gh 读取 ${readmeTarget.repo} 的 README…`} />
+                <InlineActivity label={tr("projects.fleet.readmeLoading", { repo: readmeTarget.repo })} />
               ) : readmeError ? (
                 <div className="workspace-stack">
                   <FeedbackBanner error={readmeError} onDismiss={() => setReadmeError(null)} />
                   <div className="toolbar-row">
                     <ActionButton size="sm" variant="secondary" icon="refresh" onClick={() => openRepoReadme(readmeTarget)}>
-                      重试读取
+                      {tr("projects.fleet.readmeRetry")}
                     </ActionButton>
                   </div>
                 </div>
               ) : readmeData?.missing ? (
-                <EmptyState summary="该仓库没有 README 文件" />
+                <EmptyState summary={tr("projects.fleet.readmeMissing")} />
               ) : readmeData?.content ? (
                 <div className="workspace-stack">
                   <MarkdownView
@@ -1678,7 +1737,7 @@ export function ProjectsWorkspace() {
                     defaultBranch={readmeTarget.defaultBranch}
                   />
                   {readmeData.truncated ? (
-                    <span className="collection-note">README 内容较长，已截断展示；完整内容请在 GitHub 网页查看。</span>
+                    <span className="collection-note">{tr("projects.fleet.readmeTruncated")}</span>
                   ) : null}
                 </div>
               ) : null}
@@ -1698,7 +1757,7 @@ export function ProjectsWorkspace() {
                     openRemoteDeleteDialog(targetRepo, isCloned);
                   }}
                 >
-                  删除远端仓库
+                  {tr("projects.fleet.deleteRemoteTitle")}
                 </ActionButton>
               ) : null}
               {readmeTarget.canUnstar ? (
@@ -1713,19 +1772,19 @@ export function ProjectsWorkspace() {
                       .mutateRemoteGitHubRepo(targetRepo, "unstar")
                       .then(() => {
                         setReadmeTarget(null);
-                        store.showToast(`已取消星标 ${targetRepo}`);
+                        store.showToast(tr("projects.fleet.toastUnstarred", { name: targetRepo }));
                         return store.refreshGitHubCatalog();
                       })
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  取消星标
+                  {tr("projects.fleet.unstarBtn")}
                 </ActionButton>
               ) : null}
               <span className="toolbar-spacer" />
               <ActionButton size="sm" variant="secondary" onClick={() => setReadmeTarget(null)}>
-                关闭
+                {tr("projects.common.close")}
               </ActionButton>
             </div>
           </>
@@ -1735,12 +1794,12 @@ export function ProjectsWorkspace() {
       {projectMenu ? (
         <AnchoredMenu
           anchor={projectMenu.anchor}
-          label={`项目 ${projectMenu.project.name} 操作`}
+          label={tr("projects.fleet.menuLabel", { name: projectMenu.project.name })}
           onClose={() => setProjectMenu(null)}
           items={(() => {
             const p = projectMenu.project;
             const chosenEditor = store.openersOverview?.preference.project_overrides?.[p.id]?.editor ?? defaultEditorId;
-            const chosenEditorLabel = editors.find((e) => e.id === chosenEditor)?.label ?? "编辑器";
+            const chosenEditorLabel = editors.find((e) => e.id === chosenEditor)?.label ?? tr("projects.fleet.editorFallback");
             const repoSlug = extractRepoSlug(p.remote_url);
             const openTabInRightPane = (tabKey: string) =>
               store.focusRightDock({
@@ -1753,31 +1812,31 @@ export function ProjectsWorkspace() {
               });
             return [
               {
-                label: "在右侧打开 · 服务",
+                label: tr("projects.fleet.menuOpenServices"),
                 action: () => openTabInRightPane("services"),
               },
               {
-                label: "在右侧打开 · Git / Worktree",
+                label: tr("projects.fleet.menuOpenGit"),
                 action: () => openTabInRightPane("git"),
               },
               {
-                label: "在右侧打开 · 动作",
+                label: tr("projects.fleet.menuOpenActions"),
                 action: () => openTabInRightPane("actions"),
               },
               {
-                label: "在右侧打开 · 发版",
+                label: tr("projects.fleet.menuOpenRelease"),
                 action: () => openTabInRightPane("release"),
               },
               {
-                label: "在右侧打开 · 门禁配置",
+                label: tr("projects.fleet.menuOpenConfig"),
                 action: () => openTabInRightPane("config"),
               },
               {
-                label: "在右侧打开 · 数据库",
+                label: tr("projects.fleet.menuOpenDb"),
                 action: () => openTabInRightPane("dbview"),
               },
               {
-                label: "在新窗口打开项目",
+                label: tr("projects.fleet.menuOpenNewWindow"),
                 dividerBefore: true,
                 action: () =>
                   void berthApi
@@ -1785,14 +1844,14 @@ export function ProjectsWorkspace() {
                     .catch((e) => setLocalError(classifyError(e as Error))),
               },
               {
-                label: `在 ${chosenEditorLabel} 中打开`,
+                label: tr("projects.fleet.menuOpenInEditor", { editor: chosenEditorLabel }),
                 action: () =>
                   void berthApi
                     .launchOpener(chosenEditor, p.id, p.local_path)
                     .catch((e) => setLocalError(classifyError(e as Error))),
               },
               {
-                label: "在终端中打开",
+                label: tr("projects.fleet.menuOpenInTerminal"),
                 action: () =>
                   void (defaultTerminalId
                     ? berthApi.launchOpener(defaultTerminalId, p.id, p.local_path)
@@ -1800,12 +1859,12 @@ export function ProjectsWorkspace() {
                   ).catch((e) => setLocalError(classifyError(e as Error))),
               },
               {
-                label: "打开本地目录",
+                label: tr("projects.common.openLocalDir"),
                 action: () =>
                   void berthApi.openDirectory(p.local_path).catch((e) => setLocalError(classifyError(e as Error))),
               },
               {
-                label: p.running_count > 0 ? "停止全部服务" : "启动全部服务",
+                label: p.running_count > 0 ? tr("projects.fleet.menuStopAll") : tr("projects.fleet.menuStartAll"),
                 dividerBefore: true,
                 action: () =>
                   void store
@@ -1813,24 +1872,30 @@ export function ProjectsWorkspace() {
                     .catch((e) => setLocalError(classifyError(e as Error))),
               },
               {
-                label: "复制本地路径",
+                label: tr("projects.common.copyPath"),
                 dividerBefore: true,
                 action: () => {
                   void navigator.clipboard
                     .writeText(p.local_path)
-                    .then(() => store.showToast("已复制本地路径"))
+                    .then(() => store.showToast(tr("projects.common.toastCopiedPath")))
                     .catch(() => undefined);
                 },
               },
               {
-                label: p.archived ? "取消归档" : "归档到本地",
+                label: p.archived ? tr("projects.common.unarchive") : tr("projects.fleet.menuArchiveLocal"),
                 dividerBefore: true,
                 action: () => {
                   setBusyKey(`arch:${p.id}`);
                   void berthApi
                     .setProjectArchived(p.id, !p.archived)
                     .then(() => store.refreshFleet(true))
-                    .then(() => store.showToast(p.archived ? `已恢复项目 ${p.name}` : `已将 ${p.name} 归档到本地`))
+                    .then(() =>
+                      store.showToast(
+                        p.archived
+                          ? tr("projects.fleet.toastRestored", { name: p.name })
+                          : tr("projects.fleet.toastArchivedLocal", { name: p.name }),
+                      ),
+                    )
                     .catch((e) => setLocalError(classifyError(e as Error)))
                     .finally(() => setBusyKey(null));
                 },
@@ -1838,12 +1903,12 @@ export function ProjectsWorkspace() {
               ...(repoSlug
                 ? [
                     {
-                      label: "远端归档",
+                      label: tr("projects.fleet.menuArchiveRemote"),
                       action: () => {
                         setBusyKey(`rarch:${p.id}`);
                         void berthApi
                           .mutateRemoteGitHubRepo(repoSlug, "archive")
-                          .then(() => store.showToast(`已将远端仓库 ${repoSlug} 设为只读归档`))
+                          .then(() => store.showToast(tr("projects.fleet.toastArchivedRemote", { repo: repoSlug })))
                           .catch((e) => setLocalError(classifyError(e as Error)))
                           .finally(() => setBusyKey(null));
                       },
@@ -1858,7 +1923,7 @@ export function ProjectsWorkspace() {
                 ["editor"],
               ),
               {
-                label: "移除 / 删除项目…",
+                label: tr("projects.fleet.menuDeleteProject"),
                 danger: true,
                 dividerBefore: true,
                 action: () => openDeletePanel(p),

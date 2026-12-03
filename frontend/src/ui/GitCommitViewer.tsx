@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { berthApi, classifyError, type StructuredUIError } from "../api/client";
 import type { GitCommitDetail } from "../api/types";
+import { t, useI18n } from "../i18n";
 import { CopyPill } from "./CopyPill";
 import {
   ActionButton,
@@ -36,11 +37,11 @@ export function classifyDiffLine(line: string): DiffLineKind {
 
 function describeCommitFileStatus(status: string): { label: string; tone: BadgeTone } {
   const s = status.trim().toUpperCase();
-  if (s === "A" || s === "ADDED") return { label: "新增", tone: "ok" };
-  if (s === "D" || s === "DELETED") return { label: "删除", tone: "danger" };
-  if (s.startsWith("R")) return { label: "重命名", tone: "info" };
-  if (s.startsWith("C")) return { label: "复制", tone: "info" };
-  return { label: s || "修改", tone: "warn" };
+  if (s === "A" || s === "ADDED") return { label: t("common.git.status.added"), tone: "ok" };
+  if (s === "D" || s === "DELETED") return { label: t("common.git.status.deleted"), tone: "danger" };
+  if (s.startsWith("R")) return { label: t("common.git.status.renamed"), tone: "info" };
+  if (s.startsWith("C")) return { label: t("common.git.status.copied"), tone: "info" };
+  return { label: s || t("common.git.status.modified"), tone: "warn" };
 }
 
 /** Git 提交详情与 Unified Diff 着色查看器（支持就地展开或独立对比窗口）。 */
@@ -57,6 +58,7 @@ export function GitCommitViewer({
   onClose?: () => void;
   onPopout?: () => void;
 }) {
+  const { t } = useI18n();
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<StructuredUIError | null>(null);
@@ -90,7 +92,7 @@ export function GitCommitViewer({
   }, [detail?.patch]);
 
   if (!projectDir || !hash) {
-    return <EmptyState summary="请选择一条提交记录以查看差异" />;
+    return <EmptyState summary={t("common.git.selectCommit")} />;
   }
 
   return (
@@ -104,7 +106,7 @@ export function GitCommitViewer({
           <div className="diff-view-header">
             <div className="workspace-stack">
               <div className="toolbar-row">
-                <strong className="diff-view-title">{detail.subject || "(无提交说明)"}</strong>
+                <strong className="diff-view-title">{detail.subject || t("common.git.noCommitMessage")}</strong>
                 {(detail.refs ?? []).map((ref) => (
                   <span key={ref} className="git-graph-ref">
                     {ref}
@@ -118,18 +120,18 @@ export function GitCommitViewer({
                   {detail.email ? ` <${detail.email}>` : ""}
                 </span>
                 {detail.timestamp ? <RelativeTime iso={detail.timestamp} /> : null}
-                <span className="tabular-nums">{detail.files.length} 个变更文件</span>
+                <span className="tabular-nums">{t("common.git.changedFilesCount", { count: detail.files.length })}</span>
               </div>
             </div>
             <div className="toolbar-row">
               {!detached && onPopout ? (
                 <ActionButton size="sm" variant="ghost" icon="external" onClick={onPopout}>
-                  弹出窗口对比
+                  {t("common.git.popoutDiff")}
                 </ActionButton>
               ) : null}
-              <IconButton icon="refresh" label="刷新提交详情" busy={loading} onClick={() => void loadCommit()} />
+              <IconButton icon="refresh" label={t("common.git.refreshCommit")} busy={loading} onClick={() => void loadCommit()} />
               {!detached && onClose ? (
-                <IconButton icon="close" label="关闭提交详情" onClick={onClose} />
+                <IconButton icon="close" label={t("common.git.closeCommit")} onClick={onClose} />
               ) : null}
             </div>
           </div>
@@ -141,10 +143,10 @@ export function GitCommitViewer({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th className="col-center">变更</th>
-                    <th>文件路径</th>
-                    <th className="col-num">新增</th>
-                    <th className="col-num">删除</th>
+                    <th className="col-center">{t("common.git.colChange")}</th>
+                    <th>{t("common.git.colFilePath")}</th>
+                    <th className="col-num">{t("common.git.colAdditions")}</th>
+                    <th className="col-num">{t("common.git.colDeletions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -173,7 +175,7 @@ export function GitCommitViewer({
               className="diff-view-patch"
               data-detached={detached ? "true" : undefined}
               role="region"
-              aria-label="提交差异补丁"
+              aria-label={t("common.git.patchAria")}
             >
               {patchLines.map((line, idx) => (
                 <code key={idx} className="diff-view-line" data-kind={classifyDiffLine(line)}>
@@ -182,11 +184,11 @@ export function GitCommitViewer({
               ))}
             </div>
           ) : (
-            <EmptyState summary="该提交没有文本差异内容" />
+            <EmptyState summary={t("common.git.noTextDiff")} />
           )}
 
           {detail.truncated ? (
-            <div className="collection-note">差异补丁过大，已按服务端安全上限截断展示</div>
+            <div className="collection-note">{t("common.git.patchTruncated")}</div>
           ) : null}
         </>
       ) : null}

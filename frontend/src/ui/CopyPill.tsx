@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
+import { useI18n } from "../i18n";
 import { MorphIcon } from "./MorphIcon";
-import { COPY_FAILED_TEXT, useCopy } from "./useCopy";
+import { getCopyFailedText, useCopy } from "./useCopy";
 
 export interface CopyPillProps {
   value: string;
@@ -17,6 +18,7 @@ export function CopyPill({
   tone = "neutral",
   onActivate,
 }: CopyPillProps) {
+  const { t } = useI18n();
   const { copied, failed, copy } = useCopy();
   const [hovered, setHovered] = useState(false);
 
@@ -31,10 +33,10 @@ export function CopyPill({
 
   const display = label ?? value;
   const effectiveTitle = failed
-    ? COPY_FAILED_TEXT
+    ? getCopyFailedText()
     : copied
-      ? `已复制：${value}`
-      : title ?? (onActivate ? `打开 ${display}（Alt+点击复制 ${value}）` : `点击复制 ${value}`);
+      ? t("common.copyPill.copied", { value })
+      : title ?? (onActivate ? t("common.copyPill.openOrCopy", { display, value }) : t("common.copyPill.clickToCopy", { value }));
 
   return (
     <button

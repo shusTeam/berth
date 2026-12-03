@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"berth/internal/desktop/stripwin"
+	"berth/internal/i18n"
 	"berth/internal/monitor"
 	"berth/internal/monitor/strip"
 	"berth/internal/safety"
@@ -284,7 +285,7 @@ func stripPlace(a Appearance) int {
 func (s *Service) stripActions(mode stripwin.Mode) []stripAction {
 	prefs := s.appearance()
 	flag := func(v bool) *bool { return &v }
-	actions := []stripAction{{entry: strip.MenuEntry{Label: "显示在", Options: []string{"任务栏", "桌面悬浮", "不显示"}, Selected: stripPlace(prefs)},
+	actions := []stripAction{{entry: strip.MenuEntry{Label: i18n.T("strip.show_in"), Options: []string{i18n.T("strip.place.taskbar"), i18n.T("strip.place.float"), i18n.T("strip.place.none")}, Selected: stripPlace(prefs)},
 		choose: func(a *Appearance, option int) { a.Taskbar, a.StatusBar = option == 0, option == 1 }}}
 	if mode == stripwin.Taskbar {
 		side := 0
@@ -292,17 +293,18 @@ func (s *Service) stripActions(mode stripwin.Mode) []stripAction {
 			side = 1
 		}
 		actions = append(actions,
-			stripAction{entry: strip.MenuEntry{Label: "位置", Options: []string{"托盘旁", "最左侧"}, Selected: side},
+			stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.position"), Options: []string{i18n.T("strip.side.tray"), i18n.T("strip.side.left")}, Selected: side},
 				choose: func(a *Appearance, option int) { a.TaskbarSide = []string{"tray", "left"}[option] }},
-			stripAction{entry: strip.MenuEntry{Label: "排版", Options: []string{"两行", "单行"}, Selected: 2 - prefs.StripRows},
+			stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.layout"), Options: []string{i18n.T("strip.rows.two"), i18n.T("strip.rows.one")}, Selected: 2 - prefs.StripRows},
 				choose: func(a *Appearance, option int) { a.StripRows = 2 - option }})
 	}
 	return append(actions,
-		stripAction{entry: strip.MenuEntry{Label: "迷你占用条", Checked: flag(prefs.StripBars)}, toggle: func(a *Appearance) { a.StripBars = !a.StripBars }},
+		stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.mini_bars"), Checked: flag(prefs.StripBars)}, toggle: func(a *Appearance) { a.StripBars = !a.StripBars }},
 		stripAction{entry: strip.MenuEntry{Separator: true}},
-		stripAction{entry: strip.MenuEntry{Label: "打开 Berth"}, run: s.ShowMainWindow},
-		stripAction{entry: strip.MenuEntry{Label: "设备监视设置"}, run: func() { s.ShowMainWindowTarget("settings:statusbar") }},
-		stripAction{entry: strip.MenuEntry{Label: "退出 Berth"}, run: s.RequestQuit})
+		stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.open")}, run: s.ShowMainWindow},
+		stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.check_update")}, run: s.OpenUpdaterAndCheck},
+		stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.settings")}, run: func() { s.ShowMainWindowTarget("settings:statusbar") }},
+		stripAction{entry: strip.MenuEntry{Label: i18n.T("strip.quit")}, run: s.RequestQuit})
 }
 
 func (s *Service) stripMenuModel(mode stripwin.Mode) (strip.MenuModel, []stripAction) {
@@ -324,18 +326,18 @@ func (s *Service) stripMenuModel(mode stripwin.Mode) (strip.MenuModel, []stripAc
 		}
 		return *v / 100
 	}
-	model := strip.MenuModel{Title: "设备正常", Summary: text("network") + "  " + text("services") + "  " + text("ssd"), Level: snap.Overall,
+	model := strip.MenuModel{Title: i18n.T("strip.level.ok"), Summary: text("network") + "  " + text("services") + "  " + text("ssd"), Level: snap.Overall,
 		Gauges: []strip.Gauge{
-			{Label: "CPU", Value: value("cpu"), Ratio: snap.CPUPercent / 100, Level: snap.Levels["cpu"]},
-			{Label: "内存", Value: value("memory"), Ratio: snap.MemPercent / 100, Level: snap.Levels["memory"]},
-			{Label: "显卡", Value: value("gpu"), Ratio: ratio(snap.GPUPercent), Level: snap.Levels["gpu"]},
-			{Label: "温度", Value: value("sensors"), Ratio: -1, Level: snap.Levels["sensors"]},
+			{Label: i18n.T("strip.gauge.cpu"), Value: value("cpu"), Ratio: snap.CPUPercent / 100, Level: snap.Levels["cpu"]},
+			{Label: i18n.T("strip.gauge.memory"), Value: value("memory"), Ratio: snap.MemPercent / 100, Level: snap.Levels["memory"]},
+			{Label: i18n.T("strip.gauge.gpu"), Value: value("gpu"), Ratio: ratio(snap.GPUPercent), Level: snap.Levels["gpu"]},
+			{Label: i18n.T("strip.gauge.sensors"), Value: value("sensors"), Ratio: -1, Level: snap.Levels["sensors"]},
 		}}
 	switch snap.Overall {
 	case monitor.LevelWarn:
-		model.Title = "需要留意"
+		model.Title = i18n.T("strip.level.warn")
 	case monitor.LevelDanger:
-		model.Title = "需要处理"
+		model.Title = i18n.T("strip.level.danger")
 	}
 	actions := s.stripActions(mode)
 	for _, action := range actions {
@@ -416,8 +418,12 @@ func (s *Service) toggleCardAt(mode stripwin.Mode, point image.Point) {
 func (s *Service) StripStatus() StripStatus {
 	strips := s.stripsRef()
 	if strips == nil {
-		return StripStatus{Supported: true, Reason: "监视条尚未启动"}
+		return StripStatus{Supported: true, Reason: i18n.T("strip.not_started")}
 	}
 	env := strips.taskbar.Env()
 	return StripStatus{Supported: true, TaskbarAttached: env.Attached, Reason: env.Reason}
+}
+
+func (s *Service) refreshLocalizedSurfaces() {
+	s.drawStrips(true)
 }

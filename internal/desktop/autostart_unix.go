@@ -13,11 +13,26 @@ import (
 	"berth/internal/safety"
 )
 
-func launchAgent(exe string) (string, []byte, error) {
+const (
+	darwinLaunchAgentLabel       = "team.shus.berth"
+	darwinLaunchAgentPlist       = "team.shus.berth.plist"
+	darwinLegacyLaunchAgentPlist = "io.berth.desktop.plist"
+)
+
+func launchAgentPaths() (currentPath string, legacyPath string, err error) {
 	if runtime.GOOS != "darwin" {
-		return "", nil, safety.NewInvalidError("该平台不支持开机自启")
+		return "", "", safety.NewInvalidError("该平台不支持开机自启")
 	}
 	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", "", err
+	}
+	dir := filepath.Join(home, "Library", "LaunchAgents")
+	return filepath.Join(dir, darwinLaunchAgentPlist), filepath.Join(dir, darwinLegacyLaunchAgentPlist), nil
+}
+
+func launchAgent(exe string) (string, []byte, error) {
+	currentPath, _, err := launchAgentPaths()
 	if err != nil {
 		return "", nil, err
 	}
@@ -25,8 +40,19 @@ func launchAgent(exe string) (string, []byte, error) {
 	if err := xml.EscapeText(&escaped, []byte(exe)); err != nil {
 		return "", nil, err
 	}
-	body := fmt.Sprintf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>Label</key><string>io.berth.desktop</string><key>ProgramArguments</key><array><string>%s</string><string>--tray</string></array><key>RunAtLoad</key><true/></dict></plist>\n", escaped.String())
-	return filepath.Join(home, "Library", "LaunchAgents", "io.berth.desktop.plist"), []byte(body), nil
+	body := fmt.Sprintf(
+		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"+
+			"<plist version=\"1.0\"><dict>"+
+			"<key>Label</key><string>%s</string>"+
+			"<key>AssociatedBundleIdentifiers</key><array><string>%s</string></array>"+
+			"<key>ProgramArguments</key><array><string>%s</string><string>--tray</string></array>"+
+			"<key>RunAtLoad</key><true/>"+
+			"</dict></plist>\n",
+		darwinLaunchAgentLabel,
+		darwinLaunchAgentLabel,
+		escaped.String(),
+	)
+	return currentPath, []byte(body), nil
 }
 
 func readAutostart(exe string) (bool, error) {
@@ -36,6 +62,12 @@ func readAutostart(exe string) (bool, error) {
 	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		_, legacyPath, lErr := launchAgentPaths()
+		if lErr == nil {
+			if _, stErr := os.Stat(legacyPath); stErr == nil {
+				return true, nil
+			}
+		}
 		return false, nil
 	}
 	if err != nil {
@@ -51,6 +83,12 @@ func writeAutostart(exe string, enabled bool) error {
 	path, data, err := launchAgent(exe)
 	if err != nil {
 		return err
+	}
+	_, legacyPath, _ := launchAgentPaths()
+	if legacyPath != "" {
+		if _, stErr := os.Stat(legacyPath); stErr == nil {
+			_ = safety.MoveToTrash(legacyPath, safety.ConfirmToken{Confirmed: true})
+		}
 	}
 	if enabled {
 		return safety.WriteFileAtomic(path, data, 0o600)

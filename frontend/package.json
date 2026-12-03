@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit && node scripts/check-tokens.mjs",
+    "lint": "tsc --noEmit && node scripts/check-tokens.mjs && node scripts/check-i18n.mjs",
     "test": "vitest run",
     "build": "tsc --noEmit && vite build"
   },

@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { actionApi, berthApi, classifyError, type StructuredUIError } from "../api/client";
+import { useI18n } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { Disclosure, Select, TextField } from "../ui/controls";
 import { ActionButton, FeedbackBanner } from "../ui/primitives";
 
 export function AttributionEditor({ subject, kind }: { subject: string; kind: "process" | "directory" }) {
+  const { t: tr } = useI18n();
   const store = useBerthStore();
   const [project, setProject] = useState("");
   const [path, setPath] = useState(kind === "directory" ? subject : "");
@@ -31,12 +33,12 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
   };
 
   return (
-    <Disclosure title="修正归属">
+    <Disclosure title={tr("projects.attribution.disclosureTitle")}>
       <div className="workspace-stack">
         <FeedbackBanner error={error} onDismiss={() => setError(null)} />
         <div className="toolbar-row">
           <Select
-            label="归属项目"
+            label={tr("projects.attribution.selectProject")}
             value={project}
             options={available.map((item) => ({ value: item.id, label: item.name }))}
             onChange={(value) => {
@@ -45,8 +47,8 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
             }}
           />
           <TextField
-            aria-label="工作目录或可执行文件路径"
-            placeholder="目录或可执行文件路径"
+            aria-label={tr("projects.attribution.pathAria")}
+            placeholder={tr("projects.attribution.pathPlaceholder")}
             value={path}
             onChange={(event) => {
               setPath(event.currentTarget.value);
@@ -54,8 +56,8 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
             }}
           />
           <TextField
-            aria-label="归属名称"
-            placeholder="归属名称"
+            aria-label={tr("projects.attribution.labelField")}
+            placeholder={tr("projects.attribution.labelField")}
             value={label}
             onChange={(event) => {
               setLabel(event.currentTarget.value);
@@ -64,8 +66,8 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
           />
           {kind === "process" ? (
             <TextField
-              aria-label="启动参数线索"
-              placeholder="启动参数线索"
+              aria-label={tr("projects.attribution.argField")}
+              placeholder={tr("projects.attribution.argField")}
               value={argument}
               onChange={(event) => {
                 setArgument(event.currentTarget.value);
@@ -94,7 +96,7 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
               })
             }
           >
-            预览命中
+            {tr("projects.attribution.previewHit")}
           </ActionButton>
           {checked ? (
             <ActionButton
@@ -105,11 +107,11 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
                 void perform(async () => {
                   await actionApi.save(project, "attribution", "", checked.raw);
                   setChecked(undefined);
-                  store.showToast("归属规则已保存");
+                  store.showToast(tr("projects.attribution.toastSaved"));
                 })
               }
             >
-              保存规则
+              {tr("projects.attribution.saveRule")}
             </ActionButton>
           ) : null}
           {selected && (store.fleet?.agents.length ?? 0) > 0 ? (
@@ -121,24 +123,24 @@ export function AttributionEditor({ subject, kind }: { subject: string; kind: "p
                 void perform(async () => {
                   const agent = store.fleet?.agents[0];
                   if (!agent) return;
-                  await berthApi.invokeAgent(agent.id, selected.local_path, "核对项目归属：" + subject);
-                  store.showToast("Agent 已返回，请核对项目归属规则");
+                  await berthApi.invokeAgent(agent.id, selected.local_path, tr("projects.attribution.agentReason", { subject }));
+                  store.showToast(tr("projects.attribution.toastAgentDone"));
                 })
               }
             >
-              交给 Agent 识别
+              {tr("projects.attribution.askAgent")}
             </ActionButton>
           ) : null}
         </div>
         {checked ? (
-          <ul className="volume-sources" aria-label="归属预览">
+          <ul className="volume-sources" aria-label={tr("projects.attribution.previewAria")}>
             {checked.matches.map((name) => (
               <li key={name}>{name}</li>
             ))}
             {checked.conflicts.map((name) => (
-              <li key={name}>{name} · 归属待确认</li>
+              <li key={name}>{tr("projects.attribution.conflictItem", { name })}</li>
             ))}
-            {!checked.matches.length && !checked.conflicts.length ? <li>当前没有命中</li> : null}
+            {!checked.matches.length && !checked.conflicts.length ? <li>{tr("projects.attribution.noMatches")}</li> : null}
           </ul>
         ) : null}
       </div>

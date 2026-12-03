@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { berthApi } from "../api/client";
+import { t } from "../i18n";
 import { FEEDBACK_MS } from "./designTokens";
 
-export const COPY_FAILED_TEXT = "复制失败，请选中文字后手动复制";
+export function getCopyFailedText(): string {
+  return t("common.copyFailed");
+}
 
 /** 复制到剪贴板的唯一实现：先走后端系统剪贴板，失败再退回浏览器剪贴板；两条都失败返回 false。 */
 export async function copyText(text: string): Promise<boolean> {

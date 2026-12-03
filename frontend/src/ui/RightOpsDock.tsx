@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { WindowSizeTier } from "../api/client";
+import { useI18n } from "../i18n";
 import { AnchoredMenu, menuAnchor, type MenuAnchorPoint } from "./AnchoredMenu";
 import { InlineCollapse } from "./controls";
 import { MOTION_MS } from "./designTokens";
@@ -137,6 +138,7 @@ export function OverviewActionRow({
   popoutLabel?: string;
   trailingChevron?: boolean;
 }) {
+  const { t } = useI18n();
   const [hovered, setHovered] = useState(false);
   const showDiff = (diffAdded ?? 0) > 0 || (diffRemoved ?? 0) > 0;
 
@@ -184,7 +186,7 @@ export function OverviewActionRow({
       {onPopout ? (
         <IconButton
           icon="external"
-          label={popoutLabel ?? `在新窗口打开${label}`}
+          label={popoutLabel ?? t("common.ops.openInNewWindow", { label })}
           onClick={(event) => {
             event.stopPropagation();
             onPopout();
@@ -332,9 +334,10 @@ export function OverviewMeterCapsule({
   valueText,
   tone,
 }: MeterCapsuleSpec) {
+  const { t } = useI18n();
   const hasValidPct = typeof pct === "number" && Number.isFinite(pct) && pct >= 0;
   const clampedPct = hasValidPct ? Math.max(0, Math.min(100, Math.round(pct))) : null;
-  const displayValue = valueText ?? (clampedPct !== null ? `${clampedPct}%` : "未知");
+  const displayValue = valueText ?? (clampedPct !== null ? `${clampedPct}%` : t("common.unknown"));
   const resolvedTone =
     tone ??
     (clampedPct === null
@@ -391,7 +394,7 @@ export interface HotspotTipItem {
 }
 
 export function OverviewHotspotSection({
-  title = "当前热点",
+  title,
   tips,
   meters,
   storageKey = "dock.hotspots",
@@ -401,12 +404,13 @@ export function OverviewHotspotSection({
   meters?: { label: string; capsules: MeterCapsuleSpec[] }[];
   storageKey?: string;
 }) {
+  const { t } = useI18n();
   const validMeters = (meters ?? []).filter((m) => m.capsules.length > 0);
   const badgeCount = tips.length > 0 ? tips.length : validMeters.reduce((s, m) => s + m.capsules.length, 0);
   if (tips.length === 0 && validMeters.length === 0) return null;
 
   return (
-    <OverviewFoldSection title={title} count={badgeCount} storageKey={storageKey} defaultOpen>
+    <OverviewFoldSection title={title ?? t("common.ops.hotspots")} count={badgeCount} storageKey={storageKey} defaultOpen>
       {tips.length > 0 ? (
         <div className="ops-hotspot-tips">
           {tips.map((tip) =>
@@ -516,7 +520,7 @@ export function TuckStrip({
  */
 export function OverviewCard({
   mode,
-  title = "概览",
+  title,
   pinned,
   onTogglePin,
   onClose,
@@ -531,6 +535,8 @@ export function OverviewCard({
   menuItems?: { label: string; onSelect: () => void }[];
   children: ReactNode;
 }) {
+  const { t } = useI18n();
+  const effectiveTitle = title ?? t("common.workspace.overview");
   const isDocked = mode === "docked";
   const { mounted, stage } = usePresence(isDocked, MOTION_MS.normal);
   const [expanded, setExpanded] = useState<boolean>(() => isDocked);
@@ -554,7 +560,7 @@ export function OverviewCard({
 
   const combinedMenu = [
     ...(menuItems ?? []),
-    { label: "收起概览卡片", onSelect: onClose },
+    { label: t("common.ops.collapseOverview"), onSelect: onClose },
   ];
 
   return (
@@ -563,32 +569,32 @@ export function OverviewCard({
       data-stage={stage}
       data-expanded={expanded ? "true" : "false"}
       inert={mode !== "docked" || undefined}
-      aria-label={`概览卡片：${title}`}
+      aria-label={t("common.ops.overviewCardAria", { title: effectiveTitle })}
     >
       <div className="right-ops-surface">
         <header className="right-ops-head">
           <div className="right-ops-head-titles">
-            <span className="right-ops-head-title" title={title}>
-              {title}
+            <span className="right-ops-head-title" title={effectiveTitle}>
+              {effectiveTitle}
             </span>
           </div>
           <div className="right-ops-head-controls">
             <IconButton
               icon={pinned ? "pin" : "unpin"}
-              label={pinned ? "取消钉住概览卡片" : "钉住概览卡片（窄窗或打开右侧栏目时保持常驻）"}
+              label={pinned ? t("common.ops.unpinOverview") : t("common.ops.pinOverview")}
               pressed={pinned}
               onClick={() => onTogglePin()}
             />
             <IconButton
               icon="menu"
-              label="更多概览卡片选项"
+              label={t("common.ops.moreOverviewOptions")}
               expanded={Boolean(menuAnchorPt)}
               onClick={(event) => setMenuAnchorPt(menuAnchor(event))}
             />
             {menuAnchorPt ? (
               <AnchoredMenu
                 anchor={menuAnchorPt}
-                label="概览卡片选项"
+                label={t("common.ops.overviewOptions")}
                 onClose={() => setMenuAnchorPt(null)}
                 items={combinedMenu.map((it) => ({ label: it.label, action: it.onSelect }))}
               />

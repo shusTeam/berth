@@ -7,11 +7,12 @@ import {
   onDesktopEvent,
   type StructuredUIError,
 } from "./api/client";
-import type { AppUpdate, Appearance } from "./api/types";
+import type { Appearance, UpdaterSnapshot } from "./api/types";
+import { t as translate, useI18n, type LocalePref } from "./i18n";
 import {
   buildUnifiedRecycleItems,
   formatBytes,
-  RECYCLE_GROUP_LABELS,
+  getRecycleGroupLabel,
   type RecycleGroupKey,
 } from "./api/viewModels";
 import { describeHostLiveState } from "./charts/HostVitalMiniBars";
@@ -179,7 +180,24 @@ function scoreFuzzyItem(query: string, primary: string, secondary: string): numb
   return total;
 }
 
-type CommandGroup = "快捷动作" | "服务与端口" | "项目" | "远程主机" | "插件" | "页面导航";
+type CommandGroup = "quick" | "services" | "projects" | "hosts" | "plugins" | "nav";
+
+function getCommandGroupLabel(group: CommandGroup): string {
+  switch (group) {
+    case "quick":
+      return translate("settings.palette.group.quick");
+    case "services":
+      return translate("settings.palette.group.services");
+    case "projects":
+      return translate("settings.palette.group.projects");
+    case "hosts":
+      return translate("settings.palette.group.hosts");
+    case "plugins":
+      return translate("settings.palette.group.plugins");
+    case "nav":
+      return translate("settings.palette.group.nav");
+  }
+}
 
 interface SpotlightItem {
   id: string;
@@ -194,31 +212,59 @@ interface SpotlightItem {
   action: () => void;
 }
 
-const SPACE_CATEGORY_LABELS: Record<string, string> = {
-  ...RECYCLE_GROUP_LABELS,
-  all: "全部可回收项",
-  safe: "安全可回收项",
-  "project-data": "项目数据与构建目录",
-  applications: "应用与工具链",
-  personal: "个人与用户数据",
-  system: "系统目录",
-  trash: "回收站",
-};
+function getSpaceCategoryLabel(key: string): string {
+  switch (key) {
+    case "cache":
+    case "artifact":
+    case "docker":
+    case "toolchain":
+    case "backup":
+      return getRecycleGroupLabel(key);
+    case "all":
+      return translate("settings.spaceCategory.all");
+    case "safe":
+      return translate("settings.spaceCategory.safe");
+    case "project-data":
+      return translate("settings.spaceCategory.projectData");
+    case "applications":
+      return translate("settings.spaceCategory.applications");
+    case "personal":
+      return translate("settings.spaceCategory.personal");
+    case "system":
+      return translate("settings.spaceCategory.system");
+    case "trash":
+      return translate("settings.spaceCategory.trash");
+    default:
+      return key;
+  }
+}
 
 export function App() {
   const store = useBerthStore();
+  const { pref: localePref, setLocalePref, locale, t } = useI18n();
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem(THEME_STORAGE_KEY);
     return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
   });
-  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
-  const [confirmUpdate, setConfirmUpdate] = useState(false);
+  const [updaterSnap, setUpdaterSnap] = useState<UpdaterSnapshot | null>(null);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void berthApi.checkAppUpdate().then(setAppUpdate).catch(() => undefined);
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    let active = true;
+    const off = onDesktopEvent<UpdaterSnapshot>("updater:state", (next) => {
+      if (active && next) setUpdaterSnap(next);
+    });
+    if (typeof berthApi.getUpdaterSnapshot === "function") {
+      void berthApi
+        .getUpdaterSnapshot()
+        .then((res) => {
+          if (active && res) setUpdaterSnap(res);
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      active = false;
+      off();
+    };
   }, []);
 
   const cachedAppearance = useMemo(() => readAppearanceCache(), []);
@@ -263,26 +309,37 @@ export function App() {
         setAppearance(restored);
         writeAppearanceCache(restored);
         const err = classifyError(cause);
-        err.message = `外观设置未保存 · ${err.message}`;
+        err.message = translate("settings.app.appearanceSaveFailed", { message: err.message });
         setAppearanceError(err);
       });
   }, []);
 
+  const handleLocaleChange = useCallback(
+    (next: LocalePref) => {
+      setLocalePref(next);
+      changeAppearance({ locale: next }, false);
+      if (typeof berthApi.setLocale === "function") {
+        void berthApi.setLocale(next).catch((cause) => store.setError(classifyError(cause as Error)));
+      }
+    },
+    [changeAppearance, setLocalePref, store],
+  );
+
   const changeWallpaper = async (file: File | null) => {
     try {
-      if (file && file.size > 16 * 1024 * 1024) throw new Error("背景图片不能超过 16 MiB");
+      if (file && file.size > 16 * 1024 * 1024) throw new Error(t("settings.app.wallpaperTooLarge"));
       const encoded = file
         ? await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-            reader.onerror = () => reject(new Error("无法读取背景图片"));
+            reader.onerror = () => reject(new Error(t("settings.app.wallpaperReadFailed")));
             reader.readAsDataURL(file);
           })
         : "";
       const wallpaper = await berthApi.setWallpaper(encoded);
       changeAppearance({ wallpaper }, false);
       setAppearanceError(null);
-      store.showToast(wallpaper ? "已更换背景" : "已移除背景");
+      store.showToast(wallpaper ? t("settings.app.wallpaperUpdated") : t("settings.app.wallpaperRemoved"));
     } catch (cause) {
       setAppearanceError(classifyError(cause as Error));
     }
@@ -595,8 +652,8 @@ export function App() {
         workspace: "projects",
         kind: "project-import",
         entityId: "import",
-        title: "导入或克隆项目",
-        subtitle: "扫描本机目录 / 克隆远端仓库 / 扫描根目录",
+        title: t("settings.dock.projectImportTitle"),
+        subtitle: t("settings.dock.projectImportSub"),
         icon: "folder",
         extra: { mode: "scan" },
       };
@@ -626,8 +683,8 @@ export function App() {
         workspace: "hosts",
         kind: "host-create",
         entityId: "new",
-        title: "添加远程主机",
-        subtitle: "支持一键解析 ssh 命令或导入密钥",
+        title: t("settings.dock.hostCreateTitle"),
+        subtitle: t("settings.dock.hostCreateSub"),
         icon: "server",
       };
     }
@@ -639,8 +696,8 @@ export function App() {
         workspace: "hosts",
         kind: "ssh-backup-create",
         entityId: "create",
-        title: "新建定时备份策略",
-        subtitle: "异机硬链快照或本机增量归档",
+        title: t("settings.dock.sshBackupCreateTitle"),
+        subtitle: t("settings.dock.sshBackupSub"),
         icon: "transfer",
       };
     }
@@ -666,8 +723,8 @@ export function App() {
         workspace: "space",
         kind: "space-category",
         entityId: "cache",
-        title: SPACE_CATEGORY_LABELS.cache ?? "缓存",
-        subtitle: "勾选清理至系统回收站",
+        title: getSpaceCategoryLabel("cache"),
+        subtitle: t("settings.dock.recycleSub"),
         icon: "trash",
       };
     }
@@ -682,6 +739,8 @@ export function App() {
     store.sshProbes,
     store.storage,
     store.spaceTab,
+    locale,
+    t,
   ]);
 
   const handleCloseRightPane = useCallback(() => {
@@ -755,8 +814,13 @@ export function App() {
           workspace: "projects",
           kind: "project-import",
           entityId: req.entityId || "import",
-          title: mode === "clone" ? "克隆远端仓库" : mode === "roots" ? "管理扫描根目录" : "导入或克隆项目",
-          subtitle: "扫描本机目录 / 克隆远端仓库 / 扫描根目录",
+          title:
+            mode === "clone"
+              ? t("settings.dock.projectCloneTitle")
+              : mode === "roots"
+                ? t("settings.dock.projectRootsTitle")
+                : t("settings.dock.projectImportTitle"),
+          subtitle: t("settings.dock.projectImportSub"),
           icon: "folder",
           extra: req.extra,
         },
@@ -795,8 +859,8 @@ export function App() {
           workspace: "hosts",
           kind: "host-create",
           entityId: "new",
-          title: req.title || "添加远程主机",
-          subtitle: "支持一键解析 ssh 命令或导入密钥",
+          title: req.title || t("settings.dock.hostCreateTitle"),
+          subtitle: t("settings.dock.hostCreateSub"),
           icon: "server",
         },
         opts,
@@ -812,8 +876,8 @@ export function App() {
           workspace: "hosts",
           kind: "host-import-config",
           entityId: "import",
-          title: req.title || "导入 SSH Config 主机",
-          subtitle: "从 ~/.ssh/config 勾选并批量收编",
+          title: req.title || t("settings.dock.hostImportConfigTitle"),
+          subtitle: t("settings.dock.hostImportConfigSub"),
           icon: "folder",
         },
         opts,
@@ -829,8 +893,8 @@ export function App() {
           workspace: "hosts",
           kind: "host-vault-extras",
           entityId: req.entityId || "vault-extras",
-          title: req.title || "SSH 密钥与端口隧道",
-          subtitle: "受管私钥生成、公钥分发与常驻转发隧道",
+          title: req.title || t("settings.dock.hostVaultExtrasTitle"),
+          subtitle: t("settings.dock.hostVaultExtrasSub"),
           icon: "key",
         },
         opts,
@@ -846,8 +910,8 @@ export function App() {
           workspace: "hosts",
           kind: "host-batch",
           entityId: "batch",
-          title: req.title || "多机批量运维配方",
-          subtitle: "跨多台远程主机执行声明式运维配方",
+          title: req.title || t("settings.dock.hostBatchTitle"),
+          subtitle: t("settings.dock.hostBatchSub"),
           icon: "layers",
         },
         opts,
@@ -863,10 +927,10 @@ export function App() {
       const title =
         req.title ||
         (req.entityType === "ssh-migrate"
-          ? "零停机跨机热迁移"
+          ? t("settings.dock.sshMigrateTitle")
           : req.entityType === "ssh-backup-snaps"
-            ? "快照列表与流式恢复"
-            : "新建定时备份策略");
+            ? t("settings.dock.sshSnapsTitle")
+            : t("settings.dock.sshBackupCreateTitle"));
       workbench.openTarget(
         {
           id: `${req.entityType}:${req.entityId || "default"}`,
@@ -877,8 +941,8 @@ export function App() {
           title,
           subtitle:
             req.entityType === "ssh-migrate"
-              ? "五步预检、增量同步与切流验证"
-              : "异机拉取式硬链快照与恢复向导",
+              ? t("settings.dock.sshMigrateSub")
+              : t("settings.dock.sshBackupSub"),
           icon: "transfer",
           extra: req.extra,
         },
@@ -914,8 +978,8 @@ export function App() {
           workspace: "space",
           kind: "space-relocate",
           entityId: req.entityId || "custom",
-          title: req.title || "自定义目录无损迁移",
-          subtitle: "复制校验、原路径建立联接并登记 Journal",
+          title: req.title || t("settings.dock.spaceRelocateTitle"),
+          subtitle: t("settings.dock.spaceRelocateSub"),
           icon: "folder",
           extra: req.extra,
         },
@@ -926,11 +990,7 @@ export function App() {
 
     if (req.entityType === "space-category") {
       const catKey = req.entityId || "cache";
-      const catTitle =
-        req.title ||
-        SPACE_CATEGORY_LABELS[catKey] ||
-        RECYCLE_GROUP_LABELS[catKey as RecycleGroupKey] ||
-        catKey;
+      const catTitle = req.title || getSpaceCategoryLabel(catKey);
       workbench.openTarget(
         {
           id: `space-category:${catKey}`,
@@ -939,7 +999,9 @@ export function App() {
           kind: "space-category",
           entityId: catKey,
           title: catTitle,
-          subtitle: req.extra?.mount ? `卷 ${req.extra.mount} · 安全移入回收站` : "安全勾选并移入系统回收站",
+          subtitle: req.extra?.mount
+            ? t("settings.dock.recycleMountSub", { mount: req.extra.mount })
+            : t("settings.dock.recycleSub"),
           icon: "trash",
           extra: req.extra,
         },
@@ -1106,9 +1168,9 @@ export function App() {
       projects: mk<ProjectsSubTab>(
         "projects",
         [
-          ["local", "本地项目", store.fleet?.projects.filter((p) => !p.archived).length],
-          ["remote", "远端仓库", store.githubRepos.length || undefined],
-          ["starred", "星标", store.starredRepos.length || undefined],
+          ["local", t("settings.nav.sub.projectsLocal"), store.fleet?.projects.filter((p) => !p.archived).length],
+          ["remote", t("settings.nav.sub.projectsRemote"), store.githubRepos.length || undefined],
+          ["starred", t("settings.nav.sub.projectsStarred"), store.starredRepos.length || undefined],
         ],
         store.projectsTab,
         store.setProjectsTab,
@@ -1116,10 +1178,10 @@ export function App() {
       machine: mk<MachineSubTab>(
         "machine",
         [
-          ["resources", "资源"],
-          ["gate", "进程与门禁", (store.runtime?.unregistered.length ?? 0) || undefined],
-          ["ports", "端口"],
-          ["docker", "Docker 引擎"],
+          ["resources", t("settings.nav.sub.machineResources")],
+          ["gate", t("settings.nav.sub.machineGate"), (store.runtime?.unregistered.length ?? 0) || undefined],
+          ["ports", t("settings.nav.sub.machinePorts")],
+          ["docker", t("settings.nav.sub.machineDocker")],
         ],
         store.machineTab,
         store.setMachineTab,
@@ -1127,17 +1189,17 @@ export function App() {
       hosts: mk<HostsSubTab>(
         "hosts",
         [
-          ["vault", "主机库", store.sshHosts?.length || undefined],
+          ["vault", t("settings.nav.sub.hostsVault"), store.sshHosts?.length || undefined],
           [
             "workbench",
-            "终端工作台",
+            t("settings.nav.sub.hostsWorkbench"),
             store.terminalUnreadCount > 0
               ? `● ${store.workbenchHostIds.length || 1}`
               : store.workbenchHostIds.length || undefined,
           ],
-          ["monitor", "监控墙"],
-          ["sftp", "双栏 SFTP"],
-          ["backup", "备份与迁移"],
+          ["monitor", t("settings.nav.sub.hostsMonitor")],
+          ["sftp", t("settings.nav.sub.hostsSftp")],
+          ["backup", t("settings.nav.sub.hostsBackup")],
         ],
         store.hostsTab,
         store.setHostsTab,
@@ -1145,8 +1207,8 @@ export function App() {
       space: mk<SpaceSubTab>(
         "space",
         [
-          ["volumes", "卷"],
-          ["recycle", "回收", reclaimableBytes > 0 ? formatBytes(reclaimableBytes) : undefined],
+          ["volumes", t("settings.nav.sub.spaceVolumes")],
+          ["recycle", t("settings.nav.sub.spaceRecycle"), reclaimableBytes > 0 ? formatBytes(reclaimableBytes) : undefined],
         ],
         store.spaceTab,
         store.setSpaceTab,
@@ -1154,10 +1216,10 @@ export function App() {
       env: mk<EnvSubTab>(
         "env",
         [
-          ["toolchains", "工具链"],
-          ["rules", "环境规则", (store.sync?.diagnostics.length ?? 0) || undefined],
-          ["path", "PATH 与变量"],
-          ["agent", "Agent"],
+          ["toolchains", t("settings.nav.sub.envToolchains")],
+          ["rules", t("settings.nav.sub.envRules"), (store.sync?.diagnostics.length ?? 0) || undefined],
+          ["path", t("settings.nav.sub.envPath")],
+          ["agent", t("settings.nav.sub.envAgent")],
         ],
         store.envTab,
         store.setEnvTab,
@@ -1165,9 +1227,9 @@ export function App() {
       plugins: mk<PluginsSubTab>(
         "plugins",
         [
-          ["discover", "发现"],
-          ["installed", "已安装"],
-          ["openers", "打开方式"],
+          ["discover", t("settings.nav.sub.pluginsDiscover")],
+          ["installed", t("settings.nav.sub.pluginsInstalled")],
+          ["openers", t("settings.nav.sub.pluginsOpeners")],
         ],
         store.pluginsTab,
         store.setPluginsTab,
@@ -1175,12 +1237,12 @@ export function App() {
       settings: mk<SettingsSubTab>(
         "settings",
         [
-          ["appearance", "外观"],
-          ["statusbar", "设备监视条"],
-          ["activity_win", "活动与窗口"],
-          ["sync", "同步与恢复", (store.summary?.sync_behind ?? 0) || undefined],
-          ["accounts", "账号"],
-          ["startup", "启动"],
+          ["appearance", t("settings.nav.sub.settingsAppearance")],
+          ["statusbar", t("settings.nav.sub.settingsStatusbar")],
+          ["activity_win", t("settings.nav.sub.settingsActivityWin")],
+          ["sync", t("settings.nav.sub.settingsSync"), (store.summary?.sync_behind ?? 0) || undefined],
+          ["accounts", t("settings.nav.sub.settingsAccounts")],
+          ["startup", t("settings.nav.sub.settingsStartup")],
         ],
         store.settingsTab,
         store.setSettingsTab,
@@ -1188,40 +1250,40 @@ export function App() {
       activity: mk<ActivitySubTab>(
         "activity",
         [
-          ["running", "运行中", store.runs.filter((r) => r.status === "running").length || undefined],
-          ["history", "历史与回滚"],
-          ["agent", "Agent 活动"],
+          ["running", t("settings.nav.sub.activityRunning"), store.runs.filter((r) => r.status === "running").length || undefined],
+          ["history", t("settings.nav.sub.activityHistory")],
+          ["agent", t("settings.nav.sub.activityAgent")],
         ],
         store.activityTab,
         store.setActivityTab,
       ),
     };
-  }, [store, reclaimableBytes]);
+  }, [store, reclaimableBytes, locale, t]);
 
   const activeSubItems = subItemsByWorkspace[store.workspace] ?? [];
 
   const breadcrumb = useMemo<TitleBreadcrumb>(() => {
     const hints: Record<typeof store.workspace, string> = {
-      overview: "待处理汇总与运行中项目",
-      projects: "服务、Git、动作、发版、归档与远端仓库",
-      machine: "本机实时资源、进程门禁、端口与容器",
-      hosts: "免装面板远程监控、常驻 SSH 连接池与运维配方",
-      space: "磁盘归类分布、目录放置无损迁移与空间回收",
-      env: "运行时工具链、5 层 TOML 规则、PATH 与外部 Agent 接入",
-      plugins: "第一方内嵌组件、外部工具与默认打开方式",
-      settings: "界面外观、设备监视条拖拽编排、窗口策略与账号授权",
-      activity: "长任务实时进度、待确认审批与 Journal 逆序回滚",
+      overview: t("settings.nav.hint.overview"),
+      projects: t("settings.nav.hint.projects"),
+      machine: t("settings.nav.hint.machine"),
+      hosts: t("settings.nav.hint.hosts"),
+      space: t("settings.nav.hint.space"),
+      env: t("settings.nav.hint.env"),
+      plugins: t("settings.nav.hint.plugins"),
+      settings: t("settings.nav.hint.settings"),
+      activity: t("settings.nav.hint.activity"),
     };
     const titles: Record<typeof store.workspace, string> = {
-      overview: "概览",
-      projects: "项目",
-      machine: "本机",
-      hosts: "远程主机",
-      space: "空间",
-      env: "开发环境",
-      plugins: "插件",
-      settings: "设置",
-      activity: "活动",
+      overview: t("settings.nav.overview"),
+      projects: t("settings.nav.projects"),
+      machine: t("settings.nav.machine"),
+      hosts: t("settings.nav.hosts"),
+      space: t("settings.nav.space"),
+      env: t("settings.nav.env"),
+      plugins: t("settings.nav.plugins"),
+      settings: t("settings.nav.settings"),
+      activity: t("settings.nav.activity"),
     };
     const activeSub = activeSubItems.find((tab) => tab.active);
     if (activeSub) {
@@ -1235,7 +1297,7 @@ export function App() {
       currentLabel: titles[store.workspace],
       subtitleHint: hints[store.workspace],
     };
-  }, [store.workspace, activeSubItems]);
+  }, [store.workspace, activeSubItems, locale, t]);
 
   const scrollContainer = useRef<HTMLElement>(null);
   const workspaceScroll = useRef(new Map<string, number>());
@@ -1250,71 +1312,71 @@ export function App() {
     const items: SpotlightItem[] = [
       {
         id: "act:theme:dark",
-        group: "快捷动作",
-        badge: themeMode === "dark" ? "当前" : "外观",
+        group: "quick",
+        badge: themeMode === "dark" ? t("settings.palette.badge.current") : t("settings.palette.badge.appearance"),
         tone: themeMode === "dark" ? "ok" : "neutral",
-        title: "切换深色主题",
-        subtitle: "立即应用深色桌面材质并同步原生标题栏",
-        keywords: "dark dk shense theme appearance 外观 暗色",
-        actionHint: "执行",
+        title: t("settings.palette.themeDarkTitle"),
+        subtitle: t("settings.palette.themeDarkSub"),
+        keywords: t("settings.palette.themeDarkKw"),
+        actionHint: t("settings.palette.hintExec"),
         action: () => {
           setThemeMode("dark");
-          store.showToast("已切换深色主题");
+          store.showToast(t("settings.palette.themeDarkToast"));
         },
       },
       {
         id: "act:theme:light",
-        group: "快捷动作",
-        badge: themeMode === "light" ? "当前" : "外观",
+        group: "quick",
+        badge: themeMode === "light" ? t("settings.palette.badge.current") : t("settings.palette.badge.appearance"),
         tone: themeMode === "light" ? "ok" : "neutral",
-        title: "切换浅色主题",
-        subtitle: "立即应用浅色三层材质并同步原生标题栏",
-        keywords: "light lt qianse theme appearance 外观 明亮",
-        actionHint: "执行",
+        title: t("settings.palette.themeLightTitle"),
+        subtitle: t("settings.palette.themeLightSub"),
+        keywords: t("settings.palette.themeLightKw"),
+        actionHint: t("settings.palette.hintExec"),
         action: () => {
           setThemeMode("light");
-          store.showToast("已切换浅色主题");
+          store.showToast(t("settings.palette.themeLightToast"));
         },
       },
       {
         id: "act:theme:system",
-        group: "快捷动作",
-        badge: themeMode === "system" ? "当前" : "外观",
+        group: "quick",
+        badge: themeMode === "system" ? t("settings.palette.badge.current") : t("settings.palette.badge.appearance"),
         tone: themeMode === "system" ? "ok" : "neutral",
-        title: "外观跟随系统主题",
-        subtitle: "随操作系统明暗模式自动切换",
-        keywords: "system auto theme appearance 跟随系统",
-        actionHint: "执行",
+        title: t("settings.palette.themeSysTitle"),
+        subtitle: t("settings.palette.themeSysSub"),
+        keywords: t("settings.palette.themeSysKw"),
+        actionHint: t("settings.palette.hintExec"),
         action: () => {
           setThemeMode("system");
-          store.showToast("主题已设为跟随系统");
+          store.showToast(t("settings.palette.themeSysToast"));
         },
       },
       {
         id: "act:compact-rows",
-        group: "快捷动作",
-        badge: appearance.compact_rows ? "已开启" : "排版",
+        group: "quick",
+        badge: appearance.compact_rows ? t("settings.palette.badge.enabled") : t("settings.palette.badge.layoutType"),
         tone: appearance.compact_rows ? "ok" : "neutral",
-        title: appearance.compact_rows ? "关闭紧凑表格行距" : "开启紧凑表格行距",
-        subtitle: appearance.compact_rows ? "恢复标准 29px 行高" : "切换至 25px 高密度列表行高",
-        keywords: "compact rows density table 紧凑 行距 表格",
-        actionHint: "切换",
+        title: appearance.compact_rows ? t("settings.palette.compactOffTitle") : t("settings.palette.compactOnTitle"),
+        subtitle: appearance.compact_rows ? t("settings.palette.compactOffSub") : t("settings.palette.compactOnSub"),
+        keywords: t("settings.palette.compactKw"),
+        actionHint: t("settings.palette.hintToggle"),
         action: () => {
           const next = !appearanceRef.current.compact_rows;
           changeAppearance({ compact_rows: next });
-          store.showToast(next ? "已开启紧凑表格行距" : "已恢复标准表格行距");
+          store.showToast(t(next ? "settings.palette.compactOnToast" : "settings.palette.compactOffToast"));
         },
       },
       {
         id: "act:toggle-rail",
-        group: "快捷动作",
-        badge: "布局",
+        group: "quick",
+        badge: t("settings.palette.badge.layout"),
         tone: "neutral",
-        title: effectiveRailCollapsed ? "展开左侧导航栏" : "折叠左侧导航栏",
-        subtitle: "切换工作区侧边栏展开与窄栏模式",
-        keywords: "sidebar rail collapse expand nav 折叠 展开 侧边栏",
+        title: effectiveRailCollapsed ? t("settings.palette.railExpandTitle") : t("settings.palette.railCollapseTitle"),
+        subtitle: t("settings.palette.railSub"),
+        keywords: t("settings.palette.railKw"),
         shortcut: `${modPrefix}B`,
-        actionHint: "切换",
+        actionHint: t("settings.palette.hintToggle"),
         action: () => handleToggleSidebar(),
       },
     ];
@@ -1322,14 +1384,14 @@ export function App() {
     if (rightPaneAllowed) {
       items.push({
         id: "act:toggle-right-dock",
-        group: "快捷动作",
-        badge: workbench.isOpen ? "已打开" : "操作区",
+        group: "quick",
+        badge: workbench.isOpen ? t("settings.palette.badge.opened") : t("settings.palette.badge.dock"),
         tone: workbench.isOpen ? "ok" : "info",
-        title: workbench.isOpen ? "关闭右侧操作面板" : "打开右侧操作面板",
-        subtitle: "切换当前主视图关联的右侧上下文具体操作区",
-        keywords: "right workbench pane inspector 右侧 操作面板 具体操作区",
+        title: workbench.isOpen ? t("settings.palette.dockCloseTitle") : t("settings.palette.dockOpenTitle"),
+        subtitle: t("settings.palette.dockSub"),
+        keywords: t("settings.palette.dockKw"),
         shortcut: `${modPrefix}\\`,
-        actionHint: "切换",
+        actionHint: t("settings.palette.hintToggle"),
         action: () => handleToggleRightPane(),
       });
     }
@@ -1337,113 +1399,113 @@ export function App() {
     items.push(
       {
         id: "act:toggle-overview-card",
-        group: "快捷动作",
-        badge: overviewCard.isOpen ? "已展开" : "概览",
+        group: "quick",
+        badge: overviewCard.isOpen ? t("settings.palette.badge.expanded") : t("settings.palette.badge.overview"),
         tone: overviewCard.isOpen ? "ok" : "neutral",
-        title: overviewCard.isOpen ? "收起概览卡片" : "展开概览卡片",
-        subtitle: "切换主内容区右上角第 3 列圆角概览窄卡",
-        keywords: "overview card dock toggle 概览 卡片 展开 收起",
+        title: overviewCard.isOpen ? t("settings.palette.cardCollapseTitle") : t("settings.palette.cardExpandTitle"),
+        subtitle: t("settings.palette.cardSub"),
+        keywords: t("settings.palette.cardKw"),
         shortcut: `${modPrefix}⇧\\`,
-        actionHint: "切换",
+        actionHint: t("settings.palette.hintToggle"),
         action: () => overviewCard.toggleCard(),
       },
       {
         id: "act:task-manager",
-        group: "快捷动作",
-        badge: "窗口",
+        group: "quick",
+        badge: t("settings.palette.badge.window"),
         tone: "info",
-        title: "打开独立小窗任务管理器",
-        subtitle: "独立工具窗口查看实时进程、CPU 与内存占用",
-        keywords: "task manager process monitor window 任务管理器 进程 小窗",
-        actionHint: "打开",
+        title: t("settings.palette.taskMgrTitle"),
+        subtitle: t("settings.palette.taskMgrSub"),
+        keywords: t("settings.palette.taskMgrKw"),
+        actionHint: t("settings.palette.hintOpen"),
         action: () => {
           void berthApi
-            .openToolWindow("task-manager", "/?view=task-manager", "迷你任务管理器", 761, 561, true)
+            .openToolWindow("task-manager", "/?view=task-manager", t("common.win.taskManager"), 761, 561, true)
             .catch((e) => store.setError(classifyError(e)));
         },
       },
       {
         id: "act:win:space",
-        group: "快捷动作",
-        badge: "窗口",
+        group: "quick",
+        badge: t("settings.palette.badge.window"),
         tone: "info",
-        title: "打开空间与回收独立窗",
-        subtitle: "独立窗口分析磁盘归类、无损迁移与缓存回收",
-        keywords: "space storage recycle standalone window 空间 独立窗口",
-        actionHint: "打开",
+        title: t("settings.palette.winSpaceTitle"),
+        subtitle: t("settings.palette.winSpaceSub"),
+        keywords: t("settings.palette.winSpaceKw"),
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openSpaceWindow(store.spaceTab).catch((e) => store.setError(classifyError(e))),
       },
       {
         id: "act:win:ssh-backup",
-        group: "快捷动作",
-        badge: "窗口",
+        group: "quick",
+        badge: t("settings.palette.badge.window"),
         tone: "info",
-        title: "打开远程备份与迁移独立窗",
-        subtitle: "独立窗口管理异机硬链快照与零停机热迁移",
-        keywords: "ssh backup migrate standalone window 备份 迁移 独立窗口",
-        actionHint: "打开",
+        title: t("settings.palette.winBackupTitle"),
+        subtitle: t("settings.palette.winBackupSub"),
+        keywords: t("settings.palette.winBackupKw"),
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openSSHBackupWindow().catch((e) => store.setError(classifyError(e))),
       },
       {
         id: "act:win:ssh-network",
-        group: "快捷动作",
-        badge: "窗口",
+        group: "quick",
+        badge: t("settings.palette.badge.window"),
         tone: "info",
-        title: "打开密钥与端口隧道独立窗",
-        subtitle: "独立窗口管理 SSH 密钥库与常驻端口转发隧道",
-        keywords: "ssh keychain tunnel standalone window 密钥 隧道 独立窗口",
-        actionHint: "打开",
+        title: t("settings.palette.winNetworkTitle"),
+        subtitle: t("settings.palette.winNetworkSub"),
+        keywords: t("settings.palette.winNetworkKw"),
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openSSHNetworkWindow().catch((e) => store.setError(classifyError(e))),
       },
       {
         id: "act:win:ports",
-        group: "快捷动作",
-        badge: "窗口",
+        group: "quick",
+        badge: t("settings.palette.badge.window"),
         tone: "info",
-        title: "打开本机监听端口独立窗",
-        subtitle: "独立窗口盯盘本机活跃端口、归属与冲突",
-        keywords: "ports listen standalone window 端口 独立窗口",
-        actionHint: "打开",
+        title: t("settings.palette.winPortsTitle"),
+        subtitle: t("settings.palette.winPortsSub"),
+        keywords: t("settings.palette.winPortsKw"),
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openPortsWindow().catch((e) => store.setError(classifyError(e))),
       },
       {
         id: "act:win:docker",
-        group: "快捷动作",
-        badge: "窗口",
+        group: "quick",
+        badge: t("settings.palette.badge.window"),
         tone: "info",
-        title: "打开本机 Docker 独立窗",
-        subtitle: "独立窗口管理本机容器启停与实时日志",
-        keywords: "docker container standalone window 容器 独立窗口",
-        actionHint: "打开",
+        title: t("settings.palette.winDockerTitle"),
+        subtitle: t("settings.palette.winDockerSub"),
+        keywords: t("settings.palette.winDockerKw"),
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openDockerWindow().catch((e) => store.setError(classifyError(e))),
       },
       {
         id: "act:refresh-runtime",
-        group: "快捷动作",
-        badge: "采样",
+        group: "quick",
+        badge: t("settings.palette.badge.sample"),
         tone: "info",
-        title: "刷新本机进程与运行时快照",
-        subtitle: "强制重新采集受管服务、未登记进程与监听端口",
-        keywords: "refresh reload runtime process port snapshot 刷新 运行时",
-        actionHint: "执行",
+        title: t("settings.palette.refreshRuntimeTitle"),
+        subtitle: t("settings.palette.refreshRuntimeSub"),
+        keywords: t("settings.palette.refreshRuntimeKw"),
+        actionHint: t("settings.palette.hintExec"),
         action: () => {
           void Promise.all([store.refreshRuntime(true), store.refreshHeader()])
-            .then(() => store.showToast("已刷新本机运行时快照"))
+            .then(() => store.showToast(t("settings.palette.refreshRuntimeToast")))
             .catch((e) => store.setError(classifyError(e)));
         },
       },
       {
         id: "act:scan-recycle",
-        group: "快捷动作",
-        badge: reclaimableBytes > 0 ? formatBytes(reclaimableBytes) : "空间",
+        group: "quick",
+        badge: reclaimableBytes > 0 ? formatBytes(reclaimableBytes) : t("settings.palette.badge.space"),
         tone: "info",
-        title: "扫描并前往可安全回收缓存",
+        title: t("settings.palette.scanRecycleTitle"),
         subtitle:
           reclaimableBytes > 0
-            ? `当前可安全回收 ${formatBytes(reclaimableBytes)} · 立即刷新空间分析并前往回收页`
-            : "扫描包管理器缓存、陈旧构建产物与悬空 Docker 资源",
-        keywords: "recycle clean cache storage space 回收 清理 缓存 扫描",
-        actionHint: "执行",
+            ? t("settings.palette.scanRecycleReclaimSub", { size: formatBytes(reclaimableBytes) })
+            : t("settings.palette.scanRecycleEmptySub"),
+        keywords: t("settings.palette.scanRecycleKw"),
+        actionHint: t("settings.palette.hintExec"),
         action: () => {
           store.navigate({ workspace: "space", spaceTab: "recycle" });
           void store.refreshStorage(true);
@@ -1458,28 +1520,30 @@ export function App() {
       if (svc.port) {
         items.push({
           id: `svc-open:${svc.project_id}:${svc.name}:${svc.port}`,
-          group: "服务与端口",
+          group: "services",
           badge: `:${svc.port}`,
           tone: "ok",
-          title: `打开本地端口 :${svc.port} · ${svc.project_name} · ${svc.name}`,
+          title: t("settings.palette.svcOpenTitle", { port: svc.port, project: svc.project_name, service: svc.name }),
           subtitle: `http://localhost:${svc.port} · PID ${svc.pid}`,
           keywords: `port localhost open url :${svc.port} ${svc.port} ${svc.project_name} ${svc.name}`,
-          actionHint: "打开",
+          actionHint: t("settings.palette.hintOpen"),
           action: () => void berthApi.openLocalURL(svc.port!).catch((e) => store.setError(classifyError(e))),
         });
       }
       items.push({
         id: `svc-stop:${svc.project_id}:${svc.name}`,
-        group: "服务与端口",
-        badge: "停止",
+        group: "services",
+        badge: t("settings.palette.badge.stop"),
         tone: "danger",
-        title: `停止服务 ${svc.project_name} · ${svc.name}`,
-        subtitle: svc.port ? `监听 :${svc.port} · ${svc.command}` : svc.command,
+        title: t("settings.palette.svcStopTitle", { project: svc.project_name, service: svc.name }),
+        subtitle: svc.port
+          ? t("settings.palette.svcStopSub", { port: svc.port, command: svc.command })
+          : svc.command,
         keywords: `stop kill service ${svc.project_name} ${svc.name} ${svc.port ?? ""}`,
-        actionHint: "停止",
+        actionHint: t("settings.palette.hintStop"),
         action: () => {
           void store.controlServices("stop", svc.project_id, svc.name).then((ok) => {
-            if (ok) store.showToast(`已停止 ${svc.project_name} · ${svc.name}`);
+            if (ok) store.showToast(t("settings.app.stoppedService", { project: svc.project_name, service: svc.name }));
           });
         },
       });
@@ -1489,13 +1553,13 @@ export function App() {
       const port = u.ports[0];
       items.push({
         id: `unreg-port:${u.identity.pid}:${port}`,
-        group: "服务与端口",
+        group: "services",
         badge: `:${port}`,
         tone: "warn",
-        title: `打开未登记端口 :${port} · ${u.short_label}`,
+        title: t("settings.palette.unregPortTitle", { port, label: u.short_label }),
         subtitle: `${u.project_name ? `${u.project_name} · ` : ""}PID ${u.identity.pid}`,
         keywords: `port unregistered wild :${port} ${port} ${u.short_label} ${u.project_name ?? ""}`,
-        actionHint: "打开",
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openLocalURL(port).catch((e) => store.setError(classifyError(e))),
       });
     }
@@ -1503,39 +1567,42 @@ export function App() {
     for (const p of store.fleet?.projects ?? []) {
       items.push({
         id: `proj:${p.id}`,
-        group: "项目",
-        badge: p.running_count > 0 ? `${p.running_count} 运行中` : p.git.branch || p.kind,
+        group: "projects",
+        badge: p.running_count > 0 ? t("settings.palette.projRunningBadge", { count: p.running_count }) : p.git.branch || p.kind,
         tone: p.running_count > 0 ? "ok" : "neutral",
         title: p.name,
         subtitle: p.local_path,
         keywords: `project ${p.name} ${p.git.branch} ${p.kind} ${p.local_path}`,
-        actionHint: "前往",
+        actionHint: t("settings.palette.hintGo"),
         action: () => store.navigate({ workspace: "projects", projectsTab: "local", openProjectId: p.id }),
       });
       items.push({
         id: `proj-dir:${p.id}`,
-        group: "项目",
-        badge: "目录",
+        group: "projects",
+        badge: t("settings.palette.badge.dir"),
         tone: "neutral",
-        title: `打开项目目录 · ${p.name}`,
+        title: t("settings.palette.projDirTitle", { name: p.name }),
         subtitle: p.local_path,
         keywords: `open folder dir explorer finder ${p.name} ${p.local_path}`,
-        actionHint: "打开",
+        actionHint: t("settings.palette.hintOpen"),
         action: () => void berthApi.openDirectory(p.local_path).catch((e) => store.setError(classifyError(e))),
       });
       items.push({
         id: `proj-svc:${p.id}`,
-        group: "项目",
-        badge: p.running_count > 0 ? "停止" : "启动",
+        group: "projects",
+        badge: p.running_count > 0 ? t("settings.palette.badge.stop") : t("settings.palette.badge.start"),
         tone: p.running_count > 0 ? "neutral" : "ok",
-        title: p.running_count > 0 ? `停止项目服务 · ${p.name}` : `启动项目服务 · ${p.name}`,
-        subtitle: p.running_count > 0 ? `当前 ${p.running_count} 个受管服务运行中` : `启动 ${p.name} 配置的默认服务`,
+        title: p.running_count > 0 ? t("settings.palette.projStopTitle", { name: p.name }) : t("settings.palette.projStartTitle", { name: p.name }),
+        subtitle:
+          p.running_count > 0
+            ? t("settings.palette.projRunningSub", { count: p.running_count })
+            : t("settings.palette.projStartSub", { name: p.name }),
         keywords: `${p.running_count > 0 ? "stop" : "start"} project service ${p.name}`,
-        actionHint: p.running_count > 0 ? "停止" : "启动",
+        actionHint: p.running_count > 0 ? t("settings.palette.hintStop") : t("settings.palette.hintStart"),
         action: () => {
           const intent = p.running_count > 0 ? "stop" : "start";
           void store.controlServices(intent, p.id).then((ok) => {
-            if (ok) store.showToast(intent === "stop" ? `已停止 ${p.name}` : `已启动 ${p.name}`);
+            if (ok) store.showToast(t(intent === "stop" ? "settings.app.stoppedProject" : "settings.app.startedProject", { name: p.name }));
           });
         },
       });
@@ -1544,33 +1611,38 @@ export function App() {
     for (const h of store.sshHosts ?? []) {
       items.push({
         id: `host-term:${h.id}`,
-        group: "远程主机",
-        badge: "SSH 终端",
+        group: "hosts",
+        badge: t("settings.palette.badge.sshTerm"),
         tone: h.env_tag === "prod" ? "info" : "ok",
-        title: `打开 SSH 终端：${h.name}`,
+        title: t("settings.palette.hostTermTitle", { name: h.name }),
         subtitle: `${h.user}@${h.host}:${h.port}${h.note ? ` · ${h.note}` : ""}`,
         keywords: `ssh terminal connect host ${h.name} ${h.host} ${h.user} ${h.port} ${h.env_tag ?? ""}`,
-        actionHint: "终端",
+        actionHint: t("settings.palette.hintTerminal"),
         action: () => void berthApi.openSSHHostTerminal(h.id).catch((e) => store.setError(classifyError(e))),
       });
       items.push({
         id: `host-test:${h.id}`,
-        group: "远程主机",
+        group: "hosts",
         badge: `${h.host}`,
         tone: "info",
-        title: `前往远程主机并测连 · ${h.name}`,
-        subtitle: `检测 ${h.user}@${h.host}:${h.port} 连通性与延迟`,
+        title: t("settings.palette.hostTestTitle", { name: h.name }),
+        subtitle: t("settings.palette.hostTestSub", { user: h.user, host: h.host, port: h.port }),
         keywords: `ssh test ping probe host ${h.name} ${h.host} ${h.user}`,
-        actionHint: "测连",
+        actionHint: t("settings.palette.hintPing"),
         action: () => {
           store.navigate({ workspace: "hosts", openHostId: h.id });
           void berthApi
             .testSSHHost(h.id)
             .then((res) => {
               if (res.reachable) {
-                store.showToast(`${h.name} 连通（${res.latency_ms} ms）`);
+                store.showToast(t("settings.app.hostConnected", { name: h.name, latency: res.latency_ms }));
               } else {
-                store.setError({ kind: "network", message: `${h.name} 连接失败${res.detail ? `：${res.detail}` : ""}` });
+                store.setError({
+                  kind: "network",
+                  message: res.detail
+                    ? t("settings.app.hostConnectFailedDetail", { name: h.name, detail: res.detail })
+                    : t("settings.app.hostConnectFailed", { name: h.name }),
+                });
               }
             })
             .catch((e) => store.setError(classifyError(e)));
@@ -1581,13 +1653,13 @@ export function App() {
     for (const bp of store.builtinPlugins ?? []) {
       items.push({
         id: `plugin:${bp.id}`,
-        group: "插件",
-        badge: bp.enabled ? "已启用" : "内置",
+        group: "plugins",
+        badge: bp.enabled ? t("settings.palette.badge.pluginEnabled") : t("settings.palette.badge.pluginBuiltin"),
         tone: bp.enabled ? "ok" : "neutral",
         title: bp.name,
         subtitle: bp.description,
         keywords: `plugin builtin ${bp.id} ${bp.name}`,
-        actionHint: "前往",
+        actionHint: t("settings.palette.hintGo"),
         action: () => store.navigate({ workspace: "plugins", pluginsTab: "installed", pluginId: bp.id }),
       });
     }
@@ -1595,13 +1667,17 @@ export function App() {
     for (const ep of store.extPlugins?.plugins ?? []) {
       items.push({
         id: `plugin:${ep.id}`,
-        group: "插件",
-        badge: ep.installed ? (ep.enabled ? "已启用" : "已安装") : "可安装",
+        group: "plugins",
+        badge: ep.installed
+          ? ep.enabled
+            ? t("settings.palette.badge.pluginEnabled")
+            : t("settings.palette.badge.pluginInstalled")
+          : t("settings.palette.badge.pluginAvailable"),
         tone: ep.installed && ep.enabled ? "ok" : "neutral",
         title: ep.name,
         subtitle: ep.summary,
         keywords: `plugin ${ep.id} ${ep.name} ${ep.category} ${ep.publisher}`,
-        actionHint: "前往",
+        actionHint: t("settings.palette.hintGo"),
         action: () =>
           store.navigate({ workspace: "plugins", pluginsTab: ep.installed ? "installed" : "discover", pluginId: ep.id }),
       });
@@ -1618,130 +1694,130 @@ export function App() {
     }[] = [
       {
         id: "ws:overview",
-        badge: "概览",
-        title: "概览 · 待处理与运行摘要",
-        subtitle: "合并待处理卡片与运行项目",
+        badge: t("settings.palette.badge.overview"),
+        title: t("settings.palette.navOverviewTitle"),
+        subtitle: t("settings.palette.navOverviewSub"),
         keywords: "overview home gailan",
         shortcut: `${modPrefix}1`,
         action: () => store.navigate({ workspace: "overview" }),
       },
       {
         id: "ws:projects",
-        badge: "工作",
-        title: "项目 · 服务、Git、发版与远端仓库",
-        subtitle: "本地项目、GitHub 仓库与星标",
+        badge: t("settings.palette.badge.work"),
+        title: t("settings.palette.navProjectsTitle"),
+        subtitle: t("settings.palette.navProjectsSub"),
         keywords: "projects fleet git xiangmu",
         shortcut: `${modPrefix}2`,
         action: () => store.navigate({ workspace: "projects", projectsTab: "local" }),
       },
       {
         id: "ws:machine",
-        badge: "设备",
-        title: "本机 · 资源、门禁、端口与 Docker",
-        subtitle: "实时资源与开发进程诊断",
+        badge: t("settings.palette.badge.device"),
+        title: t("settings.palette.navMachineTitle"),
+        subtitle: t("settings.palette.navMachineSub"),
         keywords: "machine runtime cpu mem benji",
         shortcut: `${modPrefix}3`,
         action: () => store.navigate({ workspace: "machine", machineTab: "resources" }),
       },
       {
         id: "ws:hosts",
-        badge: "设备",
-        title: "远程主机 · 免装面板与常驻连接池",
-        subtitle: "SSH 主机监控与运维配方",
+        badge: t("settings.palette.badge.device"),
+        title: t("settings.palette.navHostsTitle"),
+        subtitle: t("settings.palette.navHostsSub"),
         keywords: "hosts ssh remote server yuancheng",
         shortcut: `${modPrefix}4`,
         action: () => store.navigate({ workspace: "hosts" }),
       },
       {
         id: "sub:hosts:backup",
-        badge: "主机",
-        title: "远程主机 · 定时增量备份与零停机迁移",
-        subtitle: "异机拉取式硬链快照、本机增量归档与五合一站点热迁移",
-        keywords: "backup migrate snapshot rsync sftp 备份 迁移 快照 换机",
+        badge: t("settings.palette.badge.host"),
+        title: t("settings.palette.navBackupTitle"),
+        subtitle: t("settings.palette.navBackupSub"),
+        keywords: t("settings.palette.navBackupKw"),
         action: () => store.navigate({ workspace: "hosts", hostsTab: "backup" }),
       },
       {
         id: "ws:space",
-        badge: "维护",
-        title: "空间 · 卷容量归类与五合一回收",
-        subtitle: "磁盘归类、目录迁移与空间回收",
+        badge: t("settings.palette.badge.maintain"),
+        title: t("settings.palette.navSpaceTitle"),
+        subtitle: t("settings.palette.navSpaceSub"),
         keywords: "space storage disk volume kongjian",
         shortcut: `${modPrefix}5`,
         action: () => store.navigate({ workspace: "space", spaceTab: "volumes" }),
       },
       {
         id: "ws:env",
-        badge: "维护",
-        title: "开发环境 · 工具链、5 层规则与 Agent",
-        subtitle: "mise 工具链、TOML 规则与技能注入",
+        badge: t("settings.palette.badge.maintain"),
+        title: t("settings.palette.navEnvTitle"),
+        subtitle: t("settings.palette.navEnvSub"),
         keywords: "env toolchain mise rules path agent kaifa",
         shortcut: `${modPrefix}6`,
         action: () => store.navigate({ workspace: "env", envTab: "toolchains" }),
       },
       {
         id: "ws:plugins",
-        badge: "扩展",
-        title: "插件 · 发现、已安装与打开方式",
-        subtitle: "内置组件、扩展工具与默认打开方式",
+        badge: t("settings.palette.badge.ext"),
+        title: t("settings.palette.navPluginsTitle"),
+        subtitle: t("settings.palette.navPluginsSub"),
         keywords: "plugins openers chajian",
         shortcut: `${modPrefix}7`,
         action: () => store.navigate({ workspace: "plugins", pluginsTab: "discover" }),
       },
       {
         id: "ws:settings",
-        badge: "设置",
-        title: "设置 · 外观、设备监视条与账号",
-        subtitle: "主题、监视条编排、窗口策略与启动项",
+        badge: t("settings.palette.badge.settings"),
+        title: t("settings.palette.navSettingsTitle"),
+        subtitle: t("settings.palette.navSettingsSub"),
         keywords: "settings preferences shezhi",
         shortcut: `${modPrefix}8`,
         action: () => store.navigate({ workspace: "settings", settingsTab: "appearance" }),
       },
       {
         id: "ws:activity",
-        badge: "活动",
-        title: "活动 · 长任务进度、审批与回滚",
-        subtitle: "运行中任务、Agent 审批与 Journal 历史",
+        badge: t("settings.palette.badge.activity"),
+        title: t("settings.palette.navActivityTitle"),
+        subtitle: t("settings.palette.navActivitySub"),
         keywords: "activity runs journal rollback huodong",
         shortcut: `${modPrefix}9`,
         action: () => store.navigate({ workspace: "activity", activityTab: "running" }),
       },
       {
         id: "sub:machine:gate",
-        badge: "本机",
-        title: "本机 · 进程与门禁",
-        subtitle: "收编未登记进程与处理门禁拦截",
+        badge: t("settings.palette.badge.machine"),
+        title: t("settings.palette.navGateTitle"),
+        subtitle: t("settings.palette.navGateSub"),
         keywords: "gate process wild menjin jincheng",
         action: () => store.navigate({ workspace: "machine", machineTab: "gate" }),
       },
       {
         id: "sub:machine:ports",
-        badge: "本机",
-        title: "本机 · 监听端口",
-        subtitle: "查看全部监听端口、冲突与归属",
+        badge: t("settings.palette.badge.machine"),
+        title: t("settings.palette.navPortsTitle"),
+        subtitle: t("settings.palette.navPortsSub"),
         keywords: "ports listen duankou",
         action: () => store.navigate({ workspace: "machine", machineTab: "ports" }),
       },
       {
         id: "sub:machine:docker",
-        badge: "本机",
-        title: "本机 · Docker 引擎",
-        subtitle: "管理运行中容器与实时日志",
+        badge: t("settings.palette.badge.machine"),
+        title: t("settings.palette.navDockerTitle"),
+        subtitle: t("settings.palette.navDockerSub"),
         keywords: "docker container rongqi",
         action: () => store.navigate({ workspace: "machine", machineTab: "docker" }),
       },
       {
         id: "sub:settings:statusbar",
-        badge: "设置",
-        title: "设置 · 设备监视条拖拽编排",
-        subtitle: "编排 12 项任务栏与桌面悬浮指标",
+        badge: t("settings.palette.badge.settings"),
+        title: t("settings.palette.navStatusbarTitle"),
+        subtitle: t("settings.palette.navStatusbarSub"),
         keywords: "statusbar monitor strip tray jianshi",
         action: () => store.navigate({ workspace: "settings", settingsTab: "statusbar" }),
       },
       {
         id: "sub:activity:history",
-        badge: "活动",
-        title: "活动 · 历史与逆序回滚",
-        subtitle: "查看操作 Journal 并一键逆序回滚",
+        badge: t("settings.palette.badge.activity"),
+        title: t("settings.palette.navHistoryTitle"),
+        subtitle: t("settings.palette.navHistorySub"),
         keywords: "history rollback journal undo lishi huigun",
         action: () => store.navigate({ workspace: "activity", activityTab: "history" }),
       },
@@ -1750,14 +1826,14 @@ export function App() {
     for (const nav of navEntries) {
       items.push({
         id: nav.id,
-        group: "页面导航",
+        group: "nav",
         badge: nav.badge,
         tone: "info",
         title: nav.title,
         subtitle: nav.subtitle,
         keywords: nav.keywords,
         shortcut: nav.shortcut,
-        actionHint: "前往",
+        actionHint: t("settings.palette.hintGo"),
         action: nav.action,
       });
     }
@@ -1776,22 +1852,24 @@ export function App() {
     modPrefix,
     reclaimableBytes,
     store,
+    locale,
+    t,
   ]);
 
   const spotlightItems = useMemo<SpotlightItem[]>(() => {
     const q = paletteQuery.trim();
     if (!q) {
-      const quick = allSpotlightItems.filter((it) => it.group === "快捷动作").slice(0, 6);
-      const svcs = allSpotlightItems.filter((it) => it.group === "服务与端口").slice(0, 4);
-      const hosts = allSpotlightItems.filter((it) => it.group === "远程主机" && it.id.startsWith("host-term:")).slice(0, 3);
-      const projs = allSpotlightItems.filter((it) => it.group === "项目" && it.id.startsWith("proj:")).slice(0, 3);
-      const navs = allSpotlightItems.filter((it) => it.group === "页面导航" && it.shortcut).slice(0, 9);
+      const quick = allSpotlightItems.filter((it) => it.group === "quick").slice(0, 6);
+      const svcs = allSpotlightItems.filter((it) => it.group === "services").slice(0, 4);
+      const hosts = allSpotlightItems.filter((it) => it.group === "hosts" && it.id.startsWith("host-term:")).slice(0, 3);
+      const projs = allSpotlightItems.filter((it) => it.group === "projects" && it.id.startsWith("proj:")).slice(0, 3);
+      const navs = allSpotlightItems.filter((it) => it.group === "nav" && it.shortcut).slice(0, 9);
       return [...quick, ...svcs, ...hosts, ...projs, ...navs];
     }
     return allSpotlightItems
       .map((item) => ({
         item,
-        score: scoreFuzzyItem(q, `${item.title} ${item.badge}`, `${item.subtitle} ${item.keywords ?? ""} ${item.group}`),
+        score: scoreFuzzyItem(q, `${item.title} ${item.badge}`, `${item.subtitle} ${item.keywords ?? ""} ${getCommandGroupLabel(item.group)}`),
       }))
       .filter((entry) => entry.score > 0)
       .sort((a, b) => b.score - a.score)
@@ -1875,10 +1953,16 @@ export function App() {
           pendingApprovalsCount={store.approvals.length}
           themeMode={themeMode}
           onCycleTheme={() => setThemeMode((cur) => (cur === "system" ? "light" : cur === "light" ? "dark" : "system"))}
+          localePref={localePref}
+          onChangeLocale={handleLocaleChange}
           extraActions={
-            appUpdate?.available && appUpdate.latest_version ? (
-              <ActionButton size="sm" variant="primary" onClick={() => setConfirmUpdate(true)}>
-                更新 v{appUpdate.latest_version}
+            updaterSnap?.state === "ready" && updaterSnap.release?.version ? (
+              <ActionButton size="sm" variant="primary" onClick={() => void berthApi.openUpdaterWindow().catch(() => undefined)}>
+                {t("updater.titlebar.ready", { version: updaterSnap.release.version })}
+              </ActionButton>
+            ) : updaterSnap?.state === "available" && updaterSnap.release?.version ? (
+              <ActionButton size="sm" variant="primary" onClick={() => void berthApi.openUpdaterWindow().catch(() => undefined)}>
+                {t("updater.titlebar.available", { version: updaterSnap.release.version })}
               </ActionButton>
             ) : undefined
           }
@@ -1932,6 +2016,8 @@ export function App() {
                       appearance={appearance}
                       themeMode={themeMode}
                       onThemeModeChange={setThemeMode}
+                      localePref={localePref}
+                      onLocalePrefChange={handleLocaleChange}
                       onAppearanceChange={(patch) => changeAppearance(patch)}
                       onWallpaperChange={(file) => void changeWallpaper(file)}
                     />
@@ -1977,7 +2063,7 @@ export function App() {
 
       <OverlayDialog
         open={paletteOpen}
-        label="命令面板"
+        label={t("settings.palette.dialogLabel")}
         dialogClassName="command-palette-dialog"
         onCancel={() => setPaletteOpen(false)}
       >
@@ -2003,19 +2089,19 @@ export function App() {
               ref={paletteInputRef}
               type="text"
               className="command-palette-input"
-              aria-label="搜索命令、动作、端口、项目或远程主机"
-              placeholder="输入动作、页面、端口号（如 :5173）、项目或主机…"
+              aria-label={t("settings.palette.inputAria")}
+              placeholder={t("settings.palette.inputPlaceholder")}
               value={paletteQuery}
               onChange={(e) => setPaletteQuery(e.target.value)}
             />
             <kbd className="kbd-hint">Esc</kbd>
           </div>
 
-          <div ref={paletteListRef} className="command-palette-list" role="listbox" aria-label="匹配命令">
+          <div ref={paletteListRef} className="command-palette-list" role="listbox" aria-label={t("settings.palette.listAria")}>
             {spotlightItems.length === 0 ? (
               <EmptyState
-                summary={`未找到与「${paletteQuery}」匹配的命令或资源`}
-                actionLabel={paletteQuery ? "清空搜索" : undefined}
+                summary={t("settings.palette.empty", { query: paletteQuery })}
+                actionLabel={paletteQuery ? t("settings.common.clearSearch") : undefined}
                 onAction={paletteQuery ? () => setPaletteQuery("") : undefined}
               />
             ) : (
@@ -2024,7 +2110,7 @@ export function App() {
                 const isActive = idx === clampedPaletteIndex;
                 return (
                   <div key={it.id}>
-                    {showGroup ? <div className="command-palette-group">{it.group}</div> : null}
+                    {showGroup ? <div className="command-palette-group">{getCommandGroupLabel(it.group)}</div> : null}
                     <button
                       type="button"
                       role="option"
@@ -2042,7 +2128,7 @@ export function App() {
                       </div>
                       <div className="command-palette-right">
                         {it.shortcut ? <kbd className="menu-kbd">{it.shortcut}</kbd> : null}
-                        {isActive ? <span className="command-palette-action">↵ {it.actionHint ?? "执行"}</span> : null}
+                        {isActive ? <span className="command-palette-action">↵ {it.actionHint ?? t("settings.palette.hintExec")}</span> : null}
                       </div>
                     </button>
                   </div>
@@ -2054,49 +2140,36 @@ export function App() {
           <div className="command-palette-foot">
             <div className="command-palette-hints">
               <span className="command-palette-hint-item">
-                <kbd className="menu-kbd">↑↓</kbd> 选择
+                <kbd className="menu-kbd">↑↓</kbd> {t("settings.palette.footSelect")}
               </span>
               <span className="command-palette-hint-item">
-                <kbd className="menu-kbd">↵</kbd> 执行
+                <kbd className="menu-kbd">↵</kbd> {t("settings.palette.footRun")}
               </span>
               <span className="command-palette-hint-item">
-                <kbd className="menu-kbd">{modPrefix}1–9</kbd> 直达工作区
+                <kbd className="menu-kbd">{modPrefix}1–9</kbd> {t("settings.palette.footJump")}
               </span>
             </div>
-            <span className="tabular-nums">{spotlightItems.length} 项</span>
+            <span className="tabular-nums">{t("settings.palette.footCount", { count: spotlightItems.length })}</span>
           </div>
         </div>
       </OverlayDialog>
 
       <ConfirmDialog
-        open={confirmUpdate}
-        title={`升级到 Berth v${appUpdate?.latest_version ?? ""}`}
-        items={appUpdate?.latest_version ? [`当前版本 ${appUpdate.current_version} → 新版本 ${appUpdate.latest_version}`] : []}
-        consequence="安装期间将重启 Berth 桌面界面，后台配置不会丢失。"
-        confirmLabel="立即下载更新"
-        onConfirm={() => {
-          setConfirmUpdate(false);
-          if (appUpdate?.latest_version) {
-            void berthApi.installAppUpdate(appUpdate.latest_version).catch((e) => store.setError(classifyError(e)));
-          }
-        }}
-        onCancel={() => setConfirmUpdate(false)}
-      />
-
-      <ConfirmDialog
         open={Boolean(store.pendingStartApproval)}
-        title="确认启动命令"
+        title={t("settings.app.confirmStartTitle")}
         items={(store.pendingStartApproval?.services ?? []).map(
           (s) =>
-            `${s.project_name} · ${s.name}：${s.command}${s.working_dir ? `（目录 ${s.working_dir}）` : ""}${s.approval_scope ? ` · 来源 ${s.approval_scope}` : ""}`,
+            `${t("settings.app.startItem", { project: s.project_name, service: s.name, command: s.command })}${
+              s.working_dir ? t("settings.app.startWorkingDir", { dir: s.working_dir }) : ""
+            }${s.approval_scope ? t("settings.app.startApprovalScope", { scope: s.approval_scope }) : ""}`,
         )}
-        consequence="这些命令首次在本机执行，确认后按命令内容记住，之后不再询问；命令或目录变化后需重新确认。"
-        confirmLabel="确认并启动"
+        consequence={t("settings.app.confirmStartConsequence")}
+        confirmLabel={t("settings.app.confirmStartBtn")}
         onCancel={store.cancelStartApproval}
         onConfirm={() => {
           const name = store.pendingStartApproval?.services[0]?.project_name ?? "";
           void store.confirmStartApproval().then((ok) => {
-            if (ok) store.showToast(`已启动 ${name}`);
+            if (ok) store.showToast(t("settings.app.startedProject", { name }));
           });
         }}
       />
@@ -2364,11 +2437,12 @@ function WorkspaceOverviewCard({
   onCycleTheme: () => void;
 }) {
   const store = useBerthStore();
+  const { locale, t } = useI18n();
   const onErr = useCallback((err: unknown) => store.setError(classifyError(err as Error)), [store]);
 
   const menuItems = useMemo(
-    () => [{ label: "恢复随窗口宽度自动收展", onSelect: () => overview.resetToAuto() }],
-    [overview],
+    () => [{ label: t("settings.overview.resetAuto"), onSelect: () => overview.resetToAuto() }],
+    [overview, locale, t],
   );
 
   const recycleGroupRows = useMemo(() => {
@@ -2379,8 +2453,8 @@ function WorkspaceOverviewCard({
     }
     return [...sums.entries()]
       .sort((a, b) => b[1] - a[1])
-      .map(([group, bytes]) => ({ group, label: RECYCLE_GROUP_LABELS[group], bytes }));
-  }, [store.storage]);
+      .map(([group, bytes]) => ({ group, label: getRecycleGroupLabel(group), bytes }));
+  }, [store.storage, locale]);
 
   const projects = store.fleet?.projects ?? [];
   const activeProjects = projects.filter((p) => !p.archived);
@@ -2452,10 +2526,10 @@ function WorkspaceOverviewCard({
   const readyOpenersCount = openers.filter((o) => o.ready).length;
   const openerDefaults = store.openersOverview?.preference.defaults ?? {};
   const openerKinds: { kind: string; label: string }[] = [
-    { kind: "editor", label: "代码编辑器" },
-    { kind: "terminal", label: "系统终端" },
-    { kind: "database", label: "数据库客户端" },
-    { kind: "ssh", label: "SSH 客户端" },
+    { kind: "editor", label: t("settings.overview.openerEditor") },
+    { kind: "terminal", label: t("settings.overview.openerTerminal") },
+    { kind: "database", label: t("settings.overview.openerDatabase") },
+    { kind: "ssh", label: t("settings.overview.openerSsh") },
   ];
   const openerSummaryRows = openerKinds.map(({ kind, label }) => {
     const preferredId = openerDefaults[kind];
@@ -2463,7 +2537,7 @@ function WorkspaceOverviewCard({
       openers.find((o) => o.id === preferredId && o.ready) ??
       openers.find((o) => o.kind === kind && o.ready) ??
       null;
-    return { kind, label, activeLabel: match?.label ?? "系统默认" };
+    return { kind, label, activeLabel: match?.label ?? t("settings.overview.openerSystemDefault") };
   });
 
   const syncAhead = store.summary?.sync_ahead ?? store.sync?.sync.ahead ?? 0;
@@ -2530,8 +2604,8 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:port-conflict",
           tone: "danger",
-          title: `${conflictCount} 处监听端口发生抢占冲突`,
-          stat: "排查",
+          title: t("settings.overview.hotPortConflict", { count: conflictCount }),
+          stat: t("settings.overview.hotPortConflictStat"),
           onAction: () => store.navigate({ workspace: "machine", machineTab: "ports" }),
         },
       });
@@ -2543,8 +2617,8 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:approvals",
           tone: "warn",
-          title: `${store.approvals.length} 项高风险操作等待确认`,
-          stat: "待批",
+          title: t("settings.overview.hotApprovals", { count: store.approvals.length }),
+          stat: t("settings.overview.hotApprovalsStat"),
           onAction: () => store.navigate({ workspace: "activity", activityTab: "agent" }),
         },
       });
@@ -2556,8 +2630,8 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:run-failed",
           tone: "danger",
-          title: `任务失败：${latestRun.title}`,
-          stat: "回滚/日志",
+          title: t("settings.overview.hotRunFailed", { title: latestRun.title }),
+          stat: t("settings.overview.hotRunFailedStat"),
           onAction: () => store.navigate({ workspace: "activity", activityTab: "history" }),
         },
       });
@@ -2568,17 +2642,20 @@ function WorkspaceOverviewCard({
       const p0 = store.sshProbes[h0.id];
       const reason =
         p0 && !p0.reachable
-          ? "探针离线"
+          ? t("settings.overview.hostOffline")
           : p0 && p0.disk_pct >= 85
-            ? `磁盘 ${Math.round(p0.disk_pct)}%`
-            : `${h0.days_until_expiry} 天到期`;
+            ? t("settings.overview.hostDisk", { pct: Math.round(p0.disk_pct) })
+            : t("settings.overview.hostExpiry", { days: h0.days_until_expiry ?? 0 });
       candidates.push({
         score: (p0 && !p0.reachable ? 90 : 80) + boost(["hosts", "overview"]),
         item: {
           id: `hot:host:${h0.id}`,
           tone: p0 && !p0.reachable ? "danger" : "warn",
-          title: `${h0.name}${hostAlerts.length > 1 ? ` 等 ${hostAlerts.length} 台` : ""} · ${reason}`,
-          stat: "诊断",
+          title:
+            hostAlerts.length > 1
+              ? t("settings.overview.hotHostMulti", { name: h0.name, count: hostAlerts.length, reason })
+              : t("settings.overview.hotHostSingle", { name: h0.name, reason }),
+          stat: t("settings.overview.hotHostStat"),
           onAction: () => openHostPane(h0.id),
         },
       });
@@ -2592,13 +2669,13 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:hdd",
           tone: "warn",
-          title: `${count} 项高频缓存或工具链落在机械盘`,
-          stat: "迁移",
+          title: t("settings.overview.hotHdd", { count }),
+          stat: t("settings.overview.hotHddStat"),
           onAction: () => {
             if (prob0) {
               openSpacePane("space-placement", prob0.id, "volumes", prob0.label || prob0.id);
             } else {
-              openSpacePane("space-relocate", "custom", "volumes", "自定义目录无损迁移");
+              openSpacePane("space-relocate", "custom", "volumes", t("settings.dock.spaceRelocateTitle"));
             }
           },
         },
@@ -2611,7 +2688,7 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:toml-diag",
           tone: "danger",
-          title: `TOML 配置存在 ${configDiags.length} 处校验异常`,
+          title: t("settings.overview.hotTomlDiag", { count: configDiags.length }),
           stat: `${configDiags[0].layer}:${configDiags[0].line}`,
           onAction: () => store.navigate({ workspace: "env", envTab: "rules" }),
         },
@@ -2628,8 +2705,8 @@ function WorkspaceOverviewCard({
           tone: "accent",
           title:
             dirtyProjects.length === 1
-              ? `${target.name} 有未提交或落后远端改动`
-              : `${target.name} 等 ${dirtyProjects.length} 仓待提交或拉取`,
+              ? t("settings.overview.hotGitSingle", { name: target.name })
+              : t("settings.overview.hotGitMulti", { name: target.name, count: dirtyProjects.length }),
           stat: targetDirty > 0 ? `+${targetDirty}` : `↓${target.git.behind_count}`,
           onAction: () => openGitWindow(target),
         },
@@ -2642,8 +2719,8 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:unreg",
           tone: "info",
-          title: `${unregCount} 个本机监听进程尚未收编归属`,
-          stat: "收编",
+          title: t("settings.overview.hotUnreg", { count: unregCount }),
+          stat: t("settings.overview.hotUnregStat"),
           onAction: () => store.navigate({ workspace: "machine", machineTab: "gate" }),
         },
       });
@@ -2655,9 +2732,9 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:reclaim",
           tone: "info",
-          title: `可安全清理 ${formatBytes(reclaimableBytes)} 冗余缓存`,
-          stat: "回收站",
-          onAction: () => openSpacePane("space-category", "safe", "recycle", "安全可回收项"),
+          title: t("settings.overview.hotReclaim", { size: formatBytes(reclaimableBytes) }),
+          stat: t("settings.overview.hotReclaimStat"),
+          onAction: () => openSpacePane("space-category", "safe", "recycle", getSpaceCategoryLabel("safe")),
         },
       });
     }
@@ -2668,7 +2745,7 @@ function WorkspaceOverviewCard({
         item: {
           id: "hot:sync",
           tone: "info",
-          title: "跨设备配置仓库存在待同步变更",
+          title: t("settings.overview.hotSync"),
           stat: `↑${syncAhead} ↓${syncBehind}`,
           onAction: () => store.navigate({ workspace: "settings", settingsTab: "sync" }),
         },
@@ -2683,25 +2760,25 @@ function WorkspaceOverviewCard({
         topTips.push({
           id: "calm:hosts",
           tone: "ok",
-          title: "中键点击任意主机可直接弹出独立运维窗",
+          title: t("settings.overview.calmHosts"),
         });
       } else if (store.workspace === "projects" && activeProjects.length > 0) {
         topTips.push({
           id: "calm:projects",
           tone: "ok",
-          title: `${activeProjects.length} 个本地受管仓库工作区均干净`,
+          title: t("settings.overview.calmProjects", { count: activeProjects.length }),
         });
       } else if (store.workspace === "space") {
         topTips.push({
           id: "calm:space",
           tone: "ok",
-          title: "高频读写均在高速盘，删除一律进回收站",
+          title: t("settings.overview.calmSpace"),
         });
       } else {
         topTips.push({
           id: "calm:all",
           tone: "ok",
-          title: "当前视图无阻塞告警，各项门禁合规",
+          title: t("settings.overview.calmDefault"),
         });
       }
     }
@@ -2718,7 +2795,7 @@ function WorkspaceOverviewCard({
     if (typeof memPct === "number" && Number.isFinite(memPct)) {
       realGauges.push({
         weight: memPct + (store.workspace === "machine" ? 25 : 0),
-        spec: { tag: "内存", pct: memPct },
+        spec: { tag: t("settings.overview.tagMem"), pct: memPct },
       });
     }
     for (const d of disks.slice(0, 2)) {
@@ -2744,7 +2821,7 @@ function WorkspaceOverviewCard({
     if (runningRuns[0] && typeof runningRuns[0].progress_pct === "number") {
       realGauges.push({
         weight: 90,
-        spec: { tag: "任务", pct: runningRuns[0].progress_pct },
+        spec: { tag: t("settings.overview.tagTask"), pct: runningRuns[0].progress_pct },
       });
     }
 
@@ -2752,12 +2829,19 @@ function WorkspaceOverviewCard({
     const hottestCapsules = realGauges.slice(0, 2).map((g) => g.spec);
     const meters =
       hottestCapsules.length > 0
-        ? [{ label: hottestCapsules.some((c) => (c.pct ?? 0) >= 85) ? "高压" : "负载", capsules: hottestCapsules }]
+        ? [
+            {
+              label: hottestCapsules.some((c) => (c.pct ?? 0) >= 85)
+                ? t("settings.overview.meterHigh")
+                : t("settings.overview.meterLoad"),
+              capsules: hottestCapsules,
+            },
+          ]
         : [];
 
     return (
       <OverviewHotspotSection
-        title={candidates.length > 0 ? "当前热点" : "动态提示"}
+        title={candidates.length > 0 ? t("settings.overview.hotspotsTitle") : t("settings.overview.tipsTitle")}
         tips={topTips}
         meters={meters}
         storageKey="dock.hotspots"
@@ -2784,6 +2868,8 @@ function WorkspaceOverviewCard({
     openGitWindow,
     openHostPane,
     openSpacePane,
+    locale,
+    t,
   ]);
 
   const renderWorkspaceOverviewBody = () => {
@@ -2797,15 +2883,15 @@ function WorkspaceOverviewCard({
             <div className="right-ops-action-list">
               <OverviewActionRow
                 icon="globe"
-                label={store.projectsTab === "starred" ? "GitHub 星标目录" : "远端仓库目录"}
-                statText={`${listCount} 仓 · 本地 ${activeProjects.length}`}
+                label={store.projectsTab === "starred" ? t("settings.overview.starredCatalog") : t("settings.overview.remoteCatalog")}
+                statText={t("settings.overview.catalogStat", { remote: listCount, local: activeProjects.length })}
                 trailingChevron
                 onClick={() => store.setProjectsTab("local")}
               />
               {focusProj ? (
                 <OverviewActionRow
                   icon="code"
-                  label={`审查 · ${focusProj.name}`}
+                  label={t("settings.overview.reviewProject", { name: focusProj.name })}
                   diffAdded={
                     focusProj.git.dirty_count + focusProj.git.untracked_count > 0
                       ? focusProj.git.dirty_count + focusProj.git.untracked_count
@@ -2814,13 +2900,13 @@ function WorkspaceOverviewCard({
                   diffRemoved={focusProj.git.behind_count > 0 ? focusProj.git.behind_count : undefined}
                   onClick={() => openGitWindow(focusProj)}
                   onPopout={() => openGitWindow(focusProj)}
-                  popoutLabel="在新窗口打开 Git 工作台"
+                  popoutLabel={t("settings.overview.popoutGit")}
                 />
               ) : null}
             </div>
 
             <OverviewFoldSection
-              title="待推送或落后本地仓"
+              title={t("settings.overview.unpushedProjects")}
               count={unpushedProjects.length}
               storageKey="dock.proj.remoteDrift"
               defaultOpen
@@ -2848,7 +2934,7 @@ function WorkspaceOverviewCard({
             {focusProj ? (
               <OverviewActionRow
                 icon="code"
-                label={`审查 · ${focusProj.name}`}
+                label={t("settings.overview.reviewProject", { name: focusProj.name })}
                 diffAdded={
                   focusProj.git.dirty_count + focusProj.git.untracked_count > 0
                     ? focusProj.git.dirty_count + focusProj.git.untracked_count
@@ -2857,14 +2943,14 @@ function WorkspaceOverviewCard({
                 diffRemoved={focusProj.git.behind_count > 0 ? focusProj.git.behind_count : undefined}
                 onClick={() => openGitWindow(focusProj)}
                 onPopout={() => openGitWindow(focusProj)}
-                popoutLabel="在新窗口打开 Git 工作台"
+                popoutLabel={t("settings.overview.popoutGit")}
               />
             ) : null}
             {focusProj ? (
               <OverviewActionRow
                 icon="database"
-                label={`数据库 · ${focusProj.name}`}
-                statText="结构与样本"
+                label={t("settings.overview.projectDb", { name: focusProj.name })}
+                statText={t("settings.overview.projectDbStat")}
                 onClick={() =>
                   void berthApi
                     .openProjectDBWindow(focusProj.id, focusProj.local_path, focusProj.name)
@@ -2874,8 +2960,8 @@ function WorkspaceOverviewCard({
             ) : null}
             <OverviewActionRow
               icon="folder"
-              label="导入或克隆项目"
-              statText="扫描/Git"
+              label={t("settings.dock.projectImportTitle")}
+              statText={t("settings.overview.importCloneStat")}
               onClick={() =>
                 store.focusRightDock({
                   entityType: "project-import",
@@ -2889,7 +2975,7 @@ function WorkspaceOverviewCard({
           </div>
 
           <OverviewFoldSection
-            title="待提交与未推送"
+            title={t("settings.overview.dirtySection")}
             count={dirtyProjects.length}
             storageKey="dock.proj.dirty"
             defaultOpen
@@ -2912,15 +2998,15 @@ function WorkspaceOverviewCard({
             ) : (
               <OverviewActionRow
                 icon="check"
-                label="全部仓库工作区干净"
-                statText={`${activeProjects.length} 仓`}
+                label={t("settings.overview.allReposClean")}
+                statText={t("settings.overview.repoCount", { count: activeProjects.length })}
                 onClick={() => focusProj && openProjectPane(focusProj.id, "services")}
               />
             )}
           </OverviewFoldSection>
 
           <OverviewFoldSection
-            title="可清理构建产物"
+            title={t("settings.overview.artifactsSection")}
             count={artifactProjects.length}
             storageKey="dock.proj.artifacts"
             defaultOpen={false}
@@ -2948,36 +3034,40 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon="runtime"
-              label="迷你任务管理器"
-              statText="实时进程"
+              label={t("common.win.taskManager")}
+              statText={t("settings.overview.taskMgrStat")}
               onClick={() =>
                 void berthApi
-                  .openToolWindow("task-manager", "/?view=task-manager", "迷你任务管理器", 761, 561, true)
+                  .openToolWindow("task-manager", "/?view=task-manager", t("common.win.taskManager"), 761, 561, true)
                   .catch(onErr)
               }
             />
             <OverviewActionRow
               icon="layers"
-              label="本机监听端口"
-              statText={`${listeningPortsCount} 个${conflictCount > 0 ? ` · ${conflictCount} 冲突` : ""}`}
+              label={t("common.win.ports")}
+              statText={
+                conflictCount > 0
+                  ? t("settings.overview.portsStatConflict", { count: listeningPortsCount, conflicts: conflictCount })
+                  : t("settings.overview.portsStat", { count: listeningPortsCount })
+              }
               trailingChevron
               onClick={() => store.navigate({ workspace: "machine", machineTab: "ports" })}
               onPopout={() => void berthApi.openPortsWindow().catch(onErr)}
-              popoutLabel="在新窗口打开本机监听端口"
+              popoutLabel={t("settings.overview.popoutPorts")}
             />
             <OverviewActionRow
               icon="container"
-              label="Docker 容器引擎"
-              statText={`${runningContainers.length}/${allContainers.length} 运行`}
+              label={t("settings.overview.dockerEngine")}
+              statText={t("settings.overview.dockerStat", { running: runningContainers.length, total: allContainers.length })}
               trailingChevron
               onClick={() => store.navigate({ workspace: "machine", machineTab: "docker" })}
               onPopout={() => void berthApi.openDockerWindow().catch(onErr)}
-              popoutLabel="在新窗口打开 Docker 容器引擎"
+              popoutLabel={t("settings.overview.popoutDocker")}
             />
           </div>
 
           <OverviewFoldSection
-            title="未收编与运行中服务"
+            title={t("settings.overview.unregAndRunning")}
             count={unregCount + runningServicesList.length}
             storageKey="dock.machine.services"
             defaultOpen
@@ -2985,8 +3075,8 @@ function WorkspaceOverviewCard({
             {unregCount > 0 ? (
               <OverviewActionRow
                 icon="shield"
-                label="待收编未登记进程"
-                statText={`${unregCount} 项`}
+                label={t("settings.overview.pendingUnreg")}
+                statText={t("settings.overview.itemCount", { count: unregCount })}
                 trailingChevron
                 onClick={() => store.navigate({ workspace: "machine", machineTab: "gate" })}
               />
@@ -2996,7 +3086,7 @@ function WorkspaceOverviewCard({
                 key={`${svc.project_id}:${svc.name}`}
                 icon="play"
                 label={`${svc.project_name} · ${svc.name}`}
-                statText={svc.port ? `:${svc.port}` : "运行中"}
+                statText={svc.port ? `:${svc.port}` : t("settings.overview.svcRunning")}
                 onClick={() => openProjectPane(svc.project_id, "services")}
               />
             ))}
@@ -3013,8 +3103,8 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon="plus"
-              label="添加远程主机"
-              statText="SSH/密钥"
+              label={t("settings.dock.hostCreateTitle")}
+              statText={t("settings.overview.hostSshStat")}
               onClick={() => {
                 if (store.hostsTab !== "vault" && store.hostsTab !== "monitor") {
                   store.setHostsTab("vault");
@@ -3024,7 +3114,7 @@ function WorkspaceOverviewCard({
             />
             <OverviewActionRow
               icon="key"
-              label="SSH 密钥与端口隧道"
+              label={t("settings.dock.hostVaultExtrasTitle")}
               onClick={() => {
                 if (store.hostsTab !== "vault" && store.hostsTab !== "monitor") {
                   store.setHostsTab("vault");
@@ -3037,27 +3127,27 @@ function WorkspaceOverviewCard({
                 });
               }}
               onPopout={() => void berthApi.openSSHNetworkWindow(focusHost?.id ?? "").catch(onErr)}
-              popoutLabel="在新窗口打开密钥与端口隧道"
+              popoutLabel={t("settings.overview.popoutNetwork")}
             />
             <OverviewActionRow
               icon="transfer"
-              label="备份与零停机迁移"
+              label={t("settings.overview.backupMigrate")}
               trailingChevron
               onClick={() => store.setHostsTab("backup")}
               onPopout={() => void berthApi.openSSHBackupWindow(focusHost?.id ?? "").catch(onErr)}
-              popoutLabel="在新窗口打开备份与迁移"
+              popoutLabel={t("settings.overview.popoutBackup")}
             />
           </div>
 
           <OverviewFoldSection
-            title="主机快速打开"
+            title={t("settings.overview.hostsQuick")}
             count={hosts.length}
             storageKey="dock.hosts.quick"
             defaultOpen
           >
             {hosts.slice(0, 6).map((h) => {
               const p = store.sshProbes[h.id];
-              const stat = p ? (p.reachable ? `${p.latency_ms}ms` : "离线") : h.host;
+              const stat = p ? (p.reachable ? `${p.latency_ms}ms` : t("settings.overview.hostOfflineStat")) : h.host;
               return (
                 <OverviewActionRow
                   key={h.id}
@@ -3066,14 +3156,14 @@ function WorkspaceOverviewCard({
                   statText={stat}
                   onClick={() => openHostPane(h.id)}
                   onPopout={() => void berthApi.openSSHHostWindow(h.id, h.name, "overview").catch(onErr)}
-                  popoutLabel={`在新窗口打开 ${h.name}`}
+                  popoutLabel={t("settings.overview.popoutHost", { name: h.name })}
                 />
               );
             })}
             {hosts.length > 0 && store.hostsTab !== "sftp" ? (
               <OverviewActionRow
                 icon="folder"
-                label="打开双栏 SFTP"
+                label={t("settings.overview.openSftp")}
                 trailingChevron
                 onClick={() => store.setHostsTab("sftp")}
                 onPopout={() =>
@@ -3094,22 +3184,22 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon="folder"
-              label="自定义目录无损迁移"
-              statText="联接迁移"
-              onClick={() => openSpacePane("space-relocate", "custom", "volumes", "自定义目录无损迁移")}
+              label={t("settings.dock.spaceRelocateTitle")}
+              statText={t("settings.overview.relocateStat")}
+              onClick={() => openSpacePane("space-relocate", "custom", "volumes", t("settings.dock.spaceRelocateTitle"))}
             />
             <OverviewActionRow
               icon="trash"
-              label="安全回收探索"
-              statText={reclaimableBytes > 0 ? formatBytes(reclaimableBytes) : "已扫描"}
-              onClick={() => openSpacePane("space-category", "safe", "recycle", "安全可回收项")}
+              label={t("settings.overview.safeRecycleExplore")}
+              statText={reclaimableBytes > 0 ? formatBytes(reclaimableBytes) : t("settings.overview.scannedStat")}
+              onClick={() => openSpacePane("space-category", "safe", "recycle", getSpaceCategoryLabel("safe"))}
               onPopout={() => void berthApi.openSpaceWindow("recycle").catch(onErr)}
-              popoutLabel="在新窗口打开空间与回收探索"
+              popoutLabel={t("settings.overview.popoutSpace")}
             />
           </div>
 
           <OverviewFoldSection
-            title="可安全回收分类"
+            title={t("settings.overview.safeRecycleGroups")}
             count={recycleGroupRows.length}
             storageKey="dock.space.recycle"
             defaultOpen
@@ -3136,35 +3226,35 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon="runtime"
-              label="工具链运行时"
-              statText={`${installedToolchainsCount}/${toolchains.length} 就绪`}
+              label={t("settings.overview.toolchainsRuntime")}
+              statText={t("settings.overview.toolchainsStat", { ready: installedToolchainsCount, total: toolchains.length })}
               trailingChevron
               onClick={() => store.setEnvTab("toolchains")}
             />
             <OverviewActionRow
               icon="layers"
-              label="5 层 TOML 规则"
-              statText={`${explainedCount} 条 · ${overriddenRules.length} 覆盖`}
+              label={t("settings.overview.tomlRules")}
+              statText={t("settings.overview.tomlRulesStat", { count: explainedCount, overridden: overriddenRules.length })}
               trailingChevron
               onClick={() => store.setEnvTab("rules")}
             />
             <OverviewActionRow
               icon="terminal"
-              label="PATH 与环境变量"
+              label={t("settings.overview.pathAndEnv")}
               trailingChevron
               onClick={() => store.setEnvTab("path")}
             />
             <OverviewActionRow
               icon="code"
-              label="外部 Agent 与技能"
-              statText={`${installedAgents.length} 已检测`}
+              label={t("settings.overview.extAgentSkills")}
+              statText={t("settings.overview.detectedStat", { count: installedAgents.length })}
               trailingChevron
               onClick={() => store.setEnvTab("agent")}
             />
           </div>
 
           <OverviewFoldSection
-            title="配置诊断与未注入技能"
+            title={t("settings.overview.configDiagsSection")}
             count={configDiags.length + uninjectedSkills.length}
             storageKey="dock.env.diags"
             defaultOpen
@@ -3179,12 +3269,12 @@ function WorkspaceOverviewCard({
                 onClick={() => store.setEnvTab("rules")}
               />
             ))}
-            {uninjectedSkills.slice(0, 3).map((t) => (
+            {uninjectedSkills.slice(0, 3).map((sk) => (
               <OverviewActionRow
-                key={t.id}
+                key={sk.id}
                 icon="puzzle"
-                label={`${t.label} 技能未注入`}
-                statText={t.state}
+                label={t("settings.overview.skillNotInjected", { label: sk.label })}
+                statText={sk.state}
                 onClick={() => store.setEnvTab("agent")}
               />
             ))}
@@ -3201,29 +3291,29 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon="search"
-              label="发现与插件市场"
-              statText={`${extList.length} 款`}
+              label={t("settings.overview.discoverMarket")}
+              statText={t("settings.overview.pluginModelsStat", { count: extList.length })}
               trailingChevron
               onClick={() => store.setPluginsTab("discover")}
             />
             <OverviewActionRow
               icon="puzzle"
-              label="已安装与启用"
-              statText={`${installedPluginsCount} 启用`}
+              label={t("settings.overview.installedEnabled")}
+              statText={t("settings.overview.enabledStat", { count: installedPluginsCount })}
               trailingChevron
               onClick={() => store.setPluginsTab("installed")}
             />
             <OverviewActionRow
               icon="external"
-              label="默认打开方式速览"
-              statText={`${readyOpenersCount} 就绪`}
+              label={t("settings.overview.openersQuick")}
+              statText={t("settings.overview.readyStat", { count: readyOpenersCount })}
               trailingChevron
               onClick={() => store.setPluginsTab("openers")}
             />
           </div>
 
           <OverviewFoldSection
-            title="当前默认打开方式"
+            title={t("settings.overview.currentOpeners")}
             count={openerSummaryRows.length}
             storageKey="dock.plugins.openers"
             defaultOpen
@@ -3250,26 +3340,32 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon={themeMode === "dark" ? "moon" : themeMode === "light" ? "sun" : "system"}
-              label="切换界面明暗主题"
-              statText={themeMode === "dark" ? "深色" : themeMode === "light" ? "浅色" : "跟随系统"}
+              label={t("settings.overview.toggleTheme")}
+              statText={
+                themeMode === "dark"
+                  ? t("common.theme.dark")
+                  : themeMode === "light"
+                    ? t("common.theme.light")
+                    : t("common.theme.system")
+              }
               onClick={onCycleTheme}
             />
             <OverviewActionRow
               icon="activity"
-              label="设备监视条编排"
+              label={t("settings.overview.monitorStripConfig")}
               trailingChevron
               onClick={() => store.setSettingsTab("statusbar")}
             />
             <OverviewActionRow
               icon="refresh"
-              label="跨设备同步与恢复"
-              statText={syncAhead + syncBehind > 0 ? `↑${syncAhead} ↓${syncBehind}` : "已同步"}
+              label={t("settings.overview.syncRestore")}
+              statText={syncAhead + syncBehind > 0 ? `↑${syncAhead} ↓${syncBehind}` : t("settings.overview.syncedStat")}
               trailingChevron
               onClick={() => store.setSettingsTab("sync")}
             />
             <OverviewActionRow
               icon="layers"
-              label="活动与窗口策略"
+              label={t("settings.overview.activityWinPolicy")}
               trailingChevron
               onClick={() => store.setSettingsTab("activity_win")}
             />
@@ -3284,7 +3380,7 @@ function WorkspaceOverviewCard({
       return (
         <>
           <OverviewFoldSection
-            title="最新任务步骤"
+            title={t("settings.overview.latestTimeline")}
             count={timelineSteps.length || undefined}
             storageKey="dock.act.timeline"
             defaultOpen
@@ -3302,10 +3398,10 @@ function WorkspaceOverviewCard({
                 steps={timelineSteps}
                 footerLeft={
                   latestRun.status === "running"
-                    ? "执行中"
+                    ? t("settings.overview.runRunning")
                     : latestRun.status === "failed"
-                      ? "执行失败"
-                      : "已完成"
+                      ? t("settings.overview.runFailed")
+                      : t("settings.overview.runDone")
                 }
                 footerRight={formatStepDuration(latestRun.duration_ms)}
                 onSelectRun={() => store.setActivityTab(latestRun.status === "running" ? "running" : "history")}
@@ -3313,8 +3409,8 @@ function WorkspaceOverviewCard({
             ) : (
               <OverviewActionRow
                 icon="activity"
-                label="暂无后台任务记录"
-                statText="查看历史"
+                label={t("settings.overview.noRunsYet")}
+                statText={t("settings.overview.viewHistory")}
                 onClick={() => store.setActivityTab("history")}
               />
             )}
@@ -3323,21 +3419,21 @@ function WorkspaceOverviewCard({
           <div className="right-ops-action-list">
             <OverviewActionRow
               icon="play"
-              label="运行中任务"
-              statText={`${runningRuns.length} 项`}
+              label={t("settings.overview.runningTasks")}
+              statText={t("settings.overview.itemCount", { count: runningRuns.length })}
               trailingChevron
               onClick={() => store.setActivityTab("running")}
             />
             <OverviewActionRow
               icon="logs"
-              label="历史与 Journal 回滚"
+              label={t("settings.overview.historyRollback")}
               trailingChevron
               onClick={() => store.setActivityTab("history")}
             />
             <OverviewActionRow
               icon="shield"
-              label="Agent 审批队列"
-              statText={`${store.approvals.length} 待批`}
+              label={t("settings.overview.approvalQueue")}
+              statText={t("settings.overview.pendingApprovalStat", { count: store.approvals.length })}
               trailingChevron
               onClick={() => store.setActivityTab("agent")}
             />
@@ -3353,10 +3449,14 @@ function WorkspaceOverviewCard({
         <div className="right-ops-action-list">
           <OverviewActionRow
             icon="code"
-            label="审查与变更"
+            label={t("settings.overview.reviewChanges")}
             diffAdded={dirtyChanges > 0 ? dirtyChanges : undefined}
             diffRemoved={behindCommits > 0 ? behindCommits : undefined}
-            statText={dirtyChanges === 0 && behindCommits === 0 ? `${activeProjects.length} 仓干净` : undefined}
+            statText={
+              dirtyChanges === 0 && behindCommits === 0
+                ? t("settings.overview.cleanReposStat", { count: activeProjects.length })
+                : undefined
+            }
             onClick={() => {
               if (firstDirtyProj) {
                 openGitWindow(firstDirtyProj);
@@ -3365,21 +3465,28 @@ function WorkspaceOverviewCard({
               }
             }}
             onPopout={firstDirtyProj ? () => openGitWindow(firstDirtyProj) : undefined}
-            popoutLabel="在新窗口打开 Git 工作台"
+            popoutLabel={t("settings.overview.popoutGit")}
           />
           <OverviewActionRow
             icon="runtime"
-            label="运行中服务与端口"
-            statText={`${runningServicesCount} 服务 · ${listeningPortsCount} 端口`}
+            label={t("settings.overview.runningServicesPorts")}
+            statText={t("settings.overview.runningServicesPortsStat", {
+              services: runningServicesCount,
+              ports: listeningPortsCount,
+            })}
             trailingChevron
             onClick={() => store.navigate({ workspace: "machine", machineTab: "resources" })}
             onPopout={() => void berthApi.openPortsWindow().catch(onErr)}
-            popoutLabel="在新窗口打开本机监听端口"
+            popoutLabel={t("settings.overview.popoutPorts")}
           />
           <OverviewActionRow
             icon="server"
-            label="远程主机与探针"
-            statText={hosts.length > 0 ? `${onlineHostsCount}/${hosts.length} 在线` : "未配置"}
+            label={t("settings.overview.remoteHostsProbes")}
+            statText={
+              hosts.length > 0
+                ? t("settings.overview.hostsOnlineStat", { online: onlineHostsCount, total: hosts.length })
+                : t("settings.overview.notConfigured")
+            }
             trailingChevron
             onClick={() => store.navigate({ workspace: "hosts", hostsTab: "vault" })}
             onPopout={
@@ -3390,24 +3497,24 @@ function WorkspaceOverviewCard({
           />
           <OverviewActionRow
             icon="storage"
-            label="安全回收空间"
+            label={t("settings.overview.safeReclaimSpace")}
             statText={
               reclaimableBytes > 0
                 ? formatBytes(reclaimableBytes)
                 : totalArtifactBytes > 0
                   ? formatBytes(totalArtifactBytes)
-                  : "健康"
+                  : t("settings.overview.healthyStat")
             }
             trailingChevron
             onClick={() => store.navigate({ workspace: "space", spaceTab: "recycle" })}
             onPopout={() => void berthApi.openSpaceWindow("recycle").catch(onErr)}
-            popoutLabel="在新窗口打开空间与回收"
+            popoutLabel={t("settings.overview.popoutSpaceShort")}
           />
         </div>
 
         {latestRun ? (
           <OverviewFoldSection
-            title="最新任务步骤"
+            title={t("settings.overview.latestTimeline")}
             count={timelineSteps.length || undefined}
             storageKey="dock.overview.timeline"
             defaultOpen
@@ -3424,10 +3531,10 @@ function WorkspaceOverviewCard({
               steps={timelineSteps}
               footerLeft={
                 latestRun.status === "running"
-                  ? "执行中"
+                  ? t("settings.overview.runRunning")
                   : latestRun.status === "failed"
-                    ? "执行失败"
-                    : "已完成"
+                    ? t("settings.overview.runFailed")
+                    : t("settings.overview.runDone")
               }
               footerRight={formatStepDuration(latestRun.duration_ms)}
               onSelectRun={() =>
@@ -3448,7 +3555,7 @@ function WorkspaceOverviewCard({
   return (
     <OverviewCard
       mode={overview.mode}
-      title="概览"
+      title={t("settings.nav.overview")}
       pinned={overview.pinned}
       onTogglePin={overview.togglePin}
       onClose={overview.closeCard}

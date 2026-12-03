@@ -24,6 +24,7 @@ import (
 	"berth/internal/dbview"
 	"berth/internal/docker"
 	"berth/internal/extplugin"
+	"berth/internal/i18n"
 	"berth/internal/placement"
 	"berth/internal/pluginrt"
 	"berth/internal/projects"
@@ -33,6 +34,7 @@ import (
 	"berth/internal/supervisor"
 	bsync "berth/internal/sync"
 	"berth/internal/telemetry"
+	"berth/internal/updaterext"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"go.opentelemetry.io/otel/attribute"
@@ -87,10 +89,23 @@ type Service struct {
 	rightPaneAnchor    windowGeometry
 	rightPaneDeltaW    int
 	rightPaneShiftX    int
+
+	onLocaleChange func()
+	sandbox        bool
+
+	updaterMu       sync.Mutex
+	updaterState    UpdaterSnapshot
+	updaterPrefs    UpdaterPrefs
+	updaterCancel   context.CancelFunc
+	updaterCanceled bool
+	updaterStopAuto chan struct{}
+	updaterProvider *updaterext.GitHubManifestProvider
 }
 
 func NewService(engine *core.Engine) *Service {
-	return &Service{engine: engine}
+	s := &Service{engine: engine}
+	s.SyncLocaleFromAppearance()
+	return s
 }
 
 func (s *Service) IsQuitting() bool {
@@ -107,6 +122,7 @@ func (s *Service) MarkQuitting() {
 
 func (s *Service) Shutdown() {
 	s.MarkQuitting()
+	s.stopUpdaterLoop()
 	s.closeMonitorStrips()
 }
 
@@ -280,11 +296,53 @@ func (s *Service) SaveStatusLayout(cfg core.StatusLayoutConfig) (core.StatusLayo
 	return saved, err
 }
 
-func (s *Service) GetPlugins() []pluginrt.State { return s.engine.PluginStates() }
+func localizePluginStates(states []pluginrt.State) []pluginrt.State {
+	out := make([]pluginrt.State, len(states))
+	for i, st := range states {
+		cp := st
+		switch cp.ID {
+		case "sensors-nvidia":
+			cp.Name = i18n.T("plugin.sensors-nvidia.name")
+			cp.Description = i18n.T("plugin.sensors-nvidia.description")
+			if strings.Contains(cp.Reason, "nvidia-smi") {
+				cp.Reason = i18n.T("plugin.sensors-nvidia.missing")
+			}
+		case "sensors-lhm":
+			cp.Name = i18n.T("plugin.sensors-lhm.name")
+			cp.Description = i18n.T("plugin.sensors-lhm.description")
+			if strings.Contains(cp.Reason, "berth-sensors-lhm.exe") {
+				cp.Reason = i18n.T("plugin.sensors-lhm.missing")
+			}
+		case "sensors-darwin":
+			cp.Name = i18n.T("plugin.sensors-darwin.name")
+			cp.Description = i18n.T("plugin.sensors-darwin.description")
+		}
+		if cp.Status == pluginrt.Unsupported {
+			cp.Reason = i18n.T("plugin.status.unsupported")
+		} else if cp.Status == pluginrt.Pending && strings.HasPrefix(cp.Reason, "等待 ") {
+			cp.Reason = i18n.T("plugin.status.waiting", strings.TrimPrefix(cp.Reason, "等待 "))
+		}
+		if len(cp.Settings) > 0 {
+			settingsCopy := make([]pluginrt.Setting, len(cp.Settings))
+			for j, setting := range cp.Settings {
+				settingsCopy[j] = setting
+				if setting.Key == "interval" && (cp.ID == "sensors-nvidia" || cp.ID == "sensors-lhm" || cp.ID == "sensors-darwin") {
+					settingsCopy[j].Title = i18n.T("plugin." + cp.ID + ".interval")
+				}
+			}
+			cp.Settings = settingsCopy
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func (s *Service) GetPlugins() []pluginrt.State { return localizePluginStates(s.engine.PluginStates()) }
 
 // SetPlugin 开关插件或改它的设置；enabled 为 nil 表示只改设置。
 func (s *Service) SetPlugin(id string, enabled *bool, config map[string]any) ([]pluginrt.State, error) {
-	return s.engine.SetPlugin(context.Background(), id, enabled, config, safety.ConfirmToken{Confirmed: true})
+	states, err := s.engine.SetPlugin(context.Background(), id, enabled, config, safety.ConfirmToken{Confirmed: true})
+	return localizePluginStates(states), err
 }
 
 // GetMonitorSnapshot 读同一份设备监视数据；top 大于 0 时才遍历进程。
@@ -1002,51 +1060,6 @@ func (s *Service) MiseUse(spec string, confirmed bool) (string, error) {
 	return version, err
 }
 
-func (s *Service) InstallAppUpdate(expected string, confirmed bool) error {
-	tok := safety.ConfirmToken{Confirmed: confirmed}
-	if err := safety.RequireConfirmed(tok, "安装 Berth 应用更新"); err != nil {
-		return err
-	}
-	s.mu.RLock()
-	app := s.app
-	s.mu.RUnlock()
-	if app == nil || app.Updater == nil {
-		return safety.NewInvalidError("更新器不可用")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	release, err := app.Updater.Check(ctx)
-	if err != nil {
-		return err
-	}
-	if release == nil || release.Version != expected || release.Verification == nil || release.Verification.DigestAlgo != "sha256" || len(release.Verification.Digest) != 32 {
-		return safety.NewBlockedError("invalid_release", "版本已变化，或发布缺少有效的 SHA256 校验值")
-	}
-	_, err = safety.RunJournaled(ctx, s.engine.DataDir, "安装 Berth 更新", telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{Kind: "app_update", Target: expected, Summary: "校验并安装更新", Apply: app.Updater.DownloadAndInstall}})
-	return err
-}
-
-func (s *Service) CheckForAppUpdate() (map[string]any, error) {
-	s.mu.RLock()
-	app := s.app
-	s.mu.RUnlock()
-	if app == nil || app.Updater == nil {
-		return map[string]any{"available": false, "current_version": buildinfo.Version}, nil
-	}
-	rel, err := app.Updater.Check(context.Background())
-	if err != nil {
-		return map[string]any{"available": false, "current_version": buildinfo.Version, "error": err.Error()}, nil
-	}
-	if rel == nil {
-		return map[string]any{"available": false, "current_version": buildinfo.Version}, nil
-	}
-	return map[string]any{
-		"available":       true,
-		"current_version": buildinfo.Version,
-		"latest_version":  rel.Version,
-	}, nil
-}
-
 func RenderTrayIconPNG(dark bool) []byte {
 	const sz = 32
 	img := image.NewNRGBA(image.Rect(0, 0, sz, sz))
@@ -1149,9 +1162,9 @@ func (s *Service) OpenGitDiffWindow(projectDir string, hash string, title string
 	if len(shortHash) > 7 {
 		shortHash = shortHash[:7]
 	}
-	winTitle := "提交差异 · " + shortHash
+	winTitle := i18n.T("win.git_diff", shortHash)
 	if t := strings.TrimSpace(title); t != "" {
-		winTitle = "提交差异 · " + shortHash + " · " + t
+		winTitle = i18n.T("win.git_diff_title", shortHash, t)
 	}
 	return s.OpenToolWindow(
 		"git-diff-"+shortHash,

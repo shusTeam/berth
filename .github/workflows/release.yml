@@ -1,0 +1,214 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 0.1.0-rc.1)"
+        required: true
+      prerelease:
+        description: "Mark release as prerelease"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: auto
+  RELEASE_REPO: shusTeam/berth
+
+jobs:
+  verify:
+    if: github.repository == 'shusTeam/berth'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install frontend dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+      - name: Frontend lint, tests & build
+        run: |
+          pnpm --dir frontend lint
+          pnpm --dir frontend test
+          pnpm --dir frontend build
+
+  build-windows:
+    if: github.repository == 'shusTeam/berth'
+    needs: verify
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          $raw = "${{ github.event.inputs.version }}"
+          if (-not $raw) { $raw = "${{ github.ref_name }}" }
+          $ver = $raw.TrimStart('v', 'V')
+          "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install NSIS if needed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+      - name: Run Windows Go tests & build packages
+        shell: pwsh
+        env:
+          BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          pnpm --dir frontend build
+          go run ./scripts/sync_assets.go
+          $testData = Join-Path $env:RUNNER_TEMP "berth-test-data"
+          New-Item -ItemType Directory -Force -Path $testData | Out-Null
+          $env:BERTH_DATA_DIR = $testData
+          go test ./...
+          python scripts/release_pack.py windows --version "$env:RELEASE_VERSION" --arch amd64 --out dist --require-installer --skip-frontend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-amd64
+          path: dist/*
+
+  build-darwin:
+    if: github.repository == 'shusTeam/berth'
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Resolve version
+        run: |
+          RAW="${{ github.event.inputs.version }}"
+          if [ -z "$RAW" ]; then RAW="${GITHUB_REF_NAME}"; fi
+          VER="${RAW#v}"
+          VER="${VER#V}"
+          echo "RELEASE_VERSION=$VER" >> "$GITHUB_ENV"
+      - name: Install dmgbuild in isolated venv
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg-venv"
+          "$RUNNER_TEMP/dmg-venv/bin/pip" install --quiet --upgrade pip dmgbuild
+      - name: Build macOS packages (${{ matrix.arch }})
+        env:
+          BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            pnpm --dir frontend build
+            go run ./scripts/sync_assets.go
+            BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./...
+            python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch "${{ matrix.arch }}" --out dist --skip-frontend --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
+          else
+            python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch "${{ matrix.arch }}" --out dist --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-darwin-${{ matrix.arch }}
+          path: dist/*
+
+  publish:
+    if: github.repository == 'shusTeam/berth'
+    needs: [build-windows, build-darwin]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Resolve version and channel
+        run: |
+          RAW="${{ github.event.inputs.version }}"
+          if [ -z "$RAW" ]; then RAW="${GITHUB_REF_NAME}"; fi
+          VER="${RAW#v}"
+          VER="${VER#V}"
+          TAG="v${VER}"
+          IS_PRE="false"
+          if [[ "$VER" == *"-"* ]] || [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
+            IS_PRE="true"
+          fi
+          echo "RELEASE_VERSION=$VER" >> "$GITHUB_ENV"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=$IS_PRE" >> "$GITHUB_ENV"
+      - name: Prepare Release Notes
+        run: |
+          cat > release-notes.md <<'EOF'
+          ## Berth __TAG__
+
+          ### 安装与升级 / Install & Update
+          - **Windows (x64)**: 运行 `Berth-__VER__-windows-amd64-setup.exe`（每用户免 UAC 安装，自动配置 `berth` CLI 到用户 `PATH` 并支持应用内自更新）。
+          - **macOS (Apple Silicon / Intel)**: 打开对应架构 `.dmg` 将 `Berth.app` 拖入「应用程序 / Applications」目录；如当前版本为未公证测试包（ad-hoc 签名），首次打开如遇提示请在「系统设置 → 隐私与安全性」点击允许，或执行 `xattr -cr /Applications/Berth.app`。
+          - **应用内自更新**: 已安装的桌面端可通过「设置 → 启动与更新」或托盘/菜单栏「检查更新…」自动拉取并校验更新（RC 版本默认跟踪预发布通道）。
+          EOF
+          sed -i "s/__TAG__/${RELEASE_TAG}/g; s/__VER__/${RELEASE_VERSION}/g" release-notes.md
+      - name: Generate manifest and checksums
+        env:
+          BERTH_UPDATER_PRIVATE_KEY: ${{ secrets.BERTH_UPDATER_PRIVATE_KEY }}
+          BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
+        run: |
+          KEY_ARGS=()
+          if [ -n "$BERTH_UPDATER_PRIVATE_KEY" ]; then
+            printf '%s\n' "$BERTH_UPDATER_PRIVATE_KEY" > /tmp/updater.key
+            chmod 600 /tmp/updater.key
+            KEY_ARGS=(--key /tmp/updater.key)
+          fi
+          python3 scripts/release_pack.py manifest --version "$RELEASE_VERSION" --dir dist --notes-file release-notes.md "${KEY_ARGS[@]}"
+          rm -f /tmp/updater.key
+      - name: Publish to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FLAGS=(--repo "$RELEASE_REPO" --title "Berth $RELEASE_TAG" --notes-file release-notes.md)
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            FLAGS+=(--prerelease)
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --repo "$RELEASE_REPO" --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* "${FLAGS[@]}"
+          fi

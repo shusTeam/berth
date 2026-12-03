@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"berth/internal/actionrun"
+	"berth/internal/i18n"
 	"berth/internal/safety"
 	"berth/internal/sshbroker"
 	"berth/internal/telemetry"
@@ -99,7 +100,7 @@ func (s *Service) OpenSSHWorkbenchWindow(hostID string, sideTab string) error {
 	return s.OpenToolWindow(
 		"ssh-wb-"+sanitizeToolKeyPart(id),
 		"/?"+q.Encode(),
-		"SSH 工作台 · "+label,
+		i18n.T("win.ssh_wb", label),
 		1261,
 		801,
 		true,
@@ -119,7 +120,7 @@ func (s *Service) OpenSSHSFTPWindow(hostID string) error {
 	return s.OpenToolWindow(
 		"ssh-sftp-"+sanitizeToolKeyPart(id),
 		"/?"+q.Encode(),
-		"双栏 SFTP · "+label,
+		i18n.T("win.ssh_sftp", label),
 		1221,
 		781,
 		true,
@@ -131,7 +132,7 @@ func (s *Service) OpenSSHMonitorWindow() error {
 	return s.OpenToolWindow(
 		"ssh-monitor",
 		"/?view=ssh-monitor",
-		"远程主机监控墙",
+		i18n.T("win.ssh_monitor"),
 		1181,
 		761,
 		true,

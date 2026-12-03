@@ -19,6 +19,7 @@ import { shortenMiddlePath } from "../api/viewModels";
 import { HostNetTrafficChart } from "../charts/HostNetTrafficChart";
 import { HostStatusRings } from "../charts/HostStatusRings";
 import { HostStatusPill, HostVitalMiniBars, describeHostLiveState } from "../charts/HostVitalMiniBars";
+import { useI18n, t as i18nT } from "../i18n";
 import { useBerthStore } from "../state/BerthStore";
 import { AnchoredMenu, menuAnchor, type MenuAnchorPoint } from "../ui/AnchoredMenu";
 import { CopyPill } from "../ui/CopyPill";
@@ -66,7 +67,13 @@ import { HostDockerStacksTab } from "./ssh-tabs/HostDockerStacksTab";
 import { HostFirewallPortsTab } from "./ssh-tabs/HostFirewallPortsTab";
 import { HostProcessesTab } from "./ssh-tabs/HostProcessesTab";
 import { HostSitesProxyTab } from "./ssh-tabs/HostSitesProxyTab";
-import { formatChineseUptime } from "./sshFormatting";
+import {
+  buildSSHCommand,
+  formatChineseUptime,
+  formatRemoteBytes,
+  parentPosixPath,
+  splitInlineCode,
+} from "./sshFormatting";
 
 type HostInnerTab =
   | "overview"
@@ -91,22 +98,6 @@ export interface ParsedSSHCommand {
   proxy_jump?: string;
   auth_mode?: "key" | "password" | "agent";
   name: string;
-}
-
-function formatRemoteBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
-}
-
-function parentPosixPath(p: string): string {
-  const clean = p.replace(/\/+$/, "");
-  if (!clean || clean === "/" || clean === "." || clean === "~") return "/";
-  const idx = clean.lastIndexOf("/");
-  if (idx <= 0) return "/";
-  return clean.slice(0, idx);
 }
 
 const SSH_ARG_FLAGS = new Set(["B", "b", "c", "D", "E", "e", "F", "I", "J", "L", "m", "O", "o", "Q", "R", "S", "W", "w"]);
@@ -290,15 +281,6 @@ export function parseSSHCommandInput(raw: string): ParsedSSHCommand | null {
   };
 }
 
-function buildSSHCommand(h: SSHHostView): string {
-  const parts = ["ssh"];
-  if (h.proxy_jump?.trim()) parts.push("-J", h.proxy_jump.trim());
-  if (h.port && h.port !== 22) parts.push("-p", String(h.port));
-  if (h.auth_mode === "key" && h.key_path) parts.push("-i", h.key_path);
-  parts.push(`${h.user || "root"}@${h.host}`);
-  return parts.join(" ");
-}
-
 const EMPTY_HOST: SSHHostEntry = {
   id: "",
   name: "",
@@ -321,13 +303,14 @@ const EMPTY_HOST: SSHHostEntry = {
   note: "",
 };
 
-const BILLING_CYCLE_LABELS: Record<string, string> = {
-  monthly: "月付",
-  quarterly: "季付",
-  yearly: "年付",
-  "3y": "三年付",
-  lifetime: "买断 / 长期",
-};
+function billingCycleLabel(cycle: string): string {
+  if (cycle === "monthly") return i18nT("ssh.billing.monthly");
+  if (cycle === "quarterly") return i18nT("ssh.billing.quarterly");
+  if (cycle === "yearly") return i18nT("ssh.billing.yearly");
+  if (cycle === "3y") return i18nT("ssh.billing.3y");
+  if (cycle === "lifetime") return i18nT("ssh.billing.lifetime");
+  return cycle;
+}
 
 export function describeHostExpiry(h: SSHHostView): {
   label: string;
@@ -337,28 +320,33 @@ export function describeHostExpiry(h: SSHHostView): {
 } | null {
   if (h.days_until_expiry === undefined || h.days_until_expiry === null) return null;
   const days = h.days_until_expiry;
-  const daySummary = days < 0 ? `已逾期 ${Math.abs(days)} 天` : days === 0 ? "今日到期" : `剩余 ${days} 天`;
+  const daySummary =
+    days < 0
+      ? i18nT("ssh.expiry.overdue", { days: Math.abs(days) })
+      : days === 0
+        ? i18nT("ssh.expiry.today")
+        : i18nT("ssh.expiry.remaining", { days });
   const tooltip = [
-    h.expires_at ? `到期日：${h.expires_at}` : "",
+    h.expires_at ? i18nT("ssh.expiry.date", { date: h.expires_at }) : "",
     daySummary,
-    h.provider ? `厂商：${h.provider}` : "",
-    h.billing_cycle ? BILLING_CYCLE_LABELS[h.billing_cycle] || h.billing_cycle : "",
+    h.provider ? i18nT("ssh.expiry.provider", { provider: h.provider }) : "",
+    h.billing_cycle ? billingCycleLabel(h.billing_cycle) : "",
   ]
     .filter(Boolean)
     .join(" · ");
   if (days < 0) {
-    return { label: `已过期 ${Math.abs(days)} 天`, tone: "danger", urgent: true, tooltip };
+    return { label: i18nT("ssh.expiry.expiredBadge", { days: Math.abs(days) }), tone: "danger", urgent: true, tooltip };
   }
   if (days === 0) {
-    return { label: "今日到期", tone: "danger", urgent: true, tooltip };
+    return { label: i18nT("ssh.expiry.today"), tone: "danger", urgent: true, tooltip };
   }
   if (days <= 3) {
-    return { label: `剩 ${days} 天到期`, tone: "danger", urgent: true, tooltip };
+    return { label: i18nT("ssh.expiry.urgentBadge", { days }), tone: "danger", urgent: true, tooltip };
   }
   if (days <= 7) {
-    return { label: `剩 ${days} 天到期`, tone: "warn", urgent: true, tooltip };
+    return { label: i18nT("ssh.expiry.urgentBadge", { days }), tone: "warn", urgent: true, tooltip };
   }
-  return { label: `${days} 天后到期`, tone: "neutral", urgent: false, tooltip };
+  return { label: i18nT("ssh.expiry.futureBadge", { days }), tone: "neutral", urgent: false, tooltip };
 }
 
 function resolveRecipeParams(
@@ -373,19 +361,19 @@ function resolveRecipeParams(
 }
 
 function failureLabel(failure?: string): string {
-  if (failure === "host_key_changed") return "主机密钥已变化";
-  if (failure === "host_key_unknown") return "主机密钥未记录";
-  if (failure === "host_key_revoked") return "主机密钥已吊销";
-  if (failure === "auth") return "认证失败";
-  if (failure === "config") return "配置有误";
-  return "网络不可达";
+  if (failure === "host_key_changed") return i18nT("ssh.failure.hostKeyChanged");
+  if (failure === "host_key_unknown") return i18nT("ssh.failure.hostKeyUnknown");
+  if (failure === "host_key_revoked") return i18nT("ssh.failure.hostKeyRevoked");
+  if (failure === "auth") return i18nT("ssh.failure.auth");
+  if (failure === "config") return i18nT("ssh.failure.config");
+  return i18nT("ssh.failure.network");
 }
 
 function envLabel(tag?: string): string {
-  if (tag === "prod") return "生产";
-  if (tag === "staging") return "测试";
-  if (tag === "dev") return "开发";
-  return "未分级";
+  if (tag === "prod") return i18nT("ssh.env.prod");
+  if (tag === "staging") return i18nT("ssh.env.staging");
+  if (tag === "dev") return i18nT("ssh.env.dev");
+  return i18nT("ssh.env.unset");
 }
 
 function envTagTone(tag?: string): TagTone {
@@ -394,28 +382,29 @@ function envTagTone(tag?: string): TagTone {
 }
 
 export function describeHostEnvTooltip(tag?: string, requireConfirm?: boolean): string | undefined {
-  if (tag === "prod") return "生产环境主机 · 执行写操作前强制二次确认";
+  if (tag === "prod") return i18nT("ssh.tooltip.envProd");
   if (tag === "staging") {
-    return requireConfirm ? "预发测试主机 · 已开启写操作二次确认" : "预发测试主机 · 用于上线前联调与验证";
+    return requireConfirm ? i18nT("ssh.tooltip.envStagingConfirm") : i18nT("ssh.tooltip.envStaging");
   }
   if (tag === "dev") {
-    return requireConfirm ? "开发环境主机 · 已开启写操作二次确认" : "开发环境主机 · 日常调试免二次确认";
+    return requireConfirm ? i18nT("ssh.tooltip.envDevConfirm") : i18nT("ssh.tooltip.envDev");
   }
-  return requireConfirm ? "已开启写操作二次确认" : undefined;
+  return requireConfirm ? i18nT("ssh.tooltip.requireConfirm") : undefined;
 }
 
 export function describeHostAuthTooltip(h: SSHHostView): string {
   if (h.auth_mode === "password") {
-    return h.has_secret
-      ? "密码登录 · 凭据托管于系统钥匙串，建议升级为 ed25519 密钥认证"
-      : "密码登录 · 尚未保存登录密码";
+    return h.has_secret ? i18nT("ssh.tooltip.authPwdSaved") : i18nT("ssh.tooltip.authPwdUnsaved");
   }
   if (h.auth_mode === "agent") {
-    return "密钥认证 · 通过本机 ssh-agent 转发完成握手";
+    return i18nT("ssh.tooltip.authAgent");
   }
   return h.key_path
-    ? `密钥认证 · 私钥 ${h.key_path}${h.has_secret ? "（口令已存系统钥匙串）" : ""}`
-    : "密钥认证 · 使用默认 SSH 私钥";
+    ? i18nT("ssh.tooltip.authKeyPath", {
+        path: h.key_path,
+        secretSuffix: h.has_secret ? i18nT("ssh.tooltip.keySecretSaved") : "",
+      })
+    : i18nT("ssh.tooltip.authDefaultKey");
 }
 
 export function describeHostProbeTooltip(
@@ -424,13 +413,18 @@ export function describeHostProbeTooltip(
   testRes?: SSHTestResult,
 ): string {
   const addr = `${h.user || "root"}@${h.host}:${h.port || 22}`;
-  const authShort = h.auth_mode === "password" ? "密码登录" : h.auth_mode === "agent" ? "ssh-agent" : "密钥认证";
+  const authShort =
+    h.auth_mode === "password"
+      ? i18nT("ssh.tooltip.authShortPwd")
+      : h.auth_mode === "agent"
+        ? "ssh-agent"
+        : i18nT("ssh.tooltip.authShortKey");
   if (probe?.reachable) {
     const metrics = [
       probe.os,
       `CPU ${Math.round(probe.cpu_pct)}%`,
-      `内存 ${Math.round(probe.mem_pct)}%`,
-      `磁盘 ${Math.round(probe.disk_pct)}%`,
+      i18nT("ssh.tooltip.probeMem", { pct: Math.round(probe.mem_pct) }),
+      i18nT("ssh.tooltip.probeDisk", { pct: Math.round(probe.disk_pct) }),
       probe.latency_ms ? `${probe.latency_ms} ms` : "",
     ].filter(Boolean);
     return `${addr} (${authShort}) · ${metrics.join(" · ")}${probe.alert ? ` · ${probe.alert}` : ""}`;
@@ -440,10 +434,10 @@ export function describeHostProbeTooltip(
   }
   if (testRes) {
     return `${addr} (${authShort}) · ${
-      testRes.reachable ? `连通 ${testRes.latency_ms} ms` : testRes.detail || failureLabel(testRes.failure)
+      testRes.reachable ? i18nT("ssh.tooltip.testOk", { ms: testRes.latency_ms }) : testRes.detail || failureLabel(testRes.failure)
     }`;
   }
-  return `${addr} · ${authShort}${h.proxy_jump ? ` · 跳板 ${h.proxy_jump}` : ""}`;
+  return `${addr} · ${authShort}${h.proxy_jump ? ` · ${i18nT("ssh.tooltip.jump", { jump: h.proxy_jump })}` : ""}`;
 }
 
 function normalizeHostEntry(raw: SSHHostEntry): SSHHostEntry {
@@ -481,9 +475,11 @@ function candidateKey(cand: SSHConfigCandidate): string {
 
 function useProjectOptions(extraProjectId?: string) {
   const store = useBerthStore();
+  const { t, locale } = useI18n();
   return useMemo(() => {
+    void locale;
     const seen = new Set<string>();
-    const opts: { value: string; label: string }[] = [{ value: "", label: "不绑定项目" }];
+    const opts: { value: string; label: string }[] = [{ value: "", label: t("ssh.form.projectNone") }];
     for (const p of store.fleet?.projects ?? []) {
       seen.add(p.id);
       opts.push({ value: p.id, label: p.name && p.name !== p.id ? `${p.name} (${p.id})` : p.id });
@@ -492,7 +488,7 @@ function useProjectOptions(extraProjectId?: string) {
       opts.push({ value: extraProjectId, label: extraProjectId });
     }
     return opts;
-  }, [store.fleet, extraProjectId]);
+  }, [store.fleet, extraProjectId, t, locale]);
 }
 
 function HostFormFields({
@@ -536,6 +532,7 @@ function HostFormFields({
   onSave: () => void;
   onSaveAndTest: () => void;
 }) {
+  const { t } = useI18n();
   const saveBusy = busyKey === (isEdit ? `saveEdit:${draft.id}` : "saveCreate");
   const saveTestBusy = busyKey === (isEdit ? `saveTestEdit:${draft.id}` : "saveTestCreate");
   const keyPickBusy = busyKey === (isEdit ? `pickKey:${draft.id}` : "pickKey:create");
@@ -545,31 +542,31 @@ function HostFormFields({
     <div className="workspace-stack">
       <div className="host-form-grid">
         <label className="host-form-field">
-          <span className="host-form-label">名称</span>
+          <span className="host-form-label">{t("ssh.form.nameLabel")}</span>
           <TextField
             type="text"
-            aria-label="主机显示名称"
-            placeholder="如 prod-web"
+            aria-label={t("ssh.form.nameAria")}
+            placeholder={t("ssh.form.namePlaceholder")}
             value={draft.name}
             onChange={(e) => onDraftChange({ ...draft, name: e.target.value })}
           />
         </label>
         <label className="host-form-field">
-          <span className="host-form-label">主机地址</span>
+          <span className="host-form-label">{t("ssh.form.hostLabel")}</span>
           <TextField
             type="text"
-            aria-label="主机地址"
-            placeholder="IP 或域名（如 10.0.3.11）"
+            aria-label={t("ssh.form.hostLabel")}
+            placeholder={t("ssh.form.hostPlaceholder")}
             value={draft.host}
             onChange={(e) => onDraftChange({ ...draft, host: e.target.value })}
           />
         </label>
         <label className="host-form-field">
-          <span className="host-form-label">SSH 端口</span>
+          <span className="host-form-label">{t("ssh.form.portLabel")}</span>
           <TextField
             type="number"
             className="tabular-nums"
-            aria-label="SSH 端口"
+            aria-label={t("ssh.form.portLabel")}
             placeholder="22"
             min={1}
             max={65535}
@@ -581,10 +578,10 @@ function HostFormFields({
           />
         </label>
         <label className="host-form-field">
-          <span className="host-form-label">登录用户名</span>
+          <span className="host-form-label">{t("ssh.form.userLabel")}</span>
           <TextField
             type="text"
-            aria-label="登录用户名"
+            aria-label={t("ssh.form.userLabel")}
             placeholder="root"
             value={draft.user}
             onChange={(e) => onDraftChange({ ...draft, user: e.target.value })}
@@ -592,30 +589,30 @@ function HostFormFields({
         </label>
 
         <div className="host-form-field">
-          <span className="host-form-label">环境分级</span>
+          <span className="host-form-label">{t("ssh.form.envLabel")}</span>
           <SegmentedPicker
             size="sm"
-            ariaLabel="主机环境分级"
+            ariaLabel={t("ssh.form.envAria")}
             value={(draft.env_tag as "dev" | "staging" | "prod") || "dev"}
             onChange={(env_tag) => onDraftChange({ ...draft, env_tag, require_confirm: env_tag === "prod" })}
             options={[
-              { value: "dev", label: "开发" },
-              { value: "staging", label: "测试" },
-              { value: "prod", label: "生产" },
+              { value: "dev", label: t("ssh.env.dev") },
+              { value: "staging", label: t("ssh.env.staging") },
+              { value: "prod", label: t("ssh.env.prod") },
             ]}
           />
         </div>
         <div className="host-form-field">
-          <span className="host-form-label">认证模式</span>
+          <span className="host-form-label">{t("ssh.form.authLabel")}</span>
           <SegmentedPicker
             size="sm"
-            ariaLabel="认证模式"
+            ariaLabel={t("ssh.form.authLabel")}
             value={draft.auth_mode}
             onChange={(auth_mode) => onDraftChange({ ...draft, auth_mode })}
             options={[
-              { value: "key", label: "私钥文件" },
+              { value: "key", label: t("ssh.form.keyFileLabel") },
               { value: "agent", label: "ssh-agent" },
-              { value: "password", label: "钥匙串密码" },
+              { value: "password", label: t("ssh.form.keyChainPwdLabel") },
             ]}
           />
         </div>
@@ -623,20 +620,20 @@ function HostFormFields({
         {draft.auth_mode === "key" ? (
           <>
             <div className="host-form-field host-form-span">
-              <span className="host-form-label">私钥文件</span>
+              <span className="host-form-label">{t("ssh.form.keyFileLabel")}</span>
               <div className="host-form-inline">
                 <TextField
                   type="text"
-                  aria-label="私钥文件路径"
-                  placeholder="如 ~/.ssh/id_ed25519"
+                  aria-label={t("ssh.form.keyPathAria")}
+                  placeholder={t("ssh.form.keyPathPlaceholder")}
                   value={draft.key_path ?? ""}
                   onChange={(e) => onDraftChange({ ...draft, key_path: e.target.value })}
                 />
                 <ActionButton size="sm" variant="ghost" busy={keyPickBusy} onClick={onPickKey}>
-                  选文件导入
+                  {t("ssh.form.pickKeyBtn")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" expanded={pasteKeyOpen} onClick={onTogglePasteKey}>
-                  {pasteKeyOpen ? "收起粘贴区" : "粘贴私钥"}
+                  {pasteKeyOpen ? t("ssh.form.collapsePasteKey") : t("ssh.form.pasteKeyBtn")}
                 </ActionButton>
               </div>
             </div>
@@ -645,11 +642,11 @@ function HostFormFields({
                 <div className="panel-inset host-form-paste">
                   <div className="host-form-grid">
                     <label className="host-form-field">
-                      <span className="host-form-label">密钥文件名</span>
+                      <span className="host-form-label">{t("ssh.form.keyFileNameLabel")}</span>
                       <TextField
                         type="text"
-                        aria-label="托管密钥文件名"
-                        placeholder="如 prod_ed25519.pem"
+                        aria-label={t("ssh.form.keyFileNameAria")}
+                        placeholder={t("ssh.form.keyFileNamePlaceholder")}
                         value={pasteKeyName}
                         onChange={(e) => onPasteKeyNameChange(e.target.value)}
                       />
@@ -662,15 +659,15 @@ function HostFormFields({
                         disabled={!pasteKeyContent.trim()}
                         onClick={onImportPasteKey}
                       >
-                        导入托管密钥
+                        {t("ssh.form.importPasteKeyBtn")}
                       </ActionButton>
                     </div>
                     <label className="host-form-field host-form-span">
-                      <span className="host-form-label">私钥内容</span>
+                      <span className="host-form-label">{t("ssh.form.keyContentLabel")}</span>
                       <TextAreaField
                         className="project-config-editor"
-                        aria-label="私钥内容"
-                        placeholder="粘贴 -----BEGIN OPENSSH PRIVATE KEY----- 完整内容…"
+                        aria-label={t("ssh.form.keyContentLabel")}
+                        placeholder={t("ssh.form.keyContentPlaceholder")}
                         value={pasteKeyContent}
                         onChange={(e) => onPasteKeyContentChange(e.target.value)}
                         spellCheck={false}
@@ -686,34 +683,36 @@ function HostFormFields({
         <div className="host-form-field host-form-span">
           {draft.auth_mode === "password" || draft.auth_mode === "key" ? (
             <label className="host-form-field">
-              <span className="host-form-label">{draft.auth_mode === "password" ? "登录密码" : "私钥口令"}</span>
+              <span className="host-form-label">
+                {draft.auth_mode === "password" ? t("ssh.form.loginPwdLabel") : t("ssh.form.keyPassLabel")}
+              </span>
               <TextField
                 type="password"
-                aria-label={draft.auth_mode === "password" ? "登录密码" : "私钥口令"}
+                aria-label={draft.auth_mode === "password" ? t("ssh.form.loginPwdLabel") : t("ssh.form.keyPassLabel")}
                 placeholder={
                   draft.auth_mode === "password"
                     ? isEdit && hasExistingSecret
-                      ? "已存密码，留空则保留原密码"
-                      : "登录密码（存入系统钥匙串）"
+                      ? t("ssh.form.pwdKeepPlaceholder")
+                      : t("ssh.form.pwdNewPlaceholder")
                     : isEdit && hasExistingSecret
-                      ? "已存私钥口令，留空则保留原口令"
-                      : "可选：加密私钥口令"
+                      ? t("ssh.form.passKeepPlaceholder")
+                      : t("ssh.form.passNewPlaceholder")
                 }
                 value={secretInput}
                 onChange={(e) => onSecretInputChange(e.target.value)}
               />
             </label>
           ) : (
-            <span className="collection-note">使用本机 ssh-agent 凭证握手</span>
+            <span className="collection-note">{t("ssh.form.agentHint")}</span>
           )}
         </div>
 
         <label className="host-form-field host-form-span">
-          <span className="host-form-label">运维备注</span>
+          <span className="host-form-label">{t("ssh.form.noteLabel")}</span>
           <TextAreaField
-            aria-label="主机备注"
+            aria-label={t("ssh.form.noteAria")}
             rows={2}
-            placeholder="部署目录、固定端口或禁区约定"
+            placeholder={t("ssh.form.notePlaceholder")}
             value={draft.note ?? ""}
             onChange={(e) => onDraftChange({ ...draft, note: e.target.value })}
           />
@@ -721,47 +720,47 @@ function HostFormFields({
       </div>
 
       <Disclosure
-        title="分组、跳板与到期续费"
+        title={t("ssh.form.extraSectionTitle")}
         meta={
           [
             draft.group,
-            draft.starred ? "星标" : "",
-            draft.proxy_jump ? `跳板 ${draft.proxy_jump}` : "",
+            draft.starred ? t("ssh.form.starredMeta") : "",
+            draft.proxy_jump ? t("ssh.tooltip.jump", { jump: draft.proxy_jump }) : "",
             draft.provider,
             draft.expires_at,
           ]
             .filter(Boolean)
-            .join(" · ") || "可选"
+            .join(" · ") || t("ssh.form.optionalMeta")
         }
       >
         <div className="host-form-grid">
           <label className="host-form-field">
-            <span className="host-form-label">分组标签</span>
+            <span className="host-form-label">{t("ssh.form.groupLabel")}</span>
             <TextField
               type="text"
-              aria-label="主机分组"
-              placeholder="如 腾讯云广州 / 海外节点"
+              aria-label={t("ssh.form.groupAria")}
+              placeholder={t("ssh.form.groupPlaceholder")}
               value={draft.group ?? ""}
               onChange={(e) => onDraftChange({ ...draft, group: e.target.value })}
             />
           </label>
 
           <div className="host-form-field">
-            <span className="host-form-label">星标置顶</span>
+            <span className="host-form-label">{t("ssh.form.starLabel")}</span>
             <div className="toolbar-row" style={{ minHeight: "var(--ctrl-md)" }}>
               <Checkbox
                 checked={Boolean(draft.starred)}
                 onChange={(starred) => onDraftChange({ ...draft, starred })}
-                label="星标置顶该主机"
+                label={t("ssh.form.starCheckbox")}
               />
-              <span className="collection-note">列表中优先置顶</span>
+              <span className="collection-note">{t("ssh.form.starHint")}</span>
             </div>
           </div>
 
           <div className="host-form-field">
-            <span className="host-form-label">关联本地项目</span>
+            <span className="host-form-label">{t("ssh.form.projectLabel")}</span>
             <Select
-              label="关联本地项目"
+              label={t("ssh.form.projectLabel")}
               value={draft.project_id ?? ""}
               onChange={(val) => onDraftChange({ ...draft, project_id: val })}
               options={projectOptions}
@@ -769,33 +768,33 @@ function HostFormFields({
           </div>
 
           <label className="host-form-field">
-            <span className="host-form-label">跳板机 (ProxyJump)</span>
+            <span className="host-form-label">{t("ssh.form.jumpLabel")}</span>
             <TextField
               type="text"
-              aria-label="跳板机"
-              placeholder="bastion 或 user@jump:22"
+              aria-label={t("ssh.form.jumpAria")}
+              placeholder={t("ssh.form.jumpPlaceholder")}
               value={draft.proxy_jump ?? ""}
               onChange={(e) => onDraftChange({ ...draft, proxy_jump: e.target.value })}
             />
           </label>
 
           <label className="host-form-field">
-            <span className="host-form-label">云厂商 / 机房</span>
+            <span className="host-form-label">{t("ssh.form.providerLabel")}</span>
             <TextField
               type="text"
-              aria-label="云厂商或机房"
-              placeholder="如 Bandwagon / RackNerd / 腾讯云"
+              aria-label={t("ssh.form.providerAria")}
+              placeholder={t("ssh.form.providerPlaceholder")}
               value={draft.provider ?? ""}
               onChange={(e) => onDraftChange({ ...draft, provider: e.target.value })}
             />
           </label>
 
           <label className="host-form-field">
-            <span className="host-form-label">到期日期</span>
+            <span className="host-form-label">{t("ssh.form.expiresLabel")}</span>
             <TextField
               type="text"
               className="tabular-nums"
-              aria-label="VPS 到期日期"
+              aria-label={t("ssh.form.expiresAria")}
               placeholder="YYYY-MM-DD"
               value={draft.expires_at ?? ""}
               onChange={(e) => onDraftChange({ ...draft, expires_at: e.target.value })}
@@ -803,27 +802,27 @@ function HostFormFields({
           </label>
 
           <div className="host-form-field">
-            <span className="host-form-label">计费周期</span>
+            <span className="host-form-label">{t("ssh.form.billingLabel")}</span>
             <Select
-              label="VPS 计费周期"
+              label={t("ssh.form.billingAria")}
               value={draft.billing_cycle ?? ""}
               onChange={(billing_cycle) => onDraftChange({ ...draft, billing_cycle })}
               options={[
-                { value: "", label: "未设置" },
-                { value: "monthly", label: "月付" },
-                { value: "quarterly", label: "季付" },
-                { value: "yearly", label: "年付" },
-                { value: "3y", label: "三年付" },
-                { value: "lifetime", label: "买断 / 长期" },
+                { value: "", label: t("ssh.form.billingUnset") },
+                { value: "monthly", label: t("ssh.billing.monthly") },
+                { value: "quarterly", label: t("ssh.billing.quarterly") },
+                { value: "yearly", label: t("ssh.billing.yearly") },
+                { value: "3y", label: t("ssh.billing.3y") },
+                { value: "lifetime", label: t("ssh.billing.lifetime") },
               ]}
             />
           </div>
 
           <label className="host-form-field">
-            <span className="host-form-label">续费直达链接</span>
+            <span className="host-form-label">{t("ssh.form.renewUrlLabel")}</span>
             <TextField
               type="url"
-              aria-label="VPS 续费链接"
+              aria-label={t("ssh.form.renewUrlAria")}
               placeholder="https://billing.example.com"
               value={draft.renew_url ?? ""}
               onChange={(e) => onDraftChange({ ...draft, renew_url: e.target.value })}
@@ -831,10 +830,10 @@ function HostFormFields({
           </label>
 
           <label className="host-form-field host-form-span">
-            <span className="host-form-label">已有面板链接</span>
+            <span className="host-form-label">{t("ssh.form.panelUrlLabel")}</span>
             <TextField
               type="url"
-              aria-label="已有面板链接"
+              aria-label={t("ssh.form.panelUrlLabel")}
               placeholder="https://panel.example.com"
               value={draft.panel_url ?? ""}
               onChange={(e) => onDraftChange({ ...draft, panel_url: e.target.value })}
@@ -845,7 +844,7 @@ function HostFormFields({
 
       <div className="host-form-footer">
         <ActionButton size="sm" variant="ghost" onClick={onCancel}>
-          取消
+          {t("ssh.common.cancel")}
         </ActionButton>
         <ActionButton
           size="sm"
@@ -854,7 +853,7 @@ function HostFormFields({
           disabled={!draft.host.trim() || saveBusy}
           onClick={onSaveAndTest}
         >
-          保存并测连
+          {t("ssh.form.saveTestBtn")}
         </ActionButton>
         <ActionButton
           size="sm"
@@ -863,7 +862,7 @@ function HostFormFields({
           disabled={!draft.host.trim() || saveTestBusy}
           onClick={onSave}
         >
-          {isEdit ? "保存" : "保存主机"}
+          {isEdit ? t("ssh.common.save") : t("ssh.form.saveHostBtn")}
         </ActionButton>
       </div>
     </div>
@@ -871,7 +870,7 @@ function HostFormFields({
 }
 
 /**
- * 右侧面板：新建 SSH 主机表单（支持粘贴 ssh 命令快速解析、私钥导入与保存测连）。
+ * Right panel: create SSH host form (supports pasting ssh command, importing key, and save & test).
  */
 export function HostCreatePane({
   onSaved,
@@ -880,6 +879,7 @@ export function HostCreatePane({
   onSaved?: (hostId: string) => void;
   onCancel?: () => void;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const [smartInput, setSmartInput] = useState("");
   const [smartParseNote, setSmartParseNote] = useState<string | null>(null);
@@ -902,7 +902,7 @@ export function HostCreatePane({
     const parsed = parseSSHCommandInput(raw);
     if (!parsed) {
       if (explicitClick && raw.trim()) {
-        setSmartParseNote("未能识别主机地址，请检查格式（如 ssh -p 2222 root@host）");
+        setSmartParseNote(t("ssh.create.parseError"));
       } else {
         setSmartParseNote(null);
       }
@@ -919,7 +919,13 @@ export function HostCreatePane({
       name: cur.name.trim() && !explicitClick ? cur.name : parsed.name,
     }));
     setSmartParseNote(
-      `已填入 ${parsed.user || "root"}@${parsed.host}:${parsed.port}${parsed.proxy_jump ? ` · 跳板 ${parsed.proxy_jump}` : ""}${parsed.key_path ? ` · 密钥 ${parsed.key_path}` : ""}`,
+      t("ssh.create.parsedPrefix", {
+        user: parsed.user || "root",
+        host: parsed.host,
+        port: parsed.port,
+        jump: parsed.proxy_jump ? ` · ${t("ssh.tooltip.jump", { jump: parsed.proxy_jump })}` : "",
+        key: parsed.key_path ? t("ssh.create.parsedKey", { path: parsed.key_path }) : "",
+      }),
     );
   };
 
@@ -943,14 +949,26 @@ export function HostCreatePane({
       if (testAfter) {
         const res = await berthApi.testSSHHost(saved.id);
         if (res.reachable) {
-          store.showToast(`${saved.name} 连通正常 · ${res.latency_ms} ms${res.banner ? ` · ${res.banner}` : ""}`);
+          store.showToast(
+            t("ssh.create.testOkToast", {
+              name: saved.name,
+              ms: res.latency_ms,
+              banner: res.banner ? ` · ${res.banner}` : "",
+            }),
+          );
         } else if (isHostKeyFailure(res)) {
-          store.showToast(`已保存 ${saved.name}，请在主机概览中核验主机密钥指纹`, "info");
+          store.showToast(t("ssh.create.savedVerifyKeyToast", { name: saved.name }), "info");
         } else {
-          store.showToast(`${saved.name} 已保存，测连失败：${res.detail || failureLabel(res.failure)}`, "info");
+          store.showToast(
+            t("ssh.create.savedTestFailToast", {
+              name: saved.name,
+              reason: res.detail || failureLabel(res.failure),
+            }),
+            "info",
+          );
         }
       } else {
-        store.showToast(`已添加主机 ${saved.name}`);
+        store.showToast(t("ssh.create.addedToast", { name: saved.name }));
       }
       onSaved?.(saved.id);
     } catch (err) {
@@ -963,15 +981,15 @@ export function HostCreatePane({
   return (
     <div className="workspace-stack">
       <FeedbackBanner error={error} onDismiss={() => setError(null)} />
-      <SurfacePanel title="添加远程主机" meta="支持直接粘贴 ssh 命令自动识别地址、端口、跳板与私钥">
+      <SurfacePanel title={t("ssh.create.panelTitle")} meta={t("ssh.create.panelMeta")}>
         <div className="workspace-stack">
           <div className="toolbar-row">
             <TextField
               type="text"
               className="tabular-nums"
               style={{ flex: 1 }}
-              aria-label="粘贴 ssh 连接串自动识别"
-              placeholder="粘贴 ssh -p 2222 root@host -i ~/.ssh/id_ed25519 或 user@host:port"
+              aria-label={t("ssh.create.smartInputAria")}
+              placeholder={t("ssh.create.smartInputPlaceholder")}
               value={smartInput}
               onChange={(e) => {
                 const next = e.target.value;
@@ -991,7 +1009,7 @@ export function HostCreatePane({
               disabled={!smartInput.trim()}
               onClick={() => applySmartInput(smartInput, true)}
             >
-              识别填入
+              {t("ssh.create.parseBtn")}
             </ActionButton>
           </div>
           {smartParseNote ? <div className="collection-note tabular-nums">{smartParseNote}</div> : null}
@@ -1025,8 +1043,8 @@ export function HostCreatePane({
                   }));
                   store.showToast(
                     res.encrypted
-                      ? `已导入加密私钥 ${res.file_name}，请填写口令`
-                      : `已导入托管私钥 ${res.file_name}`,
+                      ? t("ssh.create.importedEncryptedKey", { name: res.file_name })
+                      : t("ssh.create.importedKey", { name: res.file_name }),
                   );
                 })
                 .catch((e) => setError(classifyError(e as Error)))
@@ -1047,8 +1065,8 @@ export function HostCreatePane({
                   setPasteKeyOpen(false);
                   store.showToast(
                     res.encrypted
-                      ? `已导入加密私钥 ${res.file_name}，请填写口令`
-                      : `已导入托管私钥 ${res.file_name}`,
+                      ? t("ssh.create.importedEncryptedKey", { name: res.file_name })
+                      : t("ssh.create.importedKey", { name: res.file_name }),
                   );
                 })
                 .catch((e) => setError(classifyError(e as Error)))
@@ -1069,13 +1087,14 @@ export function HostCreatePane({
 }
 
 /**
- * 右侧面板：扫描并勾选导入 ~/.ssh/config 候选主机。
+ * Right panel: scan and import candidate hosts from ~/.ssh/config.
  */
 export function HostImportConfigPane({
   onImported,
 }: {
   onImported?: () => void;
 }) {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = store.sshHosts ?? [];
   const [candidates, setCandidates] = useState<SSHConfigCandidate[]>([]);
@@ -1141,7 +1160,7 @@ export function HostImportConfigPane({
       const entry = toHostEntry(cand);
       await berthApi.saveSSHHost(entry, "");
       await store.refreshSSH();
-      store.showToast(`已导入主机 ${entry.name}`);
+      store.showToast(t("ssh.import.importedOneToast", { name: entry.name }));
       onImported?.();
     } catch (err) {
       setError(classifyError(err as Error));
@@ -1159,7 +1178,7 @@ export function HostImportConfigPane({
         await berthApi.saveSSHHost(toHostEntry(cand), "");
       }
       await store.refreshSSH();
-      store.showToast(`已导入 ${selectedUnimported.length} 台主机`);
+      store.showToast(t("ssh.import.importedManyToast", { count: selectedUnimported.length }));
       onImported?.();
     } catch (err) {
       setError(classifyError(err as Error));
@@ -1172,13 +1191,13 @@ export function HostImportConfigPane({
     <div className="workspace-stack">
       <FeedbackBanner error={error} onDismiss={() => setError(null)} />
       <SurfacePanel
-        title="从 ~/.ssh/config 导入"
-        meta={candidates.length > 0 ? `发现 ${candidates.length} 条记录` : undefined}
+        title={t("ssh.import.panelTitle")}
+        meta={candidates.length > 0 ? t("ssh.import.foundMeta", { count: candidates.length }) : undefined}
         actions={
           <>
             <IconButton
               icon="refresh"
-              label="重新扫描 ~/.ssh/config"
+              label={t("ssh.import.rescanAria")}
               spinning={loading}
               onClick={() => void scanConfig()}
             />
@@ -1195,7 +1214,9 @@ export function HostImportConfigPane({
                     }
                   }}
                 >
-                  {selectedUnimported.length === unimportedCandidates.length ? "取消全选" : "全选"}
+                  {selectedUnimported.length === unimportedCandidates.length
+                    ? t("ssh.import.unselectAll")
+                    : t("ssh.import.selectAll")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -1204,7 +1225,7 @@ export function HostImportConfigPane({
                   disabled={selectedUnimported.length === 0}
                   onClick={() => void importSelected()}
                 >
-                  导入所选 ({selectedUnimported.length})
+                  {t("ssh.import.importSelected", { count: selectedUnimported.length })}
                 </ActionButton>
               </>
             ) : null}
@@ -1215,17 +1236,17 @@ export function HostImportConfigPane({
         {loading ? (
           <SkeletonRows rows={3} />
         ) : candidates.length === 0 ? (
-          <EmptyState summary="未在 ~/.ssh/config 中发现可导入的主机" actionLabel="重新扫描" onAction={() => void scanConfig()} />
+          <EmptyState summary={t("ssh.import.empty")} actionLabel={t("ssh.import.rescanBtn")} onAction={() => void scanConfig()} />
         ) : (
           <div className="table-scroll">
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>选择</th>
-                  <th>别名</th>
-                  <th>地址</th>
-                  <th>私钥 / 跳板</th>
-                  <th className="col-actions">状态 / 操作</th>
+                  <th>{t("ssh.import.colSelect")}</th>
+                  <th>{t("ssh.import.colAlias")}</th>
+                  <th>{t("ssh.import.colAddress")}</th>
+                  <th>{t("ssh.import.colKeyJump")}</th>
+                  <th className="col-actions">{t("ssh.import.colStateAction")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1238,7 +1259,7 @@ export function HostImportConfigPane({
                     <tr key={key}>
                       <td>
                         <Checkbox
-                          label={`选择 ${cand.alias}`}
+                          label={t("ssh.import.selectAliasAria", { alias: cand.alias })}
                           checked={!exists && selectedKeys.has(key)}
                           disabled={exists}
                           onChange={(checked) => {
@@ -1260,22 +1281,22 @@ export function HostImportConfigPane({
                       <td>
                         <div className="toolbar-row">
                           {cand.identity_file ? (
-                            <Tooltip label={`私钥路径：${cand.identity_file}`}>
+                            <Tooltip label={t("ssh.import.keyPathTooltip", { path: cand.identity_file })}>
                               <span className="slot-role-pill">{shortenMiddlePath(cand.identity_file, 26)}</span>
                             </Tooltip>
                           ) : (
-                            <span className="collection-note">ssh-agent / 默认</span>
+                            <span className="collection-note">{t("ssh.import.agentDefault")}</span>
                           )}
                           {cand.proxy_jump ? (
-                            <Tooltip label={`通过跳板机 ProxyJump ${cand.proxy_jump} 中转连接`}>
-                              <span className="slot-role-pill">跳板 {cand.proxy_jump}</span>
+                            <Tooltip label={t("ssh.import.jumpTooltip", { jump: cand.proxy_jump })}>
+                              <span className="slot-role-pill">{t("ssh.tooltip.jump", { jump: cand.proxy_jump })}</span>
                             </Tooltip>
                           ) : null}
                         </div>
                       </td>
                       <td className="col-actions">
                         {exists ? (
-                          <StatusBadge tone="neutral" label="已存在" />
+                          <StatusBadge tone="neutral" label={t("ssh.import.existsBadge")} />
                         ) : (
                           <ActionButton
                             size="sm"
@@ -1283,7 +1304,7 @@ export function HostImportConfigPane({
                             busy={busyKey === candKey}
                             onClick={() => void importCandidate(cand)}
                           >
-                            导入
+                            {t("ssh.import.importBtn")}
                           </ActionButton>
                         )}
                       </td>
@@ -1300,9 +1321,10 @@ export function HostImportConfigPane({
 }
 
 /**
- * 右侧面板：多机勾选与批量远端运维配方执行。
+ * Right panel: multi-host selection and batch remote ops recipe execution.
  */
 export function HostBatchRecipePane() {
+  const { t } = useI18n();
   const store = useBerthStore();
   const hosts = store.sshHosts ?? [];
   const recipes = store.remoteRecipes;
@@ -1357,8 +1379,8 @@ export function HostBatchRecipePane() {
       setPendingBatchProd(null);
       store.showToast(
         grantSessionMinutes > 0
-          ? `已授予 ${grantSessionMinutes} 分钟会话批准并向 ${hostIds.length} 台主机派发任务`
-          : `已向 ${hostIds.length} 台主机派发配方任务`,
+          ? t("ssh.batch.dispatchedApprovedToast", { minutes: grantSessionMinutes, count: hostIds.length })
+          : t("ssh.batch.dispatchedToast", { count: hostIds.length }),
       );
       await Promise.all([store.refreshActivityData(), store.refreshSSH()]);
     } catch (err) {
@@ -1375,20 +1397,20 @@ export function HostBatchRecipePane() {
       <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
 
       {hosts.length === 0 ? (
-        <EmptyState summary="尚未登记远程主机，请先添加主机后再执行批量配方" />
+        <EmptyState summary={t("ssh.batch.noHosts")} />
       ) : recipes.length === 0 || !selectedRecipe ? (
-        <EmptyState summary="尚未配置远端运维配方" />
+        <EmptyState summary={t("ssh.batch.noRecipes")} />
       ) : (
         <SurfacePanel
-          title={`批量执行运维配方 · 已选 ${selectedIds.size} 台`}
-          meta="勾选目标主机与运维配方后一次性派发到全部选中机器"
+          title={t("ssh.batch.panelTitle", { count: selectedIds.size })}
+          meta={t("ssh.batch.panelMeta")}
         >
           <div className="workspace-stack">
             <div className="host-form-grid">
               <div className="host-form-field">
-                <span className="host-form-label">运维配方</span>
+                <span className="host-form-label">{t("ssh.batch.recipeLabel")}</span>
                 <Select
-                  label="选择批量配方"
+                  label={t("ssh.batch.recipeSelectAria")}
                   value={selectedRecipe.id}
                   onChange={(nextId) => {
                     setRecipeId(nextId);
@@ -1400,10 +1422,10 @@ export function HostBatchRecipePane() {
               </div>
               {paramSpecs.map(([pName, pSpec]) => (
                 <div key={pName} className="host-form-field">
-                  <span className="host-form-label">参数：{pName}</span>
+                  <span className="host-form-label">{t("ssh.batch.paramLabel", { name: pName })}</span>
                   {pSpec.choices && pSpec.choices.length > 0 ? (
                     <Select
-                      label={`批量参数 ${pName}`}
+                      label={t("ssh.batch.paramAria", { name: pName })}
                       value={resolvedParams[pName] ?? ""}
                       onChange={(val) => setParamDrafts((cur) => ({ ...cur, [pName]: val }))}
                       options={pSpec.choices.map((c) => ({ value: c, label: c }))}
@@ -1411,7 +1433,7 @@ export function HostBatchRecipePane() {
                   ) : (
                     <TextField
                       type="text"
-                      aria-label={`批量参数 ${pName}`}
+                      aria-label={t("ssh.batch.paramAria", { name: pName })}
                       placeholder={`${pName}${pSpec.default ? ` (${pSpec.default})` : ""}`}
                       value={resolvedParams[pName] ?? ""}
                       onChange={(e) => {
@@ -1427,17 +1449,22 @@ export function HostBatchRecipePane() {
             {selectedRecipe.summary ? <div className="collection-note">{selectedRecipe.summary}</div> : null}
 
             <div className="toolbar-row">
-              <SearchField value={query} onChange={setQuery} label="筛选批量目标主机" placeholder="过滤主机名称、IP 或分组…" />
+              <SearchField
+                value={query}
+                onChange={setQuery}
+                label={t("ssh.batch.searchAria")}
+                placeholder={t("ssh.batch.searchPlaceholder")}
+              />
               <span className="toolbar-spacer" />
               <ActionButton
                 size="sm"
                 variant="ghost"
                 onClick={() => setSelectedIds(new Set(filteredHosts.map((h) => h.id)))}
               >
-                全选 ({filteredHosts.length})
+                {t("ssh.batch.selectAll", { count: filteredHosts.length })}
               </ActionButton>
               <ActionButton size="sm" variant="ghost" onClick={() => setSelectedIds(new Set())}>
-                清空
+                {t("ssh.batch.clear")}
               </ActionButton>
             </div>
 
@@ -1488,7 +1515,7 @@ export function HostBatchRecipePane() {
                   void dispatchBatch(hostIds, selectedRecipe, resolvedParams, 0);
                 }}
               >
-                派发批量任务 ({selectedIds.size})
+                {t("ssh.batch.dispatchBtn", { count: selectedIds.size })}
               </ActionButton>
             </div>
           </div>
@@ -1498,14 +1525,17 @@ export function HostBatchRecipePane() {
       <ConfirmDialog
         open={Boolean(pendingBatchProd)}
         danger
-        title="批量派发到生产主机"
+        title={t("ssh.batch.prodDialogTitle")}
         items={pendingBatchProd?.prodNames ?? []}
         consequence={
           pendingBatchProd
-            ? `所选主机包含 ${pendingBatchProd.prodNames.length} 台生产主机，将执行「${pendingBatchProd.recipe.title}」。`
+            ? t("ssh.batch.prodDialogConsequence", {
+                count: pendingBatchProd.prodNames.length,
+                title: pendingBatchProd.recipe.title,
+              })
             : null
         }
-        confirmLabel="仅本次确认并派发"
+        confirmLabel={t("ssh.batch.prodConfirmOnce")}
         busy={busyKey === "batchDispatch"}
         error={batchError}
         secondary={
@@ -1517,7 +1547,7 @@ export function HostBatchRecipePane() {
               }
             }}
           >
-            本会话批准 30 分钟并派发
+            {t("ssh.batch.prodApprove30")}
           </ActionButton>
         }
         onConfirm={() => {
@@ -1559,6 +1589,7 @@ function StandaloneHostDetail({
   onTabChange?: (tab: string) => void;
 }) {
   const store = useBerthStore();
+  const { t } = useI18n();
   const hosts = store.sshHosts ?? [];
   const probes: Record<string, SSHHostProbe> = store.sshProbes;
   const pool = store.sshPoolStats;
@@ -1765,7 +1796,11 @@ function StandaloneHostDetail({
     return (
       <div className="workspace-stack">
         <FeedbackBanner error={localError} onDismiss={() => setLocalError(null)} />
-        {store.sshHosts === null ? <SkeletonRows rows={4} /> : <EmptyState summary={`未找到主机 ${hostId}`} />}
+        {store.sshHosts === null ? (
+          <SkeletonRows rows={4} />
+        ) : (
+          <EmptyState summary={t("ssh.detail.notFound", { id: hostId })} />
+        )}
       </div>
     );
   }
@@ -1774,18 +1809,18 @@ function StandaloneHostDetail({
   const capabilityList = probe?.capabilities ?? [];
   const caps = new Set(capabilityList);
   const dynamicTabs: { value: HostInnerTab; label: string }[] = [
-    { value: "overview", label: "概况" },
-    { value: "docker", label: "容器与编排" },
-    { value: "sites", label: "站点与反代" },
-    { value: "services", label: "服务" },
-    { value: "processes", label: "进程" },
-    { value: "firewall", label: "防火墙与端口" },
-    { value: "cron", label: "计划任务" },
-    { value: "files", label: "文件与配置" },
-    { value: "terminal", label: "命令与终端" },
-    { value: "recipes", label: "运维配方" },
+    { value: "overview", label: t("ssh.detail.tabOverview") },
+    { value: "docker", label: t("ssh.detail.tabDocker") },
+    { value: "sites", label: t("ssh.detail.tabSites") },
+    { value: "services", label: t("ssh.detail.tabServices") },
+    { value: "processes", label: t("ssh.detail.tabProcesses") },
+    { value: "firewall", label: t("ssh.detail.tabFirewall") },
+    { value: "cron", label: t("ssh.detail.tabCron") },
+    { value: "files", label: t("ssh.detail.tabFiles") },
+    { value: "terminal", label: t("ssh.detail.tabTerminal") },
+    { value: "recipes", label: t("ssh.detail.tabRecipes") },
   ];
-  const resolvedTab: HostInnerTab = dynamicTabs.some((t) => t.value === curTab) ? curTab : "overview";
+  const resolvedTab: HostInnerTab = dynamicTabs.some((tabItem) => tabItem.value === curTab) ? curTab : "overview";
   const expiryInfo = describeHostExpiry(h);
   const isHostProbing = probing || busyKey === `probe:${h.id}` || busyKey === `test:${h.id}`;
   const liveState = describeHostLiveState(h, probe, testResult, isHostProbing);
@@ -1800,13 +1835,16 @@ function StandaloneHostDetail({
   const credentialHint =
     h.auth_mode === "password"
       ? h.has_secret
-        ? "钥匙串密码已托管"
-        : "尚未保存登录密码"
+        ? t("ssh.detail.credPwdSaved")
+        : t("ssh.detail.credPwdUnsaved")
       : h.auth_mode === "key"
         ? h.key_path
-          ? `密钥 ${shortenMiddlePath(h.key_path, 32)}${h.has_secret ? " · 口令已托管" : ""}`
-          : "默认 SSH 密钥"
-        : "本机 ssh-agent 认证";
+          ? t("ssh.detail.credKeyPath", {
+              path: shortenMiddlePath(h.key_path, 32),
+              secret: h.has_secret ? t("ssh.detail.credKeySecret") : "",
+            })
+          : t("ssh.detail.credDefaultKey")
+        : t("ssh.detail.credAgent");
 
   const hostKeyResult: (SSHTestResult & { host_key: NonNullable<SSHTestResult["host_key"]> }) | null =
     isHostKeyFailure(testResult)
@@ -1847,19 +1885,37 @@ function StandaloneHostDetail({
       const res = await berthApi.testSSHHost(h.id);
       setTestResult(res);
       if (res.reachable) {
-        store.showToast(`${h.name} 连通正常 · ${res.latency_ms} ms${res.banner ? ` · ${res.banner}` : ""}`);
+        store.showToast(
+          t("ssh.create.testOkToast", {
+            name: h.name,
+            ms: res.latency_ms,
+            banner: res.banner ? ` · ${res.banner}` : "",
+          }),
+        );
       } else if (!isHostKeyFailure(res)) {
         if (res.failure === "auth") {
           setLocalError({
             kind: "blocked",
-            message: `${h.name} 认证失败：主机密钥已通过校验，请检查密码、私钥或口令。${res.detail ? `（${res.detail}）` : ""}`,
+            message: t("ssh.detail.errAuth", {
+              name: h.name,
+              detail: res.detail ? ` (${res.detail})` : "",
+            }),
           });
         } else if (res.failure === "config") {
-          setLocalError({ kind: "business", message: `${h.name} 配置有误：${res.detail || "请检查主机配置"}` });
+          setLocalError({
+            kind: "business",
+            message: t("ssh.detail.errConfig", {
+              name: h.name,
+              detail: res.detail || t("ssh.detail.errConfigFallback"),
+            }),
+          });
         } else {
           setLocalError({
             kind: "network",
-            message: `${h.name} 网络不可达：${res.detail || "无法连接到目标主机"}`,
+            message: t("ssh.detail.errNetwork", {
+              name: h.name,
+              detail: res.detail || t("ssh.detail.errNetworkFallback"),
+            }),
           });
         }
       }
@@ -1877,7 +1933,7 @@ function StandaloneHostDetail({
     setLocalError(null);
     try {
       await berthApi.trustSSHHostKey(h.id, hk.plan_id, hk.plan_digest);
-      store.showToast(`已信任 ${h.name} 的新主机指纹`);
+      store.showToast(t("ssh.detail.trustedKeyToast", { name: h.name }));
       await testOne();
       await probeOne();
     } catch (err) {
@@ -1900,7 +1956,7 @@ function StandaloneHostDetail({
       if (testAfter) {
         await testOne();
       } else {
-        store.showToast(`已保存 ${saved.name}`);
+        store.showToast(t("ssh.detail.savedHostToast", { name: saved.name }));
       }
     } catch (err) {
       setEditError(classifyError(err as Error));
@@ -1909,9 +1965,9 @@ function StandaloneHostDetail({
     }
   };
 
-  const switchTab = (t: HostInnerTab) => {
-    setCurTab(t);
-    onTabChange?.(t);
+  const switchTab = (tab: HostInnerTab) => {
+    setCurTab(tab);
+    onTabChange?.(tab);
   };
 
   const openRemoteFile = async (remotePath: string) => {
@@ -1934,7 +1990,9 @@ function StandaloneHostDetail({
       const res = await berthApi.writeSSHRemoteFile(h.id, remotePath, content, true, true);
       setEditingRemoteFile((cur) => (cur ? { ...cur, content, draft: content } : undefined));
       store.showToast(
-        res.backup_path ? `已写入 ${res.remote_path}（备份 ${res.backup_path}）` : `已写入 ${res.remote_path}`,
+        res.backup_path
+          ? t("ssh.detail.wroteFileBackupToast", { path: res.remote_path, backup: res.backup_path })
+          : t("ssh.detail.wroteFileToast", { path: res.remote_path }),
       );
       const curDir = remoteDir?.path || parentPosixPath(remotePath);
       await loadRemoteDir(h.id, curDir);
@@ -1949,8 +2007,8 @@ function StandaloneHostDetail({
     if (isProdHost && !isSessionApproved) {
       setPendingProdExec({
         mode: "write_file",
-        title: `修改远端文件 ${remotePath}`,
-        command: `SFTP write ${remotePath} (自动备份 .berth-bak)`,
+        title: t("ssh.detail.writeFileTitle", { path: remotePath }),
+        command: t("ssh.detail.writeFileCmd", { path: remotePath }),
         remotePath,
         content,
       });
@@ -1965,7 +2023,7 @@ function StandaloneHostDetail({
     try {
       const run = await berthApi.runRemoteRecipe(h.id, recipeId, command, params, true);
       setLastRun(run);
-      store.showToast(`已启动远程任务：${run.title}`);
+      store.showToast(t("ssh.detail.startedTaskToast", { title: run.title }));
       await Promise.all([store.refreshActivityData(), store.refreshSSH()]);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -1988,7 +2046,7 @@ function StandaloneHostDetail({
     try {
       const run = await berthApi.rollbackRemoteRecipe(h.id, recipeId, params, true);
       setLastRun(run);
-      store.showToast(`已启动配方回滚：${run.title}`);
+      store.showToast(t("ssh.detail.startedRollbackToast", { title: run.title }));
       await Promise.all([store.refreshActivityData(), store.refreshSSH()]);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -1998,11 +2056,13 @@ function StandaloneHostDetail({
   };
 
   const triggerRollbackRecipe = async (rc: RemoteRecipeSpec, params: Record<string, string>) => {
-    const cmdDesc = rc.rollback_command || `恢复 .berth-bak 备份 (${(rc.backup_paths ?? []).join(", ")})`;
+    const cmdDesc =
+      rc.rollback_command ||
+      t("ssh.detail.rollbackCmdFallback", { paths: (rc.backup_paths ?? []).join(", ") });
     if (isProdHost && !isSessionApproved) {
       setPendingProdExec({
         mode: "recipe_rollback",
-        title: `回滚配方 · ${rc.title}`,
+        title: t("ssh.detail.rollbackRecipeTitle", { title: rc.title }),
         command: cmdDesc,
         recipeId: rc.id,
         params,
@@ -2029,7 +2089,7 @@ function StandaloneHostDetail({
     const trimmed = command.trim();
     if (!trimmed) return;
     if (isProdHost && !isSessionApproved) {
-      setPendingProdExec({ mode: "exec", title: "快速执行", command: trimmed });
+      setPendingProdExec({ mode: "exec", title: t("ssh.detail.quickExecTitle"), command: trimmed });
       return;
     }
     await executeQuickExec(trimmed);
@@ -2044,8 +2104,15 @@ function StandaloneHostDetail({
     setLocalError(null);
     try {
       const res = await berthApi.controlSSHHostUnit(h.id, kind, action, target, true);
-      setUnitLog({ title: `${kind === "systemd" ? "服务" : "容器"} ${action} · ${target}`, result: res });
-      store.showToast(`${target} ${action} 完成（退出码 ${res.exit_code}）`);
+      setUnitLog({
+        title: t("ssh.detail.unitActionTitle", {
+          kind: t(kind === "systemd" ? "ssh.detail.kindService" : "ssh.detail.kindContainer"),
+          action,
+          target,
+        }),
+        result: res,
+      });
+      store.showToast(t("ssh.detail.unitActionDoneToast", { target, action, code: res.exit_code }));
       await loadHostOps(h.id);
     } catch (err) {
       setLocalError(classifyError(err as Error));
@@ -2060,7 +2127,11 @@ function StandaloneHostDetail({
     target: string,
   ) => {
     const command = kind === "systemd" ? `systemctl ${action} ${target}` : `docker ${action} ${target}`;
-    const title = `${kind === "systemd" ? "服务" : "容器"} ${action} · ${target}`;
+    const title = t("ssh.detail.unitActionTitle", {
+      kind: t(kind === "systemd" ? "ssh.detail.kindService" : "ssh.detail.kindContainer"),
+      action,
+      target,
+    });
     if (isProdHost && !isSessionApproved) {
       setPendingProdExec({ mode: "unit", title, command, unitKind: kind, unitAction: action, target });
       return;
@@ -2075,7 +2146,10 @@ function StandaloneHostDetail({
     setLocalError(null);
     try {
       const res = await berthApi.execSSHHost(h.id, command, true);
-      setUnitLog({ title: `${kind === "systemd" ? "服务日志" : "容器日志"} · ${target}`, result: res });
+      setUnitLog({
+        title: `${t(kind === "systemd" ? "ssh.detail.serviceLog" : "ssh.detail.containerLog")} · ${target}`,
+        result: res,
+      });
     } catch (err) {
       setLocalError(classifyError(err as Error));
     } finally {
@@ -2097,18 +2171,21 @@ function StandaloneHostDetail({
     return (
       <div className="panel-inset">
         <SettingRow
-          title={`最近任务：${liveRun.title}`}
+          title={t("ssh.detail.lastTaskTitle", { title: liveRun.title })}
           description={
             liveRun.error
               ? liveRun.error
               : liveRun.stage
-                ? `阶段：${liveRun.stage}${liveRun.duration_ms ? ` · ${liveRun.duration_ms} ms` : ""}`
-                : `任务 ID：${liveRun.run_id}`
+                ? t("ssh.detail.lastTaskStage", {
+                    stage: liveRun.stage,
+                    ms: liveRun.duration_ms ? ` · ${liveRun.duration_ms} ms` : "",
+                  })
+                : t("ssh.detail.lastTaskId", { id: liveRun.run_id })
           }
         >
           <StatusBadge tone={tone} label={liveRun.status} />
           <ActionButton size="sm" variant="secondary" onClick={() => void actionApi.show(liveRun.run_id)}>
-            在活动窗口查看实时流
+            {t("ssh.detail.viewLiveStream")}
           </ActionButton>
         </SettingRow>
       </div>
@@ -2124,15 +2201,15 @@ function StandaloneHostDetail({
             <strong>{unitLog.title}</strong>
             <StatusBadge
               tone={unitLog.result.exit_code === 0 ? "ok" : "danger"}
-              label={`退出码 ${unitLog.result.exit_code}`}
+              label={t("ssh.common.exitCode", { code: unitLog.result.exit_code })}
             />
             <span className="collection-note tabular-nums">{unitLog.result.duration_ms} ms</span>
             <span className="toolbar-spacer" />
             <ActionButton size="sm" variant="ghost" onClick={() => setUnitLog(undefined)}>
-              收起
+              {t("ssh.common.collapse")}
             </ActionButton>
           </div>
-          <pre className="log-terminal">{unitLog.result.output || "(无输出)"}</pre>
+          <pre className="log-terminal">{unitLog.result.output || t("ssh.common.noOutput")}</pre>
         </div>
       </div>
     );
@@ -2161,8 +2238,8 @@ function StandaloneHostDetail({
                 {hostApprovedSec > 0 ? (
                   <TagPill
                     tone="accent"
-                    label={`免审 ${Math.max(1, Math.ceil(hostApprovedSec / 60))}m`}
-                    title={`当前会话已临时批准该主机免二次确认（剩余约 ${Math.max(1, Math.ceil(hostApprovedSec / 60))} 分钟）`}
+                    label={t("ssh.detail.approvedPill", { mins: Math.max(1, Math.ceil(hostApprovedSec / 60)) })}
+                    title={t("ssh.detail.approvedTooltip", { mins: Math.max(1, Math.ceil(hostApprovedSec / 60)) })}
                   />
                 ) : null}
                 <HostStatusPill host={h} probe={probe} testRes={testResult} probing={isHostProbing} />
@@ -2171,31 +2248,31 @@ function StandaloneHostDetail({
                 {addrText}
                 {h.group ? ` · ${h.group}` : ""}
                 {probe?.os ? ` · ${probe.os}` : ""}
-                {linkedProject ? ` · 项目 ${linkedProject.name || linkedProject.id}` : ""}
+                {linkedProject ? t("ssh.detail.projectPrefix", { name: linkedProject.name || linkedProject.id }) : ""}
               </div>
             </div>
           </div>
 
           <div className="toolbar-row">
             <ActionButton size="sm" variant="ghost" busy={busyKey === `test:${h.id}`} onClick={() => void testOne()}>
-              测连
+              {t("ssh.detail.testBtn")}
             </ActionButton>
             <ActionButton size="sm" variant="ghost" busy={isHostProbing} onClick={() => void probeOne()}>
-              探测
+              {t("ssh.common.probe")}
             </ActionButton>
             <ActionButton
               size="sm"
               variant={editing ? "secondary" : "ghost"}
               onClick={() => (editing ? setEditing(false) : startEdit(h))}
             >
-              {editing ? "收起编辑" : "编辑"}
+              {editing ? t("ssh.detail.collapseEdit") : t("ssh.common.edit")}
             </ActionButton>
             <ActionButton size="sm" variant="secondary" onClick={() => store.openHostWorkbench(h.id)}>
-              终端
+              {t("ssh.detail.terminalBtn")}
             </ActionButton>
             <IconButton
               icon="menu"
-              label={`更多操作 · ${h.name}`}
+              label={t("ssh.detail.moreActionsAria", { name: h.name })}
               expanded={Boolean(hostMenu)}
               onClick={(e) => {
                 e.preventDefault();
@@ -2218,8 +2295,8 @@ function StandaloneHostDetail({
 
       <InlineCollapse open={editing}>
         <SurfacePanel
-          title="编辑主机配置"
-          actions={<CopyPill label="复制 ssh 命令" value={buildSSHCommand(h)} />}
+          title={t("ssh.detail.editPanelTitle")}
+          actions={<CopyPill label={t("ssh.detail.copySshCmd")} value={buildSSHCommand(h)} />}
         >
           <div className="workspace-stack">
             <div className="toolbar-row">
@@ -2253,8 +2330,8 @@ function StandaloneHostDetail({
                     setEditDraft((cur) => ({ ...cur, key_path: res.key_path }));
                     store.showToast(
                       res.encrypted
-                        ? `已导入加密私钥 ${res.file_name}，请填写口令`
-                        : `已导入托管私钥 ${res.file_name}`,
+                        ? t("ssh.create.importedEncryptedKey", { name: res.file_name })
+                        : t("ssh.create.importedKey", { name: res.file_name }),
                     );
                   })
                   .catch((e) => setEditError(classifyError(e as Error)))
@@ -2275,8 +2352,8 @@ function StandaloneHostDetail({
                     setEditPasteKeyOpen(false);
                     store.showToast(
                       res.encrypted
-                        ? `已导入加密私钥 ${res.file_name}，请填写口令`
-                        : `已导入托管私钥 ${res.file_name}`,
+                        ? t("ssh.create.importedEncryptedKey", { name: res.file_name })
+                        : t("ssh.create.importedKey", { name: res.file_name }),
                     );
                   })
                   .catch((e) => setEditError(classifyError(e as Error)))
@@ -2296,7 +2373,7 @@ function StandaloneHostDetail({
 
       <SegmentedPicker
         size="sm"
-        ariaLabel={`${h.name} 运维页签`}
+        ariaLabel={t("ssh.detail.opsTabsAria", { name: h.name })}
         value={resolvedTab}
         onChange={switchTab}
         options={dynamicTabs}
@@ -2308,11 +2385,11 @@ function StandaloneHostDetail({
           {expiryInfo?.urgent ? (
             <div className="panel-inset">
               <SettingRow
-                title={`VPS 生命周期提醒：${h.name}（${expiryInfo.label}）`}
+                title={t("ssh.detail.expiryAlertTitle", { name: h.name, label: expiryInfo.label })}
                 description={[
-                  h.provider ? `厂商：${h.provider}` : "",
-                  h.expires_at ? `到期日：${h.expires_at}` : "",
-                  "可一键前往续费，或使用零停机流式迁移将整机 Compose 与反代站点热迁至新服务器",
+                  h.provider ? t("ssh.detail.providerPrefix", { provider: h.provider }) : "",
+                  h.expires_at ? t("ssh.detail.expiresPrefix", { date: h.expires_at }) : "",
+                  t("ssh.detail.expiryAlertDesc"),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -2327,7 +2404,7 @@ function StandaloneHostDetail({
                         .catch((e) => setLocalError(classifyError(e as Error)))
                     }
                   >
-                    立即续费
+                    {t("ssh.detail.renewNow")}
                   </ActionButton>
                 ) : null}
                 <ActionButton
@@ -2338,7 +2415,7 @@ function StandaloneHostDetail({
                     store.setHostsTab("backup");
                   }}
                 >
-                  零停机迁出
+                  {t("ssh.detail.migrateOut")}
                 </ActionButton>
               </SettingRow>
             </div>
@@ -2348,16 +2425,18 @@ function StandaloneHostDetail({
             <>
               <HostStatusRings probe={probe} hostName={h.name} />
 
-              <div className="ssh-jump-pills" role="group" aria-label={`${h.name} 运维模块快捷直达`}>
+              <div className="ssh-jump-pills" role="group" aria-label={t("ssh.detail.quickJumpAria", { name: h.name })}>
                 <button type="button" className="ssh-jump-pill ctrl-focus" onClick={() => switchTab("docker")}>
-                  <span>容器与编排</span>
+                  <span>{t("ssh.detail.tabDocker")}</span>
                   <StatusBadge
                     tone="info"
-                    label={`${probe.running_containers ?? opsSnapshot?.containers.filter((c) => c.state === "running").length ?? 0} 运行中`}
+                    label={t("ssh.detail.runningCount", {
+                      count: probe.running_containers ?? opsSnapshot?.containers.filter((c) => c.state === "running").length ?? 0,
+                    })}
                   />
                 </button>
                 <button type="button" className="ssh-jump-pill ctrl-focus" onClick={() => switchTab("sites")}>
-                  <span>站点与反代</span>
+                  <span>{t("ssh.detail.tabSites")}</span>
                   <StatusBadge
                     tone={caps.has("caddy") || caps.has("nginx") ? "ok" : "neutral"}
                     label={
@@ -2365,26 +2444,33 @@ function StandaloneHostDetail({
                         ? "Caddy"
                         : caps.has("nginx")
                           ? "Nginx"
-                          : probe.panel?.label || "免面板就绪"
+                          : probe.panel?.label || t("ssh.detail.panelReadyFallback")
                     }
                   />
                 </button>
                 <button type="button" className="ssh-jump-pill ctrl-focus" onClick={() => switchTab("services")}>
-                  <span>系统服务</span>
+                  <span>{t("ssh.detail.sysServices")}</span>
                   <StatusBadge
                     tone="ok"
-                    label={`${probe.running_services ?? opsSnapshot?.services.filter((s) => s.sub === "running").length ?? 0} 活跃`}
+                    label={t("ssh.detail.activeCount", {
+                      count: probe.running_services ?? opsSnapshot?.services.filter((s) => s.sub === "running").length ?? 0,
+                    })}
                   />
                 </button>
                 <button type="button" className="ssh-jump-pill ctrl-focus" onClick={() => switchTab("firewall")}>
-                  <span>防火墙与端口</span>
-                  <StatusBadge tone="neutral" label={`${probe.listening_ports ?? opsSnapshot?.ports.length ?? 0} 监听`} />
+                  <span>{t("ssh.detail.tabFirewall")}</span>
+                  <StatusBadge
+                    tone="neutral"
+                    label={t("ssh.detail.listeningCount", {
+                      count: probe.listening_ports ?? opsSnapshot?.ports.length ?? 0,
+                    })}
+                  />
                 </button>
               </div>
 
               <div className="ssh-sys-matrix">
                 <SurfacePanel
-                  title="系统信息与内核调优"
+                  title={t("ssh.detail.sysInfoTitle")}
                   actions={
                     <>
                       <ActionButton
@@ -2396,48 +2482,48 @@ function StandaloneHostDetail({
                           void berthApi
                             .applySSHSystemTuning(h.id, "clean_system", "", true)
                             .then(() => {
-                              store.showToast("已清理远端系统日志与包缓存");
+                              store.showToast(t("ssh.detail.cleanedCacheToast"));
                               return probeOne();
                             })
                             .catch((e) => setLocalError(classifyError(e as Error)))
                             .finally(() => setBusyKey(null));
                         }}
                       >
-                        清理系统缓存
+                        {t("ssh.detail.cleanCacheBtn")}
                       </ActionButton>
                       <ActionButton size="sm" variant="ghost" busy={isHostProbing} onClick={() => void probeOne()}>
-                        重新探测
+                        {t("ssh.detail.reprobeBtn")}
                       </ActionButton>
                     </>
                   }
                 >
                   <div className="ssh-kv-grid">
-                    <span className="ssh-kv-label">主机名</span>
+                    <span className="ssh-kv-label">{t("ssh.detail.kvHostname")}</span>
                     <span className="ssh-kv-value tabular-nums">{probe.hostname || h.name}</span>
 
-                    <span className="ssh-kv-label">发行版与内核</span>
+                    <span className="ssh-kv-label">{t("ssh.detail.kvOsKernel")}</span>
                     <span className="ssh-kv-value tabular-nums">
                       {[probe.os, probe.kernel, probe.arch].filter(Boolean).join(" · ") || "Linux"}
                     </span>
 
-                    <span className="ssh-kv-label">CPU 架构</span>
+                    <span className="ssh-kv-label">{t("ssh.detail.kvCpuArch")}</span>
                     <span className="ssh-kv-value tabular-nums">
                       {probe.cpu_model
-                        ? `${probe.cpu_model}${probe.cpu_cores ? ` (${probe.cpu_cores} 核)` : ""}`
-                        : `${probe.cpu_cores ?? 1} 核`}
+                        ? `${probe.cpu_model}${probe.cpu_cores ? t("ssh.detail.coresSuffix", { count: probe.cpu_cores }) : ""}`
+                        : t("ssh.detail.coresOnly", { count: probe.cpu_cores ?? 1 })}
                     </span>
 
-                    <span className="ssh-kv-label">主网卡与延迟</span>
+                    <span className="ssh-kv-label">{t("ssh.detail.kvNetLatency")}</span>
                     <span className="ssh-kv-value tabular-nums">
                       {probe.primary_ip || h.host} · {probe.latency_ms} ms
-                      {uptimeZh ? ` · 在线 ${uptimeZh}` : ""}
+                      {uptimeZh ? t("ssh.detail.onlineUptime", { uptime: uptimeZh }) : ""}
                     </span>
 
-                    <span className="ssh-kv-label">TCP 拥塞控制</span>
+                    <span className="ssh-kv-label">{t("ssh.detail.kvTcpCc")}</span>
                     <span className="toolbar-row">
                       <StatusBadge
                         tone={probe.tcp_congestion === "bbr" ? "ok" : "neutral"}
-                        label={probe.tcp_congestion || "默认"}
+                        label={probe.tcp_congestion || t("ssh.detail.defaultLabel")}
                       />
                       {probe.tcp_congestion !== "bbr" ? (
                         <ActionButton
@@ -2449,24 +2535,24 @@ function StandaloneHostDetail({
                             void berthApi
                               .applySSHSystemTuning(h.id, "enable_bbr", "", true)
                               .then(() => {
-                                store.showToast("已开启 TCP BBR 拥塞控制");
+                                store.showToast(t("ssh.detail.bbrEnabledToast"));
                                 return probeOne();
                               })
                               .catch((e) => setLocalError(classifyError(e as Error)))
                               .finally(() => setBusyKey(null));
                           }}
                         >
-                          一键开启 BBR
+                          {t("ssh.detail.enableBbrBtn")}
                         </ActionButton>
                       ) : null}
                     </span>
 
-                    <span className="ssh-kv-label">Swap 交换分区</span>
+                    <span className="ssh-kv-label">{t("ssh.detail.kvSwap")}</span>
                     <span className="toolbar-row">
                       <span className="ssh-kv-value tabular-nums">
                         {probe.swap_total_mb && probe.swap_total_mb > 0
                           ? `${probe.swap_used_mb ?? 0} / ${probe.swap_total_mb} MB`
-                          : "未配置"}
+                          : t("ssh.detail.swapUnconfigured")}
                       </span>
                       {!probe.swap_total_mb || probe.swap_total_mb <= 0 ? (
                         <ActionButton
@@ -2478,14 +2564,14 @@ function StandaloneHostDetail({
                             void berthApi
                               .applySSHSystemTuning(h.id, "configure_swap", "2048", true)
                               .then(() => {
-                                store.showToast("已创建并挂载 2 GB Swap 交换文件");
+                                store.showToast(t("ssh.detail.swapConfiguredToast"));
                                 return probeOne();
                               })
                               .catch((e) => setLocalError(classifyError(e as Error)))
                               .finally(() => setBusyKey(null));
                           }}
                         >
-                          配置 2G Swap
+                          {t("ssh.detail.configureSwapBtn")}
                         </ActionButton>
                       ) : null}
                     </span>
@@ -2493,7 +2579,7 @@ function StandaloneHostDetail({
                 </SurfacePanel>
 
                 <SurfacePanel
-                  title="面板接管与目录识别"
+                  title={t("ssh.detail.panelTitle")}
                   actions={
                     <ActionButton
                       size="sm"
@@ -2503,7 +2589,7 @@ function StandaloneHostDetail({
                         store.setHostsTab("sftp");
                       }}
                     >
-                      双栏 SFTP
+                      {t("ssh.common.dualSftp")}
                     </ActionButton>
                   }
                 >
@@ -2511,7 +2597,7 @@ function StandaloneHostDetail({
                     {probe.panel || panelDetails[h.id]?.detected
                       ? (() => {
                           const pInfo = panelDetails[h.id];
-                          const pLabel = pInfo?.label || probe.panel?.label || "远程面板";
+                          const pLabel = pInfo?.label || probe.panel?.label || t("ssh.detail.remotePanelFallback");
                           const pActive = pInfo ? pInfo.active : Boolean(probe.panel?.active);
                           const pBase = pInfo?.base_dir || probe.panel?.base_dir || "";
                           const pPort = pInfo?.port || probe.panel?.port;
@@ -2520,10 +2606,13 @@ function StandaloneHostDetail({
                               <div className="workspace-stack" style={{ gap: "var(--space-2)" }}>
                                 <div className="toolbar-row">
                                   <strong>{pLabel}</strong>
-                                  <StatusBadge tone={pActive ? "ok" : "info"} label={pActive ? "面板运行中" : "面板已停用"} />
+                                  <StatusBadge
+                                    tone={pActive ? "ok" : "info"}
+                                    label={t(pActive ? "ssh.detail.panelRunning" : "ssh.detail.panelStopped")}
+                                  />
                                   {pPort ? <span className="collection-note tabular-nums">:{pPort}</span> : null}
                                   {pBase ? (
-                                    <Tooltip label={`面板安装目录：${pBase}`}>
+                                    <Tooltip label={t("ssh.detail.panelBaseDirTooltip", { dir: pBase })}>
                                       <code className="collection-note">{pBase}</code>
                                     </Tooltip>
                                   ) : null}
@@ -2545,7 +2634,7 @@ function StandaloneHostDetail({
                                         .then((det) => {
                                           setPanelDetails((cur) => ({ ...cur, [h.id]: det }));
                                           if (det.tunnel_url) {
-                                            store.showToast(`已建立面板安全隧道 ${det.tunnel_url}`);
+                                            store.showToast(t("ssh.detail.panelTunnelToast", { url: det.tunnel_url }));
                                             return berthApi.launchOpener(
                                               "system",
                                               h.project_id ?? "",
@@ -2561,7 +2650,7 @@ function StandaloneHostDetail({
                                         .finally(() => setBusyKey(null));
                                     }}
                                   >
-                                    隧道打开面板
+                                    {t("ssh.detail.openPanelTunnelBtn")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -2576,7 +2665,7 @@ function StandaloneHostDetail({
                                         .finally(() => setBusyKey(null));
                                     }}
                                   >
-                                    入口信息
+                                    {t("ssh.detail.panelEntryBtn")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -2590,9 +2679,7 @@ function StandaloneHostDetail({
                                         .then((det) => {
                                           setPanelDetails((cur) => ({ ...cur, [h.id]: det }));
                                           store.showToast(
-                                            pActive
-                                              ? "已停用面板守护进程（底层容器与网站不受影响）"
-                                              : "已重新启动远程面板服务",
+                                            t(pActive ? "ssh.detail.panelStoppedToast" : "ssh.detail.panelStartedToast"),
                                           );
                                           return probeOne();
                                         })
@@ -2600,7 +2687,7 @@ function StandaloneHostDetail({
                                         .finally(() => setBusyKey(null));
                                     }}
                                   >
-                                    {pActive ? "仅停面板" : "启动面板"}
+                                    {t(pActive ? "ssh.detail.stopPanelOnly" : "ssh.detail.startPanel")}
                                   </ActionButton>
                                 </div>
                               </div>
@@ -2609,25 +2696,25 @@ function StandaloneHostDetail({
                         })()
                       : (
                         <div className="collection-note">
-                          免面板运行 · 已识别：{capabilityList.length > 0 ? capabilityList.join(" · ") : "基础 Shell"}
+                          {t("ssh.detail.noPanelNote", {
+                            caps: capabilityList.length > 0 ? capabilityList.join(" · ") : t("ssh.detail.basicShell"),
+                          })}
                         </div>
                       )}
 
                     <div className="panel-inset">
                       <div className="workspace-stack" style={{ gap: "var(--space-2)" }}>
-                        <strong>非标目录与资产识别</strong>
-                        <span className="collection-note">
-                          自编译网关、自定义编排目录或数据库脚本可由外部 Agent 只读扫描并保存规则。
-                        </span>
+                        <strong>{t("ssh.detail.customAssetsTitle")}</strong>
+                        <span className="collection-note">{t("ssh.detail.customAssetsDesc")}</span>
                         <div className="toolbar-row">
                           <Select
-                            label="选择勘察 Agent"
+                            label={t("ssh.detail.selectAgentAria")}
                             value={selectedAgent || store.detectedAgents?.find((a) => a.installed)?.id || "claude"}
                             options={
                               store.detectedAgents && store.detectedAgents.length > 0
                                 ? store.detectedAgents.map((a) => ({
                                     value: a.id,
-                                    label: `${a.label}${a.installed ? "" : " (未安装)"}`,
+                                    label: `${a.label}${a.installed ? "" : t("ssh.detail.agentNotInstalled")}`,
                                   }))
                                 : [
                                     { value: "claude", label: "Claude Code" },
@@ -2649,14 +2736,14 @@ function StandaloneHostDetail({
                                 .discoverSSHAssetsWithAgent(aid, h.id, true)
                                 .then((run) => {
                                   setLastRun(run);
-                                  store.showToast(`已启动 Agent 资产勘察：${run.title}`);
+                                  store.showToast(t("ssh.detail.agentStartedToast", { title: run.title }));
                                   return store.refreshActivityData();
                                 })
                                 .catch((e) => setLocalError(classifyError(e as Error)))
                                 .finally(() => setBusyKey(null));
                             }}
                           >
-                            Agent 识别目录
+                            {t("ssh.detail.agentDiscoverBtn")}
                           </ActionButton>
                           <ActionButton
                             size="sm"
@@ -2666,7 +2753,7 @@ function StandaloneHostDetail({
                               store.setHostsTab("backup");
                             }}
                           >
-                            备份与迁移
+                            {t("ssh.detail.backupMigrateBtn")}
                           </ActionButton>
                         </div>
                       </div>
@@ -2679,8 +2766,12 @@ function StandaloneHostDetail({
             </>
           ) : (
             <EmptyState
-              summary={probe && !probe.reachable ? probe.alert || "探测不可达，请核对凭据或主机指纹" : "尚未探测主机负载"}
-              actionLabel={probe ? "重新探测" : "立即探测"}
+              summary={
+                probe && !probe.reachable
+                  ? probe.alert || t("ssh.detail.probeUnreachable")
+                  : t("ssh.detail.probeEmpty")
+              }
+              actionLabel={probe ? t("ssh.detail.reprobeBtn") : t("ssh.common.probeNow")}
               onAction={() => void probeOne()}
             />
           )}
@@ -2691,10 +2782,10 @@ function StandaloneHostDetail({
             <div className="panel-inset">
               <div className="workspace-stack" style={{ gap: "var(--space-1)" }}>
                 <div className="toolbar-row">
-                  <strong>运维说明 · Agent 上下文</strong>
+                  <strong>{t("ssh.detail.opsNoteTitle")}</strong>
                   <span className="toolbar-spacer" />
                   <ActionButton size="sm" variant="ghost" onClick={() => startEdit(h)}>
-                    编辑说明
+                    {t("ssh.detail.editNoteBtn")}
                   </ActionButton>
                 </div>
                 <pre
@@ -2715,12 +2806,16 @@ function StandaloneHostDetail({
           {testResult ? (
             <div className="panel-inset">
               <SettingRow
-                title="最近测连"
+                title={t("ssh.detail.lastTestTitle")}
                 description={testResult.banner || testResult.detail || `${h.host}:${h.port}`}
               >
                 <StatusBadge
                   tone={testResult.reachable ? "ok" : "danger"}
-                  label={testResult.reachable ? `连通 · ${testResult.latency_ms} ms` : failureLabel(testResult.failure)}
+                  label={
+                    testResult.reachable
+                      ? t("ssh.detail.testConnected", { ms: testResult.latency_ms })
+                      : failureLabel(testResult.failure)
+                  }
                   tooltip={`${addrText}${testResult.banner ? ` · ${testResult.banner}` : testResult.detail ? ` · ${testResult.detail}` : ""}`}
                 />
               </SettingRow>
@@ -2728,8 +2823,8 @@ function StandaloneHostDetail({
           ) : null}
 
           <div className="panel-inset">
-            <SettingRow title="SSH 认证与 Agent 免审" description={credentialHint}>
-              <CopyPill label="ssh 命令" value={buildSSHCommand(h)} />
+            <SettingRow title={t("ssh.detail.authCardTitle")} description={credentialHint}>
+              <CopyPill label={t("ssh.detail.copyCmdLabel")} value={buildSSHCommand(h)} />
               {isProdHost ? (
                 hostApprovedSec > 0 ? (
                   <ActionButton
@@ -2741,12 +2836,12 @@ function StandaloneHostDetail({
                       void berthApi
                         .revokeSSHSessionApproval(`host:${h.id}`)
                         .then(() => store.refreshSSH())
-                        .then(() => store.showToast(`已收回 ${h.name} 的免审批准`))
+                        .then(() => store.showToast(t("ssh.detail.revokedHostToast", { name: h.name })))
                         .catch((e) => setLocalError(classifyError(e as Error)))
                         .finally(() => setBusyKey(null));
                     }}
                   >
-                    收回本机免审
+                    {t("ssh.detail.revokeHostBtn")}
                   </ActionButton>
                 ) : !pool?.prod_approved ? (
                   <ActionButton
@@ -2758,12 +2853,12 @@ function StandaloneHostDetail({
                       void berthApi
                         .grantSSHSessionApproval(30, `host:${h.id}`)
                         .then(() => store.refreshSSH())
-                        .then(() => store.showToast(`已批准 ${h.name} 30 分钟免审`))
+                        .then(() => store.showToast(t("ssh.detail.grantedHostToast", { name: h.name })))
                         .catch((e) => setLocalError(classifyError(e as Error)))
                         .finally(() => setBusyKey(null));
                     }}
                   >
-                    批准该机 30 分钟
+                    {t("ssh.detail.grantHostBtn")}
                   </ActionButton>
                 ) : null
               ) : null}
@@ -2771,14 +2866,14 @@ function StandaloneHostDetail({
                 <ActionButton
                   size="sm"
                   variant="secondary"
-                  title="生成 ed25519 密钥并追加到远端 authorized_keys，升级为免密密钥登录"
+                  title={t("ssh.detail.deployKeyTooltip")}
                   busy={busyKey === `ed25519:${h.id}`}
                   onClick={() => setDeployKeyOpen(true)}
                 >
-                  部署托管密钥
+                  {t("ssh.detail.deployKeyBtn")}
                 </ActionButton>
               ) : (
-                <StatusBadge tone="ok" label="密钥 / Agent 就绪" tooltip={describeHostAuthTooltip(h)} />
+                <StatusBadge tone="ok" label={t("ssh.detail.authReadyBadge")} tooltip={describeHostAuthTooltip(h)} />
               )}
             </SettingRow>
           </div>
@@ -2791,8 +2886,8 @@ function StandaloneHostDetail({
             <TextField
               type="text"
               style={{ flex: 1 }}
-              aria-label="远程执行命令"
-              placeholder="输入单条命令（如 df -h 或 docker ps）就地查看输出…"
+              aria-label={t("ssh.detail.cmdInputAria")}
+              placeholder={t("ssh.detail.cmdInputPlaceholder")}
               value={cmdDraft}
               onChange={(e) => setCmdDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -2809,7 +2904,7 @@ function StandaloneHostDetail({
               busy={busyKey === `quick:${h.id}`}
               onClick={() => void triggerQuickExec(cmdDraft)}
             >
-              快速执行
+              {t("ssh.detail.quickExecBtn")}
             </ActionButton>
             <ActionButton
               size="sm"
@@ -2818,7 +2913,7 @@ function StandaloneHostDetail({
                 void berthApi.openSSHTerminalWindow(h.id).catch((e) => setLocalError(classifyError(e as Error)))
               }
             >
-              独立窗口
+              {t("ssh.common.standaloneWindow")}
             </ActionButton>
             <ActionButton
               size="sm"
@@ -2827,7 +2922,7 @@ function StandaloneHostDetail({
                 void berthApi.openSSHHostSystemTerminal(h.id).catch((e) => setLocalError(classifyError(e as Error)))
               }
             >
-              系统终端
+              {t("ssh.common.systemTerminal")}
             </ActionButton>
           </div>
 
@@ -2838,15 +2933,15 @@ function StandaloneHostDetail({
                   <CopyPill label={`$ ${execResult.command}`} value={execResult.command} />
                   <StatusBadge
                     tone={execResult.exit_code === 0 ? "ok" : "danger"}
-                    label={`退出码 ${execResult.exit_code}`}
+                    label={t("ssh.common.exitCode", { code: execResult.exit_code })}
                   />
                   <span className="collection-note tabular-nums">{execResult.duration_ms} ms</span>
                   <span className="toolbar-spacer" />
                   <ActionButton size="sm" variant="ghost" onClick={() => setExecResult(undefined)}>
-                    清除输出
+                    {t("ssh.detail.clearOutputBtn")}
                   </ActionButton>
                 </div>
-                <pre className="log-terminal">{execResult.output || "(无输出)"}</pre>
+                <pre className="log-terminal">{execResult.output || t("ssh.common.noOutput")}</pre>
               </div>
             </div>
           ) : null}
@@ -2865,11 +2960,11 @@ function StandaloneHostDetail({
           ) : (
             <div className="panel-inset">
               <SettingRow
-                title={`生产主机确认：${h.name}`}
-                description="该主机标记为生产环境或需强制确认，打开交互式 PTY 终端前请先核对目标主机。"
+                title={t("ssh.detail.prodConfirmTitle", { name: h.name })}
+                description={t("ssh.detail.prodConfirmDesc")}
               >
                 <ActionButton size="sm" variant="danger" onClick={() => setTerminalConfirmed(true)}>
-                  确认打开交互终端
+                  {t("ssh.detail.openPtyConfirmBtn")}
                 </ActionButton>
                 <ActionButton
                   size="sm"
@@ -2884,7 +2979,7 @@ function StandaloneHostDetail({
                       .catch((e) => setLocalError(classifyError(e as Error)));
                   }}
                 >
-                  批准该机 30 分钟
+                  {t("ssh.detail.grantHostBtn")}
                 </ActionButton>
               </SettingRow>
             </div>
@@ -2899,8 +2994,8 @@ function StandaloneHostDetail({
               type="text"
               className="tabular-nums"
               style={{ flex: 1 }}
-              aria-label="远端目录路径"
-              placeholder="输入远端目录路径（如 /etc/nginx 或 /opt）"
+              aria-label={t("ssh.detail.sftpPathAria")}
+              placeholder={t("ssh.detail.sftpPathPlaceholder")}
               value={dirPathDraft}
               onChange={(e) => setDirPathDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -2916,7 +3011,7 @@ function StandaloneHostDetail({
               busy={sftpLoading}
               onClick={() => void loadRemoteDir(h.id, dirPathDraft.trim() || ".")}
             >
-              前往
+              {t("ssh.detail.goBtn")}
             </ActionButton>
             <ActionButton
               size="sm"
@@ -2924,10 +3019,10 @@ function StandaloneHostDetail({
               disabled={sftpLoading}
               onClick={() => void loadRemoteDir(h.id, parentPosixPath(remoteDir?.path ?? "/"))}
             >
-              上级目录
+              {t("ssh.detail.upDirBtn")}
             </ActionButton>
             <ActionButton size="sm" variant="secondary" onClick={() => setMkdirOpen((v) => !v)}>
-              新建目录
+              {t("ssh.detail.newDirBtn")}
             </ActionButton>
             <ActionButton
               size="sm"
@@ -2941,7 +3036,12 @@ function StandaloneHostDetail({
                   .pickAndUploadSSHFile(h.id, targetDir, true)
                   .then((res) => {
                     if (res) {
-                      store.showToast(`已上传至 ${res.remote_path}（${formatRemoteBytes(res.bytes)}）`);
+                      store.showToast(
+                        t("ssh.detail.uploadedBytesToast", {
+                          path: res.remote_path,
+                          size: formatRemoteBytes(res.bytes),
+                        }),
+                      );
                       return loadRemoteDir(h.id, targetDir);
                     }
                     return undefined;
@@ -2950,7 +3050,7 @@ function StandaloneHostDetail({
                   .finally(() => setBusyKey(null));
               }}
             >
-              上传文件
+              {t("ssh.detail.uploadFileBtn")}
             </ActionButton>
           </div>
 
@@ -2960,8 +3060,8 @@ function StandaloneHostDetail({
                 <TextField
                   type="text"
                   style={{ flex: 1 }}
-                  aria-label="新建远端目录名"
-                  placeholder="输入新目录名或绝对路径（如 releases）"
+                  aria-label={t("ssh.detail.mkdirAria")}
+                  placeholder={t("ssh.detail.mkdirPlaceholder")}
                   value={mkdirDraft}
                   onChange={(e) => setMkdirDraft(e.target.value)}
                 />
@@ -2981,14 +3081,14 @@ function StandaloneHostDetail({
                       .then(() => {
                         setMkdirDraft("");
                         setMkdirOpen(false);
-                        store.showToast(`已创建目录 ${fullPath}`);
+                        store.showToast(t("ssh.detail.mkdirToast", { path: fullPath }));
                         return loadRemoteDir(h.id, baseDir);
                       })
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  创建
+                  {t("ssh.common.create")}
                 </ActionButton>
               </div>
             </div>
@@ -2997,11 +3097,11 @@ function StandaloneHostDetail({
           {renameTarget ? (
             <div className="panel-inset">
               <div className="toolbar-row">
-                <strong>重命名远端路径：</strong>
+                <strong>{t("ssh.detail.renamePromptLabel")}</strong>
                 <TextField
                   type="text"
                   style={{ flex: 1 }}
-                  aria-label="远端新路径"
+                  aria-label={t("ssh.detail.renameNewPathAria")}
                   value={renameTarget.draft}
                   onChange={(e) => setRenameTarget({ ...renameTarget, draft: e.target.value })}
                 />
@@ -3015,17 +3115,17 @@ function StandaloneHostDetail({
                       .renameSSHRemote(h.id, renameTarget.oldPath, renameTarget.draft.trim(), true)
                       .then(() => {
                         setRenameTarget(null);
-                        store.showToast("已完成重命名");
+                        store.showToast(t("ssh.detail.renamedToast"));
                         return loadRemoteDir(h.id, remoteDir?.path || ".");
                       })
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  确认重命名
+                  {t("ssh.detail.confirmRenameBtn")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setRenameTarget(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             </div>
@@ -3035,13 +3135,13 @@ function StandaloneHostDetail({
             <div className="panel-inset">
               <div className="toolbar-row">
                 <Tooltip label={chmodTarget.path}>
-                  <strong>修改权限 ({chmodTarget.path})：</strong>
+                  <strong>{t("ssh.detail.chmodPromptLabel", { path: chmodTarget.path })}</strong>
                 </Tooltip>
                 <TextField
                   type="text"
                   className="tabular-nums"
-                  aria-label="八进制权限模式"
-                  placeholder="如 0644 或 0755"
+                  aria-label={t("ssh.detail.chmodModeAria")}
+                  placeholder={t("ssh.detail.chmodPlaceholder")}
                   value={chmodTarget.draft}
                   onChange={(e) => setChmodTarget({ ...chmodTarget, draft: e.target.value })}
                 />
@@ -3055,24 +3155,24 @@ function StandaloneHostDetail({
                       .chmodSSHRemote(h.id, chmodTarget.path, chmodTarget.draft.trim(), true)
                       .then(() => {
                         setChmodTarget(null);
-                        store.showToast("已更新远端文件权限");
+                        store.showToast(t("ssh.detail.chmodToast"));
                         return loadRemoteDir(h.id, remoteDir?.path || ".");
                       })
                       .catch((e) => setLocalError(classifyError(e as Error)))
                       .finally(() => setBusyKey(null));
                   }}
                 >
-                  应用权限
+                  {t("ssh.common.applyPerms")}
                 </ActionButton>
                 <ActionButton size="sm" variant="ghost" onClick={() => setChmodTarget(null)}>
-                  取消
+                  {t("ssh.common.cancel")}
                 </ActionButton>
               </div>
             </div>
           ) : null}
 
           <div className="toolbar-row">
-            <span className="collection-note">快捷目录：</span>
+            <span className="collection-note">{t("ssh.detail.quickDirsLabel")}</span>
             {[".", "/etc", "/etc/caddy", "/etc/nginx", "/opt", "/www/wwwroot", "/var/log"].map((quickDir) => (
               <ActionButton
                 key={quickDir}
@@ -3083,15 +3183,15 @@ function StandaloneHostDetail({
                   void loadRemoteDir(h.id, quickDir);
                 }}
               >
-                {quickDir === "." ? "主目录" : quickDir}
+                {quickDir === "." ? t("ssh.detail.homeDirLabel") : quickDir}
               </ActionButton>
             ))}
             <span className="toolbar-spacer" />
             <SearchField
               value={fileSearchKeyword}
               onChange={setFileSearchKeyword}
-              label={`在 ${h.name} 当前目录搜索文件`}
-              placeholder="按文件名深度搜索…"
+              label={t("ssh.detail.fileSearchAria", { name: h.name })}
+              placeholder={t("ssh.detail.fileSearchPlaceholder")}
             />
             <ActionButton
               size="sm"
@@ -3109,11 +3209,11 @@ function StandaloneHostDetail({
                   .finally(() => setBusyKey(null));
               }}
             >
-              搜索
+              {t("ssh.detail.searchBtn")}
             </ActionButton>
             {fileSearchResults ? (
               <ActionButton size="sm" variant="ghost" onClick={() => setFileSearchResults(null)}>
-                退出搜索 ({fileSearchResults.length})
+                {t("ssh.detail.exitSearchBtn", { count: fileSearchResults.length })}
               </ActionButton>
             ) : null}
           </div>
@@ -3121,12 +3221,12 @@ function StandaloneHostDetail({
           <InlineCollapse open={Boolean(editingRemoteFile)}>
             {editingRemoteFile ? (
               <SurfacePanel
-                title={`编辑远端文件 · ${editingRemoteFile.path}`}
-                meta={`${formatRemoteBytes(editingRemoteFile.size)} · 保存自动备份 .berth-bak`}
+                title={t("ssh.detail.editFileTitle", { path: editingRemoteFile.path })}
+                meta={t("ssh.detail.editFileMeta", { size: formatRemoteBytes(editingRemoteFile.size) })}
                 actions={
                   <>
                     <ActionButton size="sm" variant="ghost" onClick={() => setEditingRemoteFile(undefined)}>
-                      关闭编辑器
+                      {t("ssh.detail.closeEditorBtn")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -3134,26 +3234,26 @@ function StandaloneHostDetail({
                       disabled={Boolean(editingRemoteFile.binary) || editingRemoteFile.draft === editingRemoteFile.content}
                       disabledReason={
                         editingRemoteFile.binary
-                          ? "二进制文件不支持文本编辑，请使用下载或上传替换"
+                          ? t("ssh.detail.binaryDisabledReason")
                           : editingRemoteFile.draft === editingRemoteFile.content
-                            ? "文件内容尚未修改"
+                            ? t("ssh.detail.unchangedReason")
                             : undefined
                       }
                       busy={busyKey === `sftpwrite:${h.id}`}
                       onClick={() => void triggerSaveRemoteFile(editingRemoteFile.path, editingRemoteFile.draft)}
                     >
-                      备份并保存
+                      {t("ssh.common.backupAndSave")}
                     </ActionButton>
                   </>
                 }
               >
                 {editingRemoteFile.binary ? (
-                  <EmptyState summary="检测到二进制文件，为避免损坏已禁用文本编辑，请使用下载或上传替换。" />
+                  <EmptyState summary={t("ssh.detail.binaryEmpty")} />
                 ) : (
                   <TextAreaField
                     rows={12}
                     className="tabular-nums"
-                    aria-label="远端文件内容编辑"
+                    aria-label={t("ssh.detail.fileEditorAria")}
                     value={editingRemoteFile.draft}
                     onChange={(e) =>
                       setEditingRemoteFile((cur) => (cur ? { ...cur, draft: e.target.value } : undefined))
@@ -3168,23 +3268,23 @@ function StandaloneHostDetail({
             <SkeletonRows rows={4} />
           ) : !remoteDir ? (
             <EmptyState
-              summary="通过 SFTP 浏览远端目录、上传下载产物或备份编辑配置文件"
-              actionLabel="加载当前目录"
+              summary={t("ssh.detail.sftpInitialEmpty")}
+              actionLabel={t("ssh.detail.loadCurrentDirBtn")}
               onAction={() => void loadRemoteDir(h.id, ".")}
             />
           ) : remoteDir.entries.length === 0 ? (
-            <EmptyState summary={`目录 ${remoteDir.path} 为空`} />
+            <EmptyState summary={t("ssh.detail.dirEmpty", { path: remoteDir.path })} />
           ) : (
             <div className="surface-card">
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>名称</th>
-                      <th className="col-center">权限</th>
-                      <th className="col-num">大小</th>
-                      <th>修改时间</th>
-                      <th className="col-actions">操作</th>
+                      <th>{t("ssh.detail.colFileName")}</th>
+                      <th className="col-center">{t("ssh.common.perms")}</th>
+                      <th className="col-num">{t("ssh.detail.colSize")}</th>
+                      <th>{t("ssh.detail.colModTime")}</th>
+                      <th className="col-actions">{t("ssh.common.colActions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3194,9 +3294,17 @@ function StandaloneHostDetail({
                           <div className="toolbar-row">
                             <TagPill
                               tone={entry.is_dir ? "accent" : "neutral"}
-                              label={entry.is_dir ? "目录" : entry.is_symlink ? "链接" : "文件"}
+                              label={
+                                entry.is_dir
+                                  ? t("ssh.common.directory")
+                                  : entry.is_symlink
+                                    ? t("ssh.detail.tagSymlink")
+                                    : t("ssh.detail.tagFile")
+                              }
                             />
-                            <Tooltip label={`${entry.path}${entry.mode ? ` · 权限 ${entry.mode}` : ""}`}>
+                            <Tooltip
+                              label={`${entry.path}${entry.mode ? t("ssh.detail.permTooltipSuffix", { mode: entry.mode }) : ""}`}
+                            >
                               <strong>{fileSearchResults ? entry.path : entry.name}</strong>
                             </Tooltip>
                           </div>
@@ -3221,7 +3329,7 @@ function StandaloneHostDetail({
                                   void loadRemoteDir(h.id, entry.path);
                                 }}
                               >
-                                进入
+                                {t("ssh.common.enter")}
                               </ActionButton>
                             ) : (
                               <>
@@ -3232,7 +3340,7 @@ function StandaloneHostDetail({
                                     busy={busyKey === `sftpread:${h.id}:${entry.path}`}
                                     onClick={() => void openRemoteFile(entry.path)}
                                   >
-                                    编辑
+                                    {t("ssh.common.edit")}
                                   </ActionButton>
                                 ) : null}
                                 <ActionButton
@@ -3246,7 +3354,12 @@ function StandaloneHostDetail({
                                       .pickAndDownloadSSHFile(h.id, entry.path)
                                       .then((res) => {
                                         if (res) {
-                                          store.showToast(`已下载至 ${res.local_path}（${formatRemoteBytes(res.bytes)}）`);
+                                          store.showToast(
+                                            t("ssh.detail.downloadedBytesToast", {
+                                              path: res.local_path ?? "",
+                                              size: formatRemoteBytes(res.bytes),
+                                            }),
+                                          );
                                           return store.refreshActivityData();
                                         }
                                         return undefined;
@@ -3255,7 +3368,7 @@ function StandaloneHostDetail({
                                       .finally(() => setBusyKey(null));
                                   }}
                                 >
-                                  下载
+                                  {t("ssh.detail.downloadBtn")}
                                 </ActionButton>
                               </>
                             )}
@@ -3264,14 +3377,14 @@ function StandaloneHostDetail({
                               variant="ghost"
                               onClick={() => setRenameTarget({ oldPath: entry.path, draft: entry.path })}
                             >
-                              重命名
+                              {t("ssh.common.rename")}
                             </ActionButton>
                             <ActionButton
                               size="sm"
                               variant="ghost"
                               onClick={() => setChmodTarget({ path: entry.path, draft: "0644" })}
                             >
-                              权限
+                              {t("ssh.common.perms")}
                             </ActionButton>
                             <ActionButton
                               size="sm"
@@ -3282,16 +3395,16 @@ function StandaloneHostDetail({
                                 void berthApi
                                   .removeSSHRemote(h.id, entry.path, true)
                                   .then(() => {
-                                    store.showToast(`已移除 ${entry.name}`);
+                                    store.showToast(t("ssh.detail.removedEntryToast", { name: entry.name }));
                                     return loadRemoteDir(h.id, remoteDir?.path || ".");
                                   })
                                   .catch((e) => setLocalError(classifyError(e as Error)))
                                   .finally(() => setBusyKey(null));
                               }}
                             >
-                              删除
+                              {t("ssh.common.delete")}
                             </ActionButton>
-                            <CopyPill label="路径" value={entry.path} />
+                            <CopyPill label={t("ssh.detail.copyPathBtn")} value={entry.path} />
                           </span>
                         </td>
                       </tr>
@@ -3307,18 +3420,18 @@ function StandaloneHostDetail({
       {resolvedTab === "recipes" ? (
         <div className="workspace-stack">
           {recipes.length === 0 ? (
-            <EmptyState summary="尚未配置运维配方" />
+            <EmptyState summary={t("ssh.detail.recipesEmpty")} />
           ) : (
             <div className="surface-card">
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>配方</th>
-                      <th>命令</th>
-                      <th>参数</th>
-                      <th className="col-center">适用</th>
-                      <th className="col-actions">操作</th>
+                      <th>{t("ssh.detail.colRecipe")}</th>
+                      <th>{t("ssh.detail.colCommand")}</th>
+                      <th>{t("ssh.detail.colParams")}</th>
+                      <th className="col-center">{t("ssh.detail.colApplicable")}</th>
+                      <th className="col-actions">{t("ssh.common.colActions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3360,7 +3473,7 @@ function StandaloneHostDetail({
                                     <TextField
                                       key={pName}
                                       type="text"
-                                      aria-label={`${rc.title} 参数 ${pName}`}
+                                      aria-label={t("ssh.detail.recipeParamAria", { title: rc.title, param: pName })}
                                       placeholder={pSpec.default || pName}
                                       value={currentParams[pName] ?? ""}
                                       onChange={(e) => {
@@ -3381,11 +3494,16 @@ function StandaloneHostDetail({
                           <td className="col-center">
                             <StatusBadge
                               tone={applicable ? "ok" : "neutral"}
-                              label={applicable ? "匹配" : "未探测"}
+                              label={t(applicable ? "ssh.detail.capMatched" : "ssh.detail.capUnprobed")}
                               tooltip={
                                 rc.capabilities?.length
-                                  ? `依赖远端能力：${rc.capabilities.join("、")}${applicable ? "（已就绪）" : "（未探测到或尚未采样）"}`
-                                  : "通用 Shell 配方，全部主机均可执行"
+                                  ? t("ssh.detail.capTooltip", {
+                                      caps: rc.capabilities.join(", "),
+                                      suffix: t(
+                                        applicable ? "ssh.detail.capReadySuffix" : "ssh.detail.capMissingSuffix",
+                                      ),
+                                    })
+                                  : t("ssh.detail.capGenericTooltip")
                               }
                             />
                           </td>
@@ -3398,7 +3516,7 @@ function StandaloneHostDetail({
                                   busy={busyKey === `rollback:${h.id}:${rc.id}`}
                                   onClick={() => void triggerRollbackRecipe(rc, currentParams)}
                                 >
-                                  回滚
+                                  {t("ssh.detail.rollbackBtn")}
                                 </ActionButton>
                               ) : null}
                               <ActionButton
@@ -3407,7 +3525,7 @@ function StandaloneHostDetail({
                                 busy={busyKey === `exec:${h.id}`}
                                 onClick={() => void triggerHostRun(rc.title, rc.command, rc.id, currentParams)}
                               >
-                                执行
+                                {t("ssh.detail.executeBtn")}
                               </ActionButton>
                             </span>
                           </td>
@@ -3448,48 +3566,50 @@ function StandaloneHostDetail({
             return (
               <div className="workspace-stack">
                 <div className="toolbar-row">
-                  <strong>远端 systemd 服务</strong>
-                  {opsSnapshot?.sampled_at ? <span className="collection-note">采样于 {opsSnapshot.sampled_at}</span> : null}
+                  <strong>{t("ssh.detail.servicesTitle")}</strong>
+                  {opsSnapshot?.sampled_at ? (
+                    <span className="collection-note">{t("ssh.detail.sampledAt", { time: opsSnapshot.sampled_at })}</span>
+                  ) : null}
                   <span className="toolbar-spacer" />
                   {allServices.length > 0 ? (
                     <>
                       <SearchField
                         value={serviceQuery}
                         onChange={setServiceQuery}
-                        label={`搜索 ${h.name} 服务`}
-                        placeholder="搜索单元或描述…"
+                        label={t("ssh.detail.searchServicesAria", { name: h.name })}
+                        placeholder={t("ssh.detail.searchServicesPlaceholder")}
                       />
                       <SegmentedPicker
-                        ariaLabel={`${h.name} 服务范围`}
+                        ariaLabel={t("ssh.detail.serviceScopeAria", { name: h.name })}
                         value={serviceScope}
                         options={[
-                          { value: "active", label: `运行与异常 ${activeServices.length}` },
-                          { value: "all", label: `全部 ${allServices.length}` },
+                          { value: "active", label: t("ssh.detail.serviceScopeActive", { count: activeServices.length }) },
+                          { value: "all", label: t("ssh.detail.serviceScopeAll", { count: allServices.length }) },
                         ]}
                         onChange={setServiceScope}
                       />
                     </>
                   ) : null}
                   <ActionButton size="sm" variant="ghost" busy={opsLoading} onClick={() => void loadHostOps(h.id)}>
-                    刷新服务
+                    {t("ssh.detail.refreshServicesBtn")}
                   </ActionButton>
                 </div>
                 {opsLoading && !opsSnapshot ? (
                   <SkeletonRows rows={3} />
                 ) : !opsSnapshot || allServices.length === 0 ? (
                   <EmptyState
-                    summary={opsSnapshot ? "未检测到活跃 systemd 服务" : "尚未采集远端服务"}
-                    actionLabel="采集服务列表"
+                    summary={opsSnapshot ? t("ssh.detail.noActiveServices") : t("ssh.detail.servicesNotCollected")}
+                    actionLabel={t("ssh.detail.collectServicesBtn")}
                     onAction={() => void loadHostOps(h.id)}
                   />
                 ) : visibleServices.length === 0 ? (
                   <EmptyState
                     summary={
                       serviceScope === "active" && svcQuery
-                        ? `运行与异常服务中未匹配“${serviceQuery.trim()}”`
-                        : `未匹配“${serviceQuery.trim()}”`
+                        ? t("ssh.detail.noMatchActiveServices", { query: serviceQuery.trim() })
+                        : t("ssh.detail.noMatchServices", { query: serviceQuery.trim() })
                     }
-                    actionLabel={serviceScope === "active" ? "在全部单元中搜索" : "清空搜索"}
+                    actionLabel={serviceScope === "active" ? t("ssh.detail.searchInAllUnits") : t("ssh.detail.clearSearch")}
                     onAction={() => {
                       if (serviceScope === "active") setServiceScope("all");
                       else setServiceQuery("");
@@ -3501,10 +3621,10 @@ function StandaloneHostDetail({
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th>单元</th>
-                            <th className="col-center">状态</th>
-                            <th>描述</th>
-                            <th className="col-actions">操作</th>
+                            <th>{t("ssh.detail.colUnit")}</th>
+                            <th className="col-center">{t("ssh.common.colStatus")}</th>
+                            <th>{t("ssh.detail.colDesc")}</th>
+                            <th className="col-actions">{t("ssh.common.colActions")}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -3516,7 +3636,7 @@ function StandaloneHostDetail({
                                   {svc.enabled ? (
                                     <StatusBadge
                                       tone={svc.enabled === "enabled" ? "ok" : "neutral"}
-                                      label={svc.enabled === "enabled" ? "开机自启" : svc.enabled}
+                                      label={svc.enabled === "enabled" ? t("ssh.detail.autoStartBadge") : svc.enabled}
                                     />
                                   ) : null}
                                 </div>
@@ -3546,7 +3666,7 @@ function StandaloneHostDetail({
                                     busy={busyKey === `unit:${h.id}:systemd:${svc.unit}:start`}
                                     onClick={() => void triggerUnitAction("systemd", "start", svc.unit)}
                                   >
-                                    启动
+                                    {t("ssh.common.start")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -3554,7 +3674,7 @@ function StandaloneHostDetail({
                                     busy={busyKey === `unit:${h.id}:systemd:${svc.unit}:restart`}
                                     onClick={() => void triggerUnitAction("systemd", "restart", svc.unit)}
                                   >
-                                    重启
+                                    {t("ssh.common.restart")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -3562,7 +3682,7 @@ function StandaloneHostDetail({
                                     busy={busyKey === `unit:${h.id}:systemd:${svc.unit}:reload`}
                                     onClick={() => void triggerUnitAction("systemd", "reload", svc.unit)}
                                   >
-                                    重载
+                                    {t("ssh.common.reload")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -3570,7 +3690,7 @@ function StandaloneHostDetail({
                                     busy={busyKey === `unit:${h.id}:systemd:${svc.unit}:stop`}
                                     onClick={() => void triggerUnitAction("systemd", "stop", svc.unit)}
                                   >
-                                    停止
+                                    {t("ssh.common.stop")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -3587,7 +3707,7 @@ function StandaloneHostDetail({
                                       )
                                     }
                                   >
-                                    {svc.enabled === "enabled" ? "禁自启" : "自启"}
+                                    {t(svc.enabled === "enabled" ? "ssh.detail.disableAutoStart" : "ssh.detail.enableAutoStart")}
                                   </ActionButton>
                                   <ActionButton
                                     size="sm"
@@ -3595,7 +3715,7 @@ function StandaloneHostDetail({
                                     busy={busyKey === `unitlog:${h.id}:${svc.unit}`}
                                     onClick={() => void viewUnitLog("systemd", svc.unit)}
                                   >
-                                    查看日志
+                                    {t("ssh.detail.viewLogBtn")}
                                   </ActionButton>
                                 </span>
                               </td>
@@ -3645,13 +3765,13 @@ function StandaloneHostDetail({
       {hostMenu ? (
         <AnchoredMenu
           anchor={hostMenu}
-          label={`主机 ${h.name} 操作`}
+          label={t("ssh.detail.hostMenuAria", { name: h.name })}
           onClose={() => setHostMenu(null)}
           items={[
             ...(embeddedInPane
               ? [
                   {
-                    label: "在独立主机窗口打开",
+                    label: t("ssh.detail.menuOpenHostWindow"),
                     action: () =>
                       void berthApi
                         .openSSHHostWindow(h.id, h.name, resolvedTab)
@@ -3660,41 +3780,41 @@ function StandaloneHostDetail({
                 ]
               : []),
             {
-              label: "打开本地↔远端双栏 SFTP",
+              label: t("ssh.detail.menuOpenDualSftp"),
               action: () => {
                 store.setActiveSSHHostId(h.id);
                 store.setHostsTab("sftp");
               },
             },
             {
-              label: "定时备份与零停机迁出",
+              label: t("ssh.detail.menuBackupMigrate"),
               action: () => {
                 store.setActiveSSHHostId(h.id);
                 store.setHostsTab("backup");
               },
             },
             {
-              label: "弹出独立终端窗口",
+              label: t("ssh.detail.menuOpenTerminalWindow"),
               action: () =>
                 void berthApi.openSSHTerminalWindow(h.id).catch((e) => setLocalError(classifyError(e as Error))),
             },
             {
-              label: "使用系统外部终端连接",
+              label: t("ssh.detail.menuSystemTerminal"),
               action: () =>
                 void berthApi.openSSHHostSystemTerminal(h.id).catch((e) => setLocalError(classifyError(e as Error))),
             },
             {
-              label: "复制 ssh 命令",
+              label: t("ssh.detail.copySshCmd"),
               action: () => {
                 const cmd = buildSSHCommand(h);
                 void navigator.clipboard
                   .writeText(cmd)
-                  .then(() => store.showToast(`已复制：${cmd}`))
+                  .then(() => store.showToast(t("ssh.detail.copiedToast", { cmd })))
                   .catch(() => undefined);
               },
             },
             {
-              label: "删除主机",
+              label: t("ssh.detail.deleteHostLabel"),
               danger: true,
               dividerBefore: true,
               action: () => setDeleteConfirmOpen(true),
@@ -3706,10 +3826,10 @@ function StandaloneHostDetail({
       <ConfirmDialog
         open={deleteConfirmOpen}
         danger
-        title="删除远程主机"
+        title={t("ssh.detail.deleteHostTitle")}
         items={[`${h.name} · ${h.user}@${h.host}:${h.port}`]}
-        consequence="将驱逐连接池会话并清理托管钥匙串凭据。删除后无法撤回，需要重新添加主机和凭据。"
-        confirmLabel="删除主机"
+        consequence={t("ssh.detail.deleteHostConsequence")}
+        confirmLabel={t("ssh.detail.deleteHostLabel")}
         busy={busyKey === `delhost:${h.id}`}
         error={deleteError}
         onConfirm={() => {
@@ -3719,7 +3839,7 @@ function StandaloneHostDetail({
             .deleteSSHHost(h.id)
             .then(() => {
               setDeleteConfirmOpen(false);
-              store.showToast(`已删除远程主机 ${h.name}`);
+              store.showToast(t("ssh.detail.deletedHostToast", { name: h.name }));
               if (embeddedInPane && store.rightDockFocus?.entityType === "host" && store.rightDockFocus?.entityId === h.id) {
                 store.clearRightDockFocus();
               }
@@ -3737,16 +3857,14 @@ function StandaloneHostDetail({
       <ConfirmDialog
         open={Boolean(pendingProdExec)}
         danger
-        title="在生产主机执行"
+        title={t("ssh.detail.prodExecTitle")}
         items={pendingProdExec ? [pendingProdExec.command] : []}
         consequence={
-          pendingProdExec ? (
-            <>
-              将在生产主机 <strong>{h.name}</strong> 上执行「{pendingProdExec.title}」。
-            </>
-          ) : null
+          pendingProdExec
+            ? t("ssh.detail.prodExecConsequence", { name: h.name, title: pendingProdExec.title })
+            : null
         }
-        confirmLabel="只这一次"
+        confirmLabel={t("ssh.detail.confirmOnceBtn")}
         secondary={
           <ActionButton
             onClick={() => {
@@ -3766,7 +3884,7 @@ function StandaloneHostDetail({
                 .catch((e) => setLocalError(classifyError(e as Error)));
             }}
           >
-            批准该机 30 分钟
+            {t("ssh.detail.grantHostBtn")}
           </ActionButton>
         }
         onConfirm={() => {
@@ -3784,21 +3902,23 @@ function StandaloneHostDetail({
 
       <ConfirmDialog
         open={deployKeyOpen}
-        title="改用 ed25519 密钥"
+        title={t("ssh.detail.deployKeyTitle")}
         items={[`${h.name} · ${h.user}@${h.host}:${h.port}`]}
         consequence={
           <>
-            公钥将追加到远端 <code>~/.ssh/authorized_keys</code>，之后改用密钥认证，原密码不受影响。
+            {splitInlineCode(t("ssh.detail.deployKeyConsequence")).map((seg, i) =>
+              seg.code ? <code key={i}>{seg.text}</code> : <span key={i}>{seg.text}</span>,
+            )}
           </>
         }
-        confirmLabel="生成并部署"
+        confirmLabel={t("ssh.detail.deployKeyConfirm")}
         onConfirm={() => {
           setDeployKeyOpen(false);
           setBusyKey(`ed25519:${h.id}`);
           void berthApi
             .deploySSHManagedKey(h.id)
             .then(() => store.refreshSSH())
-            .then(() => store.showToast("已生成 ed25519 密钥并部署至远端 authorized_keys"))
+            .then(() => store.showToast(t("ssh.detail.deployKeyToast")))
             .catch((e) => setLocalError(classifyError(e as Error)))
             .finally(() => setBusyKey(null));
         }}
@@ -3814,6 +3934,7 @@ function StandaloneHostDetail({
  */
 function HostsVaultListView() {
   const store = useBerthStore();
+  const { t, locale } = useI18n();
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   const [envFilter, setEnvFilter] = useState<HostEnvFilter>("all");
   const [groupFilter, setGroupFilter] = useState<string>("all");
@@ -3868,10 +3989,10 @@ function HostsVaultListView() {
 
   const hasHostAlert = (h: SSHHostView) => {
     const p = probes[h.id];
-    const t = testResults[h.id];
+    const testRes = testResults[h.id];
     if (h.days_until_expiry !== undefined && h.days_until_expiry <= 7) return true;
     if (p && (!p.reachable || Boolean(p.alert) || p.disk_pct >= 90)) return true;
-    if (t && !t.reachable) return true;
+    if (testRes && !testRes.reachable) return true;
     return false;
   };
 
@@ -3883,15 +4004,15 @@ function HostsVaultListView() {
     }
     return [...counts.entries()]
       .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
-  }, [hosts]);
+      .sort((a, b) => a.name.localeCompare(b.name, locale));
+  }, [hosts, locale]);
 
   const filteredHosts = useMemo(() => {
     const q = vaultQuery.trim().toLowerCase();
     return [...hosts]
       .sort((a, b) => {
         if (Boolean(a.starred) !== Boolean(b.starred)) return a.starred ? -1 : 1;
-        return a.name.localeCompare(b.name, "zh-CN");
+        return a.name.localeCompare(b.name, locale);
       })
       .filter((h) => {
         if (envFilter === "alert" && !hasHostAlert(h)) return false;
@@ -3911,7 +4032,7 @@ function HostsVaultListView() {
         );
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hosts, envFilter, groupFilter, vaultQuery, probes, testResults]);
+  }, [hosts, envFilter, groupFilter, vaultQuery, probes, testResults, locale]);
 
   const groupedHostSections = useMemo(() => {
     const map = new Map<string, SSHHostView[]>();
@@ -3925,9 +4046,9 @@ function HostsVaultListView() {
     return [...map.entries()].sort((a, b) => {
       if (!a[0]) return 1;
       if (!b[0]) return -1;
-      return a[0].localeCompare(b[0], "zh-CN");
+      return a[0].localeCompare(b[0], locale);
     });
-  }, [filteredHosts]);
+  }, [filteredHosts, locale]);
 
   const probeOne = async (id: string) => {
     setBusyKey(`probe:${id}`);
@@ -3966,7 +4087,7 @@ function HostsVaultListView() {
         }),
       );
       await store.refreshSSH();
-      store.showToast(`已刷新 ${hosts.length} 台主机状态`);
+      store.showToast(t("ssh.vault.probedAllToast", { count: hosts.length }));
     } finally {
       setProbingIds(new Set());
       setProbingAll(false);
@@ -3980,20 +4101,38 @@ function HostsVaultListView() {
       const res = await berthApi.testSSHHost(h.id);
       setTestResults((cur) => ({ ...cur, [h.id]: res }));
       if (res.reachable) {
-        store.showToast(`${h.name} 连通正常 · ${res.latency_ms} ms${res.banner ? ` · ${res.banner}` : ""}`);
+        store.showToast(
+          t("ssh.create.testOkToast", {
+            name: h.name,
+            ms: res.latency_ms,
+            banner: res.banner ? ` · ${res.banner}` : "",
+          }),
+        );
       } else if (isHostKeyFailure(res)) {
         store.focusRightDock({ entityType: "host", entityId: h.id, workspace: "hosts", forceOpen: true });
       } else if (res.failure === "auth") {
         setLocalError({
           kind: "blocked",
-          message: `${h.name} 认证失败：主机密钥已通过校验，请检查密码、私钥或口令。${res.detail ? `（${res.detail}）` : ""}`,
+          message: t("ssh.detail.errAuth", {
+            name: h.name,
+            detail: res.detail ? ` (${res.detail})` : "",
+          }),
         });
       } else if (res.failure === "config") {
-        setLocalError({ kind: "business", message: `${h.name} 配置有误：${res.detail || "请检查主机配置"}` });
+        setLocalError({
+          kind: "business",
+          message: t("ssh.detail.errConfig", {
+            name: h.name,
+            detail: res.detail || t("ssh.detail.errConfigFallback"),
+          }),
+        });
       } else {
         setLocalError({
           kind: "network",
-          message: `${h.name} 网络不可达：${res.detail || "无法连接到目标主机"}`,
+          message: t("ssh.detail.errNetwork", {
+            name: h.name,
+            detail: res.detail || t("ssh.detail.errNetworkFallback"),
+          }),
         });
       }
     } catch (err) {
@@ -4012,9 +4151,9 @@ function HostsVaultListView() {
       store.showToast(
         approved
           ? sessionMinutes > 0
-            ? `已批准执行并开启该主机 ${sessionMinutes} 分钟免审`
-            : "已批准 Agent 执行该命令"
-          : "已拒绝该远程执行请求",
+            ? t("ssh.vault.approvalGrantedToast", { minutes: sessionMinutes })
+            : t("ssh.vault.approvalOnceToast")
+          : t("ssh.vault.approvalRejectedToast"),
         approved ? "ok" : "info",
       );
     } catch (err) {
@@ -4057,9 +4196,14 @@ function HostsVaultListView() {
       addrText,
       h.group ? h.group : undefined,
       h.provider ? h.provider : undefined,
-      probe?.os || (h.auth_mode === "key" ? "密钥" : h.auth_mode === "agent" ? "ssh-agent" : "密码"),
-      h.project_id ? `项目 ${linkedProject?.name || h.project_id}` : undefined,
-      h.proxy_jump ? `跳板 ${h.proxy_jump}` : undefined,
+      probe?.os ||
+        (h.auth_mode === "key"
+          ? t("ssh.vault.authKeyShort")
+          : h.auth_mode === "agent"
+            ? "ssh-agent"
+            : t("ssh.vault.authPwdShort")),
+      h.project_id ? t("ssh.vault.subtitleProject", { name: linkedProject?.name || h.project_id }) : undefined,
+      h.proxy_jump ? t("ssh.vault.jumpPrefix", { jump: h.proxy_jump }) : undefined,
       firstNoteLine || undefined,
     ]
       .filter(Boolean)
@@ -4081,16 +4225,16 @@ function HostsVaultListView() {
           <ActionButton
             size="sm"
             variant="secondary"
-            title="打开多标签终端工作台；中键新开独立终端窗口"
-            shortcut={store.middleClickNewWindow ? "中键新窗" : undefined}
+            title={t("ssh.vault.termBtnTooltip")}
+            shortcut={store.middleClickNewWindow ? t("ssh.vault.middleClickShortcut") : undefined}
             onClick={() => store.openHostWorkbench(h.id)}
           >
-            终端
+            {t("ssh.detail.terminalBtn")}
           </ActionButton>
         </span>
         <IconButton
           icon="menu"
-          label={`更多操作 · ${h.name}`}
+          label={t("ssh.detail.moreActionsAria", { name: h.name })}
           expanded={hostMenu?.host.id === h.id}
           onClick={(e) => openHostMenu(h, e)}
         />
@@ -4130,7 +4274,7 @@ function HostsVaultListView() {
                 </span>
                 <Tooltip
                   label={probe?.os ? `${addrText} · ${probe.os}` : addrText}
-                  shortcut={store.middleClickNewWindow ? "中键新窗" : undefined}
+                  shortcut={store.middleClickNewWindow ? t("ssh.vault.middleClickShortcut") : undefined}
                 >
                   <span className="ssh-vault-card-sub tabular-nums">{addrText}</span>
                 </Tooltip>
@@ -4147,7 +4291,7 @@ function HostsVaultListView() {
             {probe?.reachable ? (
               <HostVitalMiniBars variant="tile" cpu={probe.cpu_pct} mem={probe.mem_pct} disk={probe.disk_pct} />
             ) : isHostProbing ? (
-              <span className="ssh-tile-diag">正在采集连通性与系统负载…</span>
+              <span className="ssh-tile-diag">{t("ssh.vault.probingMetrics")}</span>
             ) : (probe && !probe.reachable) || (testRes && !testRes.reachable) ? (
               <>
                 <Tooltip label={liveState.detail}>
@@ -4156,14 +4300,14 @@ function HostsVaultListView() {
                   </span>
                 </Tooltip>
                 <ActionButton size="sm" variant="ghost" onClick={() => void probeOne(h.id)}>
-                  重试
+                  {t("ssh.vault.retryBtn")}
                 </ActionButton>
               </>
             ) : (
               <>
-                <span className="ssh-tile-diag">尚未采集负载指标</span>
+                <span className="ssh-tile-diag">{t("ssh.vault.notProbedYet")}</span>
                 <ActionButton size="sm" variant="ghost" onClick={() => void probeOne(h.id)}>
-                  探测
+                  {t("ssh.common.probe")}
                 </ActionButton>
               </>
             )}
@@ -4176,7 +4320,9 @@ function HostsVaultListView() {
                 label={envLabel(h.env_tag)}
                 title={describeHostEnvTooltip(h.env_tag, h.require_confirm)}
               />
-              {h.group ? <TagPill tone="muted" label={h.group} title={`主机分组：${h.group}`} /> : null}
+              {h.group ? (
+                <TagPill tone="muted" label={h.group} title={t("ssh.vault.groupBadgeTooltip", { group: h.group })} />
+              ) : null}
               {expiryInfo?.urgent ? (
                 <StatusBadge tone={expiryInfo.tone} label={expiryInfo.label} tooltip={expiryInfo.tooltip} />
               ) : null}
@@ -4220,8 +4366,8 @@ function HostsVaultListView() {
             {hostApprovedSec > 0 ? (
               <TagPill
                 tone="accent"
-                label={`免审 ${Math.max(1, Math.ceil(hostApprovedSec / 60))}m`}
-                title={`当前会话已临时批准该主机免二次确认（剩余约 ${Math.max(1, Math.ceil(hostApprovedSec / 60))} 分钟）`}
+                label={t("ssh.detail.approvedPill", { mins: Math.max(1, Math.ceil(hostApprovedSec / 60)) })}
+                title={t("ssh.detail.approvedTooltip", { mins: Math.max(1, Math.ceil(hostApprovedSec / 60)) })}
               />
             ) : null}
           </div>
@@ -4261,19 +4407,19 @@ function HostsVaultListView() {
           <SearchField
             value={vaultQuery}
             onChange={setVaultQuery}
-            label="搜索远程主机"
-            placeholder="搜索名称、IP、分组…"
+            label={t("ssh.vault.searchAria")}
+            placeholder={t("ssh.vault.searchPlaceholder")}
           />
           <FilterChipBar<HostEnvFilter>
-            ariaLabel="筛选主机环境"
+            ariaLabel={t("ssh.vault.envFilterAria")}
             value={envFilter}
             onChange={setEnvFilter}
             items={[
-              { value: "all", label: "全部", count: hosts.length },
-              { value: "prod", label: "生产", count: hosts.filter((h) => h.env_tag === "prod").length },
-              { value: "staging", label: "测试", count: hosts.filter((h) => h.env_tag === "staging").length },
-              { value: "dev", label: "开发", count: hosts.filter((h) => h.env_tag === "dev").length },
-              { value: "alert", label: "有告警", count: alertCount },
+              { value: "all", label: t("ssh.env.all"), count: hosts.length },
+              { value: "prod", label: t("ssh.env.prod"), count: hosts.filter((h) => h.env_tag === "prod").length },
+              { value: "staging", label: t("ssh.env.staging"), count: hosts.filter((h) => h.env_tag === "staging").length },
+              { value: "dev", label: t("ssh.env.dev"), count: hosts.filter((h) => h.env_tag === "dev").length },
+              { value: "alert", label: t("ssh.env.alert"), count: alertCount },
             ]}
           />
         </div>
@@ -4283,8 +4429,10 @@ function HostsVaultListView() {
             <>
               <StatusBadge
                 tone="danger"
-                label={`生产免审 ${Math.max(1, Math.ceil(pool.approval_remain_sec / 60))}m`}
-                tooltip={`全局生产主机临时免审生效中（剩余 ${pool.approval_remain_sec} 秒），期满自动恢复强制确认`}
+                label={t("ssh.vault.prodApprovedBadge", {
+                  mins: Math.max(1, Math.ceil(pool.approval_remain_sec / 60)),
+                })}
+                tooltip={t("ssh.vault.prodApprovedTooltip", { secs: pool.approval_remain_sec })}
               />
               <ActionButton
                 size="sm"
@@ -4295,30 +4443,30 @@ function HostsVaultListView() {
                   void berthApi
                     .revokeSSHSessionApproval()
                     .then(() => store.refreshSSH())
-                    .then(() => store.showToast("已收回生产主机免审批准"))
+                    .then(() => store.showToast(t("ssh.vault.revokedProdToast")))
                     .catch((e) => setLocalError(classifyError(e as Error)))
                     .finally(() => setBusyKey(null));
                 }}
               >
-                收回
+                {t("ssh.vault.revokeBtn")}
               </ActionButton>
             </>
           ) : null}
           <IconButton
             icon="refresh"
-            label="刷新全部主机状态"
+            label={t("ssh.vault.refreshAllAria")}
             spinning={probingAll}
             disabled={hosts.length === 0}
             onClick={() => void probeAllHosts()}
           />
           <SegmentedPicker
             size="sm"
-            ariaLabel="主机视图切换"
+            ariaLabel={t("ssh.vault.viewModeAria")}
             value={viewMode}
             onChange={setViewMode}
             options={[
-              { value: "list", label: "列表" },
-              { value: "grid", label: "宫格" },
+              { value: "list", label: t("ssh.vault.viewList") },
+              { value: "grid", label: t("ssh.vault.viewGrid") },
             ]}
           />
           <span className="desktop-toolbar-sep" aria-hidden="true" />
@@ -4334,7 +4482,7 @@ function HostsVaultListView() {
               })
             }
           >
-            密钥与隧道
+            {t("ssh.vault.keysTunnelsBtn")}
           </ActionButton>
           <ActionButton
             size="sm"
@@ -4348,7 +4496,7 @@ function HostsVaultListView() {
               })
             }
           >
-            导入配置
+            {t("ssh.vault.importConfigBtn")}
           </ActionButton>
           <ActionButton
             size="sm"
@@ -4362,7 +4510,7 @@ function HostsVaultListView() {
               })
             }
           >
-            批量执行
+            {t("ssh.vault.batchExecBtn")}
           </ActionButton>
           <ActionButton
             size="sm"
@@ -4376,18 +4524,24 @@ function HostsVaultListView() {
               })
             }
           >
-            + 添加主机
+            {t("ssh.vault.addHostBtn")}
           </ActionButton>
         </div>
       </div>
 
       {hosts.length > 0 ? (
         <Disclosure
-          title="主机态势与连接池摘要"
+          title={t("ssh.vault.summaryTitle")}
           meta={[
-            `在线 ${onlineCount}/${hosts.length}`,
-            alertCount > 0 ? `告警 ${alertCount}` : "",
-            pool ? `连接池 ${pool.active_connections}/${pool.max_connections} · 复用 ${pool.reuses} 次` : "",
+            t("ssh.vault.summaryOnline", { online: onlineCount, total: hosts.length }),
+            alertCount > 0 ? t("ssh.vault.summaryAlerts", { count: alertCount }) : "",
+            pool
+              ? t("ssh.vault.summaryPool", {
+                  active: pool.active_connections,
+                  max: pool.max_connections,
+                  reuses: pool.reuses,
+                })
+              : "",
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -4395,13 +4549,16 @@ function HostsVaultListView() {
           {focusedHost && summaryProbe?.reachable ? (
             <HostStatusRings probe={summaryProbe} hostName={focusedHost.name} />
           ) : (
-            <div className="collection-note">选中主机完成连通探测后可在此查看资源态势环。</div>
+            <div className="collection-note">{t("ssh.vault.summaryPlaceholder")}</div>
           )}
         </Disclosure>
       ) : null}
 
       {pendingHostApprovals.length > 0 ? (
-        <SurfacePanel title="待确认远程执行请求" meta={`${pendingHostApprovals.length} 条来自 Agent / CLI`}>
+        <SurfacePanel
+          title={t("ssh.vault.pendingApprovalsTitle")}
+          meta={t("ssh.vault.pendingApprovalsMeta", { count: pendingHostApprovals.length })}
+        >
           <div className="workspace-stack">
             {pendingHostApprovals.map((req) => {
               const targetHost = hosts.find((x) => x.id === req.host_id);
@@ -4413,14 +4570,14 @@ function HostsVaultListView() {
                     title={`${hostTitle} · ${req.who || "cli"}`}
                     description={req.reason ? `${req.command} · ${req.reason}` : req.command}
                   >
-                    <CopyPill label="复制命令" value={req.command} />
+                    <CopyPill label={t("ssh.vault.copyCmdBtn")} value={req.command} />
                     <ActionButton
                       size="sm"
                       variant="ghost"
                       disabled={isBusy}
                       onClick={() => void resolveAgentApproval(req, false, 0)}
                     >
-                      拒绝
+                      {t("ssh.vault.rejectBtn")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -4428,7 +4585,7 @@ function HostsVaultListView() {
                       busy={isBusy}
                       onClick={() => void resolveAgentApproval(req, true, 30)}
                     >
-                      批准并免审 30 分钟
+                      {t("ssh.vault.approve30Btn")}
                     </ActionButton>
                     <ActionButton
                       size="sm"
@@ -4436,7 +4593,7 @@ function HostsVaultListView() {
                       busy={isBusy}
                       onClick={() => void resolveAgentApproval(req, true, 0)}
                     >
-                      只批准这一次
+                      {t("ssh.vault.approveOnceBtn")}
                     </ActionButton>
                   </SettingRow>
                 </div>
@@ -4449,17 +4606,17 @@ function HostsVaultListView() {
       {hostGroups.length > 0 ? (
         <div className="toolbar-row">
           <FilterChipBar<string>
-            ariaLabel="按分组筛选远程主机"
+            ariaLabel={t("ssh.vault.groupFilterAria")}
             value={groupFilter}
             onChange={setGroupFilter}
             items={[
-              { value: "all", label: "全部分组", count: hosts.length },
+              { value: "all", label: t("ssh.vault.allGroups"), count: hosts.length },
               ...hostGroups.map((g) => ({ value: g.name, label: g.name, count: g.count })),
               ...(hosts.some((h) => !(h.group ?? "").trim())
                 ? [
                     {
                       value: "__ungrouped__",
-                      label: "未分组",
+                      label: t("ssh.vault.ungrouped"),
                       count: hosts.filter((h) => !(h.group ?? "").trim()).length,
                     },
                   ]
@@ -4470,8 +4627,8 @@ function HostsVaultListView() {
             <span className="toolbar-row">
               <TextField
                 type="text"
-                aria-label="重命名分组"
-                placeholder="输入新分组名称（留空移出分组）"
+                aria-label={t("ssh.vault.renameGroupAria")}
+                placeholder={t("ssh.vault.renameGroupPlaceholder")}
                 value={renamingGroup.draft}
                 onChange={(e) => setRenamingGroup({ ...renamingGroup, draft: e.target.value })}
               />
@@ -4486,17 +4643,17 @@ function HostsVaultListView() {
                     .then((cnt) => {
                       setRenamingGroup(null);
                       setGroupFilter("all");
-                      store.showToast(`已批量更新 ${cnt} 台主机的分组`);
+                      store.showToast(t("ssh.vault.renamedGroupToast", { count: cnt }));
                       return store.refreshSSH();
                     })
                     .catch((e) => setLocalError(classifyError(e as Error)))
                     .finally(() => setBusyKey(null));
                 }}
               >
-                保存组名
+                {t("ssh.vault.saveGroupBtn")}
               </ActionButton>
               <ActionButton size="sm" variant="ghost" onClick={() => setRenamingGroup(null)}>
-                取消
+                {t("ssh.common.cancel")}
               </ActionButton>
             </span>
           ) : null}
@@ -4506,8 +4663,8 @@ function HostsVaultListView() {
       {filteredHosts.length === 0 ? (
         <div className="workspace-stack">
           <EmptyState
-            summary={hosts.length === 0 ? "尚未登记远程主机" : "没有匹配当前筛选条件的远程主机"}
-            actionLabel={hosts.length === 0 ? "+ 添加第一台主机" : "显示全部主机"}
+            summary={hosts.length === 0 ? t("ssh.vault.emptyHosts") : t("ssh.vault.emptyFiltered")}
+            actionLabel={hosts.length === 0 ? t("ssh.vault.addFirstHost") : t("ssh.vault.showAllHosts")}
             onAction={
               hosts.length === 0
                 ? () =>
@@ -4537,7 +4694,7 @@ function HostsVaultListView() {
                   })
                 }
               >
-                从 ~/.ssh/config 一键导入
+                {t("ssh.vault.importSshConfigBtn")}
               </ActionButton>
             </div>
           ) : null}
@@ -4557,16 +4714,16 @@ function HostsVaultListView() {
                     onClick={() => setCollapsedGroups((cur) => ({ ...cur, [groupKey]: !cur[groupKey] }))}
                   >
                     <MorphIcon name={isCollapsed ? "chevron-right" : "chevron-down"} size={15} />
-                    <strong>{groupName || "未分组主机"}</strong>
+                    <strong>{groupName || t("ssh.vault.ungroupedSection")}</strong>
                   </button>
-                  <StatusBadge tone="neutral" label={`${groupItems.length} 台`} />
+                  <StatusBadge tone="neutral" label={t("ssh.vault.groupCount", { count: groupItems.length })} />
                   {groupName ? (
                     <ActionButton
                       size="sm"
                       variant="ghost"
                       onClick={() => setRenamingGroup({ oldName: groupName, draft: groupName })}
                     >
-                      重命名组
+                      {t("ssh.vault.renameGroupBtn")}
                     </ActionButton>
                   ) : null}
                 </div>
@@ -4590,58 +4747,58 @@ function HostsVaultListView() {
       {hostMenu ? (
         <AnchoredMenu
           anchor={hostMenu.anchor}
-          label={`主机 ${hostMenu.host.name} 操作`}
+          label={t("ssh.detail.hostMenuAria", { name: hostMenu.host.name })}
           onClose={() => setHostMenu(null)}
           items={[
             {
-              label: "在右侧打开详情",
+              label: t("ssh.vault.menuOpenRightPane"),
               action: () => selectHostInRightPane(hostMenu.host),
             },
             {
-              label: "编辑主机",
+              label: t("ssh.vault.menuEditHost"),
               action: () => selectHostInRightPane(hostMenu.host, "edit"),
             },
             {
-              label: "打开双栏 SFTP",
+              label: t("ssh.vault.menuOpenSftp"),
               action: () => {
                 store.setActiveSSHHostId(hostMenu.host.id);
                 store.setHostsTab("sftp");
               },
             },
             {
-              label: "在独立窗口打开",
+              label: t("ssh.vault.menuOpenDetached"),
               action: () =>
                 void berthApi
                   .openSSHHostWindow(hostMenu.host.id, hostMenu.host.name)
                   .catch((e) => setLocalError(classifyError(e as Error))),
             },
             {
-              label: "立即探测",
+              label: t("ssh.vault.menuProbeNow"),
               action: () => void probeOne(hostMenu.host.id),
             },
             {
-              label: "测试连接",
+              label: t("ssh.vault.menuTestConn"),
               action: () => void testOne(hostMenu.host),
             },
             {
-              label: "定时备份与零停机迁出",
+              label: t("ssh.detail.menuBackupMigrate"),
               action: () => {
                 store.setActiveSSHHostId(hostMenu.host.id);
                 store.setHostsTab("backup");
               },
             },
             {
-              label: "复制 ssh 命令",
+              label: t("ssh.detail.copySshCmd"),
               action: () => {
                 const cmd = buildSSHCommand(hostMenu.host);
                 void navigator.clipboard
                   .writeText(cmd)
-                  .then(() => store.showToast(`已复制：${cmd}`))
+                  .then(() => store.showToast(t("ssh.detail.copiedToast", { cmd })))
                   .catch(() => undefined);
               },
             },
             {
-              label: "删除主机",
+              label: t("ssh.detail.deleteHostLabel"),
               danger: true,
               dividerBefore: true,
               action: () => setDeleteHost(hostMenu.host),
@@ -4653,10 +4810,10 @@ function HostsVaultListView() {
       <ConfirmDialog
         open={Boolean(deleteHost)}
         danger
-        title="删除远程主机"
+        title={t("ssh.detail.deleteHostTitle")}
         items={deleteHost ? [`${deleteHost.name} · ${deleteHost.user}@${deleteHost.host}:${deleteHost.port}`] : []}
-        consequence="将驱逐连接池会话并清理托管钥匙串凭据。删除后无法撤回，需要重新添加主机和凭据。"
-        confirmLabel="删除主机"
+        consequence={t("ssh.detail.deleteHostConsequence")}
+        confirmLabel={t("ssh.detail.deleteHostLabel")}
         busy={Boolean(deleteHost) && busyKey === `delhost:${deleteHost?.id}`}
         error={deleteHostError}
         onConfirm={() => {
@@ -4671,7 +4828,7 @@ function HostsVaultListView() {
               if (store.rightDockFocus?.entityType === "host" && store.rightDockFocus?.entityId === target.id) {
                 store.clearRightDockFocus();
               }
-              store.showToast(`已删除远程主机 ${target.name}`);
+              store.showToast(t("ssh.detail.deletedHostToast", { name: target.name }));
               return store.refreshSSH();
             })
             .catch((e) => setDeleteHostError(classifyError(e as Error)))

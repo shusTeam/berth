@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import type { ProbeTrendPoint } from "../api/types";
+import { useI18n } from "../i18n";
 
 export interface HostTrendSparklineProps {
   points?: ProbeTrendPoint[];
@@ -37,6 +38,7 @@ export function HostTrendSparkline({
   tone = "blue",
   label,
 }: HostTrendSparklineProps) {
+  const { t } = useI18n();
   const gradId = useId().replace(/:/g, "");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -73,7 +75,7 @@ export function HostTrendSparkline({
   return (
     <div
       className="ssh-sparkline-box"
-      aria-label={`${label} 趋势，当前 ${Math.round(latest)}%`}
+      aria-label={t("common.chart.sparklineAria", { label, pct: Math.round(latest) })}
       onMouseLeave={() => setHoverIdx(null)}
       onMouseMove={(e) => {
         const rect = e.currentTarget.getBoundingClientRect();

@@ -279,6 +279,9 @@
   --dock-chevron-w: 25px;
   --dock-count-min-w: 21px;
   --dock-count-h: 17px;
+  --updater-progress-h: 7px;
+  --updater-notes-min-h: 121px;
+  --updater-notes-max-h: 235px;
 
   --motion-exit: 135ms;
   --motion-fast: 145ms;

@@ -473,8 +473,13 @@ describe("第二轮现代桌面质感精修核心单测", () => {
       expect(sentEntry.port).toBe(2222);
       expect(sentEntry.note).toBe("主力边缘节点");
 
-      // 保存完成后关闭编辑表单并同步更新一级主列表展示地址与备注
-      expect(rightPane?.textContent).not.toContain("编辑主机配置");
+      // 保存完成后折叠编辑表单并同步更新一级主列表展示地址与备注
+      const editCollapse = Array.from(rightPane!.querySelectorAll<HTMLElement>(".collapse-grid")).find((el) =>
+        el.textContent?.includes("编辑主机配置"),
+      );
+      expect(editCollapse).toBeTruthy();
+      expect(editCollapse?.getAttribute("data-open")).toBe("false");
+      expect(editCollapse?.getAttribute("aria-hidden")).toBe("true");
       expect(foldCard?.textContent).toContain("root@caowo.fun:2222");
       expect(foldCard?.textContent).toContain("主力边缘节点");
     } finally {

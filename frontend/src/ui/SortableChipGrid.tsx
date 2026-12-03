@@ -1,4 +1,5 @@
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useI18n } from "../i18n";
 import { ActionButton } from "./primitives";
 
 export interface SortableChipItem {
@@ -43,6 +44,7 @@ export function SortableChipGrid({
   headerSlot?: ReactNode;
   detailSlot?: ReactNode;
 }) {
+  const { t } = useI18n();
   const [undoStack, setUndoStack] = useState<SortableChipState[]>([]);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ zone: "0" | "1" | "off"; index: number } | null>(null);
@@ -183,7 +185,7 @@ export function SortableChipGrid({
       })}
       {dropHint?.zone === zone && dropHint.index >= keys.length ? <span className="sortable-insert-bar" aria-hidden="true" /> : null}
       {zone === "off" && keys.length === 0 ? (
-        <span className="collection-note">默认全部显示；把指标拖到这里或按 ↓ 即可隐藏</span>
+        <span className="collection-note">{t("common.chipGrid.hiddenEmptyHint")}</span>
       ) : null}
     </div>
   );
@@ -194,20 +196,20 @@ export function SortableChipGrid({
         {headerSlot}
         <span className="toolbar-spacer" />
         <ActionButton size="sm" disabled={undoStack.length === 0} onClick={handleUndo}>
-          撤销
+          {t("common.chipGrid.undo")}
         </ActionButton>
         <ActionButton size="sm" onClick={() => { pushUndo(); onReset(); }}>
-          重置
+          {t("common.chipGrid.reset")}
         </ActionButton>
       </div>
       <div className="collection-note">
-        拖动调整顺序或换行；拖进「未显示」即隐藏；点指标设阈值；键盘 ←→ 调顺序、↑↓ 换行
+        {t("common.chipGrid.help")}
       </div>
       <div className="sortable-preview-box" data-tone={surfaceTone}>
-        {renderZone("0", "第 1 行", visibleRow0)}
-        {renderZone("1", "第 2 行", visibleRow1)}
+        {renderZone("0", t("common.chipGrid.row1"), visibleRow0)}
+        {renderZone("1", t("common.chipGrid.row2"), visibleRow1)}
       </div>
-      {renderZone("off", "未显示", hiddenKeys)}
+      {renderZone("off", t("common.chipGrid.hidden"), hiddenKeys)}
       {detailSlot}
     </div>
   );
