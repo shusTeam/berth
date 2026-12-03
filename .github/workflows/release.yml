@@ -189,6 +189,7 @@ jobs:
           sed -i "s/__TAG__/${RELEASE_TAG}/g; s/__VER__/${RELEASE_VERSION}/g" release-notes.md
       - name: Generate manifest and checksums
         env:
+          CGO_ENABLED: "0"
           BERTH_UPDATER_PRIVATE_KEY: ${{ secrets.BERTH_UPDATER_PRIVATE_KEY }}
           BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
         run: |
