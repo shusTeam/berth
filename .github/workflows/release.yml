@@ -97,11 +97,7 @@ jobs:
   build-darwin:
     if: github.repository == 'shusTeam/berth'
     needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        arch: [arm64, amd64]
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -126,24 +122,21 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/dmg-venv"
           "$RUNNER_TEMP/dmg-venv/bin/pip" install --quiet --upgrade pip dmgbuild
-      - name: Build macOS packages (${{ matrix.arch }})
+      - name: Build macOS packages (arm64 & amd64)
         env:
           BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
           APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
           APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
         run: |
           pnpm --dir frontend install --frozen-lockfile
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            pnpm --dir frontend build
-            go run ./scripts/sync_assets.go
-            BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./...
-            python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch "${{ matrix.arch }}" --out dist --skip-frontend --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
-          else
-            python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch "${{ matrix.arch }}" --out dist --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
-          fi
+          pnpm --dir frontend build
+          go run ./scripts/sync_assets.go
+          BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./...
+          python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch arm64 --out dist --skip-frontend --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
+          python3 scripts/release_pack.py darwin --version "$RELEASE_VERSION" --arch amd64 --out dist --skip-frontend --dmgbuild "$RUNNER_TEMP/dmg-venv/bin/dmgbuild" --require-pretty-dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: dist-darwin-${{ matrix.arch }}
+          name: dist-darwin
           path: dist/*
 
   publish:
