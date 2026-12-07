@@ -3,7 +3,7 @@
 package desktop
 
 /*
-#cgo CFLAGS: -x objective-c -fno-objc-arc
+#cgo CFLAGS: -x objective-c -fobjc-arc
 #cgo LDFLAGS: -framework AppKit -framework WebKit
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
@@ -45,7 +45,7 @@ static bool berthSetWebViewBackground(WKWebView *webView, BOOL value, BOOL *prev
 
 static bool berthApplyWindowAppearance(void *handle, bool dark, bool solid, int r, int g, int b) {
 	@autoreleasepool {
-		NSWindow<BerthWebViewHost> *window = (NSWindow<BerthWebViewHost> *)handle;
+		NSWindow<BerthWebViewHost> *window = (__bridge NSWindow<BerthWebViewHost> *)handle;
 		NSView *content = window.contentView;
 		if (content == nil || ![window respondsToSelector:@selector(webView)]) {
 			return false;
@@ -85,7 +85,6 @@ static bool berthApplyWindowAppearance(void *handle, bool dark, bool solid, int 
 			effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
 			effect.state = NSVisualEffectStateFollowsWindowActiveState;
 			[content addSubview:effect positioned:NSWindowBelow relativeTo:webView];
-			[effect release];
 		}
 		window.opaque = NO;
 		window.backgroundColor = NSColor.clearColor;
