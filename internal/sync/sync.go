@@ -278,6 +278,32 @@ func (m *Manager) Init(ctx context.Context, remoteSpec string, tok safety.Confir
 	return m.Status(ctx)
 }
 
+func hasSymlinkWithinDir(baseDir, targetDir string) bool {
+	baseClean := filepath.Clean(baseDir)
+	targetClean := filepath.Clean(targetDir)
+	rel, err := filepath.Rel(baseClean, targetClean)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return true
+	}
+	if st, lErr := os.Lstat(baseClean); lErr != nil || st.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	if rel == "." {
+		return false
+	}
+	cur := baseClean
+	for _, seg := range strings.Split(rel, string(filepath.Separator)) {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		if st, lErr := os.Lstat(cur); lErr != nil || st.Mode()&os.ModeSymlink != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) pushPreviewed(ctx context.Context, head, ref, remote string, changes []SyncChange, tok safety.ConfirmToken) (SyncStatus, error) {
 	dir := m.syncDir()
 	checkHead, checkRef, checkRemote, err := m.syncRevision(ctx)
@@ -307,7 +333,7 @@ func (m *Manager) pushPreviewed(ctx context.Context, head, ref, remote string, c
 		}
 		expectedDir := filepath.Dir(filepath.Join(canonicalRoot, filepath.FromSlash(change.Path)))
 		canonical, err := filepath.EvalSymlinks(filepath.Dir(target))
-		if err != nil || !strings.EqualFold(canonical, expectedDir) {
+		if hasSymlinkWithinDir(dir, filepath.Dir(target)) || err != nil || !strings.EqualFold(canonical, expectedDir) {
 			return SyncStatus{}, safety.NewInvalidError("同步文件目录包含链接")
 		}
 		backup := syncFileBackup{Path: target}
@@ -394,7 +420,12 @@ func (m *Manager) Restore(ctx context.Context, execute bool, tok safety.ConfirmT
 	snap, _ := m.cfg.Snapshot()
 	syncSt, _ := m.Status(ctx)
 	hotRoot := snap.Workspace.HotRootDarwin
-	sysPkgCmd := "brew bundle --file ~/Library/Application Support/Berth/sync/Brewfile"
+	if strings.HasPrefix(hotRoot, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			hotRoot = filepath.Join(home, hotRoot[2:])
+		}
+	}
+	sysPkgCmd := "brew bundle --file " + filepath.Join(m.syncDir(), "Brewfile")
 	if runtime.GOOS == "windows" {
 		hotRoot = snap.Workspace.HotRootWindows
 		sysPkgCmd = "winget configure -f %LOCALAPPDATA%\\Berth\\sync\\winget.dsc.yaml"

@@ -435,11 +435,15 @@ func (m *Manager) ApplyToolCacheCleanup(ctx context.Context, plan *safety.Stored
 				},
 			},
 		}
-		if _, err := safety.RunJournaledLocked(ctx, m.dataDir, "清理工具缓存", telemetry.TraceIDFromContext(ctx), steps); err != nil {
+		je, jErr := safety.RunJournaledLocked(ctx, m.dataDir, "清理工具缓存", telemetry.TraceIDFromContext(ctx), steps)
+		if je != nil && je.OperationID != "" {
+			receipt["operation_id"] = je.OperationID
+		}
+		if jErr != nil {
 			receipt["status"] = "failed"
-			receipt["error"] = err.Error()
+			receipt["error"] = jErr.Error()
 			_ = safety.WriteJSONAtomic(filepath.Join(m.dataDir, "state", "receipts", planID+".json"), receipt)
-			retErr = err
+			retErr = jErr
 			return receipt, retErr
 		}
 		_ = safety.WriteJSONAtomic(filepath.Join(m.dataDir, "state", "receipts", planID+".json"), receipt)

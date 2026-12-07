@@ -32,6 +32,9 @@ func windowsAppOptions(dataDir string) application.WindowsOptions {
 	opts.AdditionalBrowserArgs = []string{
 		"--remote-debugging-port=" + strconv.Itoa(port),
 		"--remote-debugging-address=127.0.0.1",
+		"--disable-features=CalculateNativeWinOcclusion",
+		"--disable-background-timer-throttling",
+		"--disable-renderer-backgrounding",
 	}
 	return opts
 }

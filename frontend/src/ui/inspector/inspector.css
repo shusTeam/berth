@@ -1,0 +1,390 @@
+/* inspector 右侧面板内容组件（ADR 0048）：ui- 类名；临时派生变量集中在顶部，阶段 3 收入 tokens。 */
+.ui-inspector-body {
+  container-type: inline-size;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--mat-inspector);
+  color: var(--color-text);
+  font-size: var(--font-body);
+}
+
+/* 面板内容第一行：标题只在这里出现一次 */
+.ui-inspector-header {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: var(--toolbar-h);
+  padding: 0 calc(var(--space-4) + var(--space-1) - var(--stroke-1));
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+  background: var(--color-panel);
+  flex: none;
+}
+
+.ui-inspector-header-leading {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.ui-inspector-header-text {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ui-inspector-header-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-body);
+  font-weight: var(--weight-strong);
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-inspector-header-tag {
+  display: inline-flex;
+  flex: none;
+}
+
+.ui-inspector-header-subtitle {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-inspector-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+  flex: none;
+}
+
+/* 一行主操作：最多一个 primary 由组件在开发环境告警 */
+.ui-inspector-actions {
+  padding: calc(var(--space-4) + var(--space-1) - var(--stroke-1));
+  flex: none;
+}
+
+.ui-inspector-actions-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.ui-inspector-actions-row > :not(.ui-inspector-actions-spacer) {
+  flex: none;
+}
+
+.ui-inspector-actions-spacer {
+  flex: 1 1 auto;
+}
+
+.ui-inspector-actions-reason {
+  margin-top: var(--space-3);
+  color: var(--color-warn);
+  font-size: var(--font-caption);
+  line-height: 1.35;
+}
+
+/* 分区与键值行 */
+.ui-inspector-section {
+  padding: calc(var(--space-2) + var(--space-2) - var(--stroke-1)) calc(var(--space-4) + var(--space-1) - var(--stroke-1)) var(--space-2);
+}
+
+.ui-inspector-section + .ui-inspector-section {
+  border-top: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.ui-inspector-section-title {
+  display: flex;
+  align-items: center;
+  height: var(--space-6);
+  margin: 0 0 var(--space-1);
+  padding: 0;
+  color: var(--color-text);
+  font-size: var(--font-body);
+  font-weight: var(--weight-strong);
+  line-height: 1;
+}
+
+.ui-inspector-section-title > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-inspector-section-meta {
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+  font-weight: var(--weight-regular);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-kv-row {
+  display: grid;
+  grid-template-columns: var(--kv-label-w) minmax(0, 1fr);
+  gap: calc(var(--space-2) + var(--space-2) - var(--stroke-1));
+  align-items: center;
+  min-height: var(--ctrl-h);
+}
+
+@container (width < 441px) {
+  .ui-kv-row {
+    grid-template-columns: var(--kv-label-w-narrow) minmax(0, 1fr);
+  }
+}
+
+.ui-kv-label {
+  overflow: hidden;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-kv-value {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.ui-kv-icon {
+  display: inline-flex;
+  align-items: center;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--color-faint);
+  flex: none;
+}
+
+.ui-kv-value-text {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  user-select: text;
+}
+
+.ui-kv-row[data-mono="true"] .ui-kv-value-text {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-kv-row[data-tone="ok"] .ui-kv-value-text {
+  color: var(--color-ok);
+}
+
+.ui-kv-row[data-tone="warn"] .ui-kv-value-text {
+  color: var(--color-warn);
+}
+
+.ui-kv-row[data-tone="danger"] .ui-kv-value-text {
+  color: var(--color-danger);
+}
+
+.ui-kv-row[data-tone="muted"] .ui-kv-value-text {
+  color: var(--color-faint);
+}
+
+.ui-kv-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--ctrl-h) - var(--space-2) - var(--space-2));
+  height: calc(var(--ctrl-h) - var(--space-2) - var(--space-2));
+  padding: 0;
+  border: 0;
+  border-radius: var(--space-1);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--color-faint);
+  flex: none;
+  transition: background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard);
+}
+
+.ui-kv-copy:hover:not(:disabled) {
+  background: var(--mat-hover);
+  color: var(--color-text);
+}
+
+.ui-kv-copy:active:not(:disabled) {
+  background: var(--mat-active);
+}
+
+.ui-kv-copy[data-copied="true"] {
+  color: var(--color-ok);
+}
+
+.ui-kv-copy[data-failed="true"] {
+  color: var(--color-danger);
+}
+
+.ui-kv-end {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  flex: none;
+}
+
+/* 可点导航行：悬停底左右外扩，文字仍落在分区内容网格线 */
+.ui-inspector-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto var(--icon-xs);
+  gap: calc(var(--space-2) + var(--space-2) - var(--stroke-1));
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--ctrl-h);
+  width: calc(100% + var(--space-3) + var(--space-3));
+  margin: 0 calc(0px - var(--space-3));
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.ui-inspector-link:hover {
+  background: var(--mat-hover);
+}
+
+.ui-inspector-link:active {
+  background: var(--mat-active);
+}
+
+.ui-inspector-link-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-inspector-link-value {
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-inspector-link-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  color: var(--color-faint);
+}
+
+/* 小灯列表与检查器组合辅助 */
+.ui-led-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  padding: var(--space-1) 0 var(--space-3);
+}
+
+.ui-led-list-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--ctrl-2xs);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ui-led-list-led {
+  width: calc(var(--led-size) - var(--stroke-1) - var(--stroke-1));
+  height: calc(var(--led-size) - var(--stroke-1) - var(--stroke-1));
+  border-radius: var(--radius-pill);
+  background: var(--mat-led-off);
+  flex: none;
+}
+
+.ui-led-list-led[data-tone="ok"] {
+  background: var(--color-ok);
+}
+
+.ui-led-list-led[data-tone="warn"] {
+  background: var(--color-warn);
+}
+
+.ui-led-list-led[data-tone="danger"] {
+  background: var(--color-danger);
+}
+
+.ui-inspector-perf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-6);
+  padding: 0 calc(var(--space-4) + var(--space-1) - var(--stroke-1)) calc(var(--space-2) + var(--space-2) - var(--stroke-1));
+}
+
+.ui-inspector-warn-text {
+  color: var(--color-warn);
+  font-weight: var(--weight-strong);
+}
+
+.ui-inspector-ok-text {
+  color: var(--color-ok);
+}
+
+.ui-inspector-mono-faint {
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-caption);
+}
+
+.ui-inspector-gallery-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-6);
+  align-items: flex-start;
+  width: 100%;
+}
+
+.ui-inspector-gallery-frame {
+  box-sizing: border-box;
+  overflow: hidden;
+  outline: var(--stroke-1) solid var(--mat-border-hairline);
+  background: var(--mat-inspector);
+  flex: none;
+  max-width: 100%;
+}
+
+/* Right workbench pane header alignment: shared toolbar height and page gutter, close flush with content right edge. */
+.wb-pane-tabbar {
+  height: var(--toolbar-h);
+  min-height: var(--toolbar-h);
+  padding: 0 var(--page-gutter);
+}
+
+.wb-pane-controls {
+  margin-right: calc(var(--space-1) * -1);
+}

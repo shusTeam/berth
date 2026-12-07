@@ -198,8 +198,8 @@ func (m *Manager) OpenTerminal(
 		retErr = err
 		return TerminalSessionInfo{}, err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, "打开生产/受保护主机交互终端"); err != nil {
+	if !m.HasActiveApprovalFor(h.ID) {
+		if err := safety.RequireConfirmed(tok, fmt.Sprintf("打开远程主机 %s 交互终端", h.Name)); err != nil {
 			retErr = err
 			return TerminalSessionInfo{}, err
 		}

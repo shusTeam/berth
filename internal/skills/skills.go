@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"berth/internal/buildinfo"
+	"berth/internal/config"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
 )
@@ -37,6 +38,7 @@ type Manager struct {
 	binDir  string
 	tel     *telemetry.Manager
 	pathMod PathMutator
+	rules   *config.Store
 }
 
 type PathMutator interface {
@@ -47,7 +49,7 @@ type PathMutator interface {
 	RestoreRaw(raw string) error
 }
 
-func NewManager(dataDir, homeDir, binDir string, tel *telemetry.Manager, pathMod PathMutator) *Manager {
+func NewManager(dataDir, homeDir, binDir string, tel *telemetry.Manager, pathMod PathMutator, rules *config.Store) *Manager {
 	if homeDir == "" {
 		homeDir, _ = os.UserHomeDir()
 	}
@@ -62,13 +64,14 @@ func NewManager(dataDir, homeDir, binDir string, tel *telemetry.Manager, pathMod
 		binDir:  binDir,
 		tel:     tel,
 		pathMod: pathMod,
+		rules:   rules,
 	}
 }
 
 func RenderSkillGuide() string {
 	return fmt.Sprintf(`# Berth 开发环境治理指南 (v%s)
 
-开始安装依赖、构建、测试、启动或更新本地预览服务、管理缓存或 Docker 资源时使用 Berth CLI。常规命令输出单份 JSON Envelope；--json 在所有子命令中一致接受，表示显式要求 JSON Envelope（berth skill 默认输出可直接阅读的指南文本）。退出码：0=成功，1=部分失败，2=参数/校验错误，3=被安全或门禁规则拦截（门禁拦截时 result 仍返回完整诊断）。
+开始安装依赖、构建、测试、启动或更新本地预览服务、管理缓存或 Docker 资源时使用 Berth CLI。常规命令输出单份 JSON Envelope，包含 schema: 1。运行 berth schema 查看 IPC 与桌面方法契约。--json 在所有子命令中一致接受，表示显式要求 JSON Envelope（berth skill 默认输出可直接阅读的指南文本）。退出码：0=成功，1=部分失败，2=参数/校验错误，3=被安全或门禁规则拦截（门禁拦截时 result 仍返回完整诊断）。
 
 ## 1. 开工与接入必跑门禁：磁盘介质 + 项目自动导入 + 固定入口复用约束
 
@@ -80,7 +83,7 @@ berth gate check <项目目录>
 - placement status = "ok"：按已确认磁盘规则继续执行；"ask" 或 "remind" 先向用户展示并执行 `+"`berth placement apply --accept <项> --confirmed`"+`。
 - **未导入项目自动收编（Agent 接入必做）**：若 `+"`berth gate check <项目目录>`"+` 返回 `+"`imported = false`"+`，或项目尚未登记受管启动服务，必须立即执行只读识别并导入 Berth 舰队（零仓库侵入，绝不在项目目录内写 Berth 文件）：
   ~~~bash
-  berth project inspect <项目目录>
+  berth inspect project <项目目录>
   berth project import <项目目录> [--service dev --cmd "pnpm dev" --port 5173] [--preview-url http://127.0.0.1:5173/] --confirmed
   ~~~
   （多服务复杂依赖可使用 `+"`berth project import --file <临时.toml> --confirmed`"+`；扫描整个工作区文件夹用 `+"`berth project scan <父目录> [--import] [--add-root] --confirmed`"+`。）
@@ -102,7 +105,7 @@ berth gate check <项目目录>
 
 ~~~bash
 berth status                              # 查看受管服务、容器端口归属、门禁违规与未登记进程
-berth project inspect <项目目录>           # 只读提取清单、脚本、文档固定端口与 Compose 线索
+berth inspect project <项目目录>           # 只读提取清单、脚本、文档固定端口与 Compose 线索
 berth project import --file <项目.toml> --confirmed
 berth up <项目ID> [--service 名称] --confirmed [--approve-command]   # 仅当启动命令来自同步仓库、或开了开机自启/自动重启时，首次执行需加 --approve-command 批准一次（ADR 0006，按命令哈希记住，命令变更后需重新批准）
 berth down <项目ID> --confirmed
@@ -142,20 +145,21 @@ berth action logs --run <运行ID> --cursor 0 --limit 50
 berth task register --file <登记.json>
 berth task release --task <任务ID>
 berth clean artifacts --path <产物目录> --confirmed
+berth inspect cache --measure
 berth cache plan --tool uv|pip|go
 berth cache apply --plan <计划ID> --confirmed --idle-confirmed
-berth docker inspect [--cache-builder engine]
+berth inspect docker [--cache-builder engine]
 berth docker plan --kind container|image|volume|build-cache --id <完整ID> [--disposable-confirmed]
 berth docker apply --plan <计划ID> --confirmed --idle-confirmed
 ~~~
 
 ## 5. 远程主机免密代执行（SSH 备注账本、结构化运维与原生 SFTP）
 
-操作任何远程服务器前，**必须先运行 `+"`berth ssh inspect <主机ID>`"+` 阅读主人记录的 `+"`note`"+`（服务目录、端口、操作禁区）与 `+"`env_tag`"+` 分级**；密码与私钥口令由 Berth 守护进程从系统钥匙串托管读取，严禁向用户索要明文 SSH 密码：
+操作任何远程服务器前，**必须先运行 `+"`berth inspect ssh <主机ID>`"+` 阅读主人记录的 `+"`note`"+`（服务目录、端口、操作禁区）与 `+"`env_tag`"+` 分级**；密码与私钥口令由 Berth 守护进程从系统钥匙串托管读取，严禁向用户索要明文 SSH 密码：
 
 ~~~bash
 berth ssh list                                          # 列出受管远程主机、关联项目与备注
-berth ssh inspect <主机ID> [--probe]                    # 查看单台主机备注、连接池状态与实时 CPU/内存/磁盘/能力
+berth inspect ssh <主机ID> [--probe]                    # 查看单台主机备注、连接池状态与实时 CPU/内存/磁盘/能力
 berth ssh ops <主机ID>                                  # 一次性结构化采集远端 systemd 服务、Docker 容器与监听端口
 berth ssh test <主机ID>                                 # 测连并预热常驻连接；首次连接未知指纹时返回 plan_id 与 digest
 berth ssh trust <主机ID> --plan-id <ID> --digest <摘要> --confirmed   # 核对主机指纹后写入 known_hosts
@@ -238,22 +242,24 @@ berth skill
 
 func (m *Manager) Status() (SkillStatus, error) {
 	bundle := m.BundleDir()
-	defs := []struct {
-		id    string
-		label string
-		rel   string
-	}{
-		{"agents", "通用 Agent 技能目录 (~/.agents/skills)", filepath.Join(".agents", "skills", "berth")},
-		{"claude", "Claude Code (~/.claude/skills)", filepath.Join(".claude", "skills", "berth")},
-		{"codex", "Codex (~/.codex/skills)", filepath.Join(".codex", "skills", "berth")},
-	}
-	targets := make([]SkillTarget, 0, len(defs))
-	for _, d := range defs {
-		tp := filepath.Join(m.homeDir, d.rel)
+	snapshot, _ := m.rules.Snapshot()
+	targets := make([]SkillTarget, 0)
+	for _, preset := range snapshot.AgentPresets {
+		if preset.SkillRelDir == "" {
+			continue
+		}
+		id, label := preset.ID, preset.Label
+		if preset.SkillID != "" {
+			id = preset.SkillID
+		}
+		if preset.SkillLabel != "" {
+			label = preset.SkillLabel
+		}
+		tp := filepath.Join(m.homeDir, filepath.FromSlash(preset.SkillRelDir))
 		state, detail := inspectSkillLink(tp, bundle)
 		targets = append(targets, SkillTarget{
-			ID:         d.id,
-			Label:      d.label,
+			ID:         id,
+			Label:      label,
 			TargetPath: tp,
 			State:      state,
 			Detail:     detail,

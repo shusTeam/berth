@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"berth/internal/safety"
 	"berth/internal/telemetry"
@@ -138,6 +137,73 @@ func clampToolWindowSize(width, height, workW, workH int) (int, int) {
 	return width, height
 }
 
+func (s *Service) hasActiveToolWindows() bool {
+	regMu.Lock()
+	defer regMu.Unlock()
+	for _, tool := range toolWindowsBySession {
+		if tool != nil && !tool.closing {
+			return true
+		}
+	}
+	return false
+}
+
+func workspaceForToolView(view string) string {
+	switch strings.TrimSpace(view) {
+	case "project", "git-workbench", "project-db", "git-diff":
+		return "projects"
+	case "host", "ssh-backup", "ssh-network", "ssh-workbench", "ssh-terminal", "ssh-sftp", "ssh-monitor":
+		return "hosts"
+	case "space":
+		return "storage"
+	case "ports", "docker":
+		return "machine"
+	default:
+		return "overview"
+	}
+}
+
+func (s *Service) emitToolWindowReuseNavigate(existing *toolWindow, query url.Values, title string) {
+	if trimmed := strings.TrimSpace(title); trimmed != "" {
+		existing.window.SetTitle(trimmed)
+	}
+	params := make(map[string]string, len(query))
+	for k, vals := range query {
+		if len(vals) > 0 {
+			params[k] = vals[0]
+		}
+	}
+	view := query.Get("view")
+	s.emitAlways("tool-window:navigate", map[string]any{
+		"session": existing.session,
+		"key":     existing.key,
+		"view":    view,
+		"params":  params,
+	})
+	switch view {
+	case "project":
+		if strings.TrimSpace(query.Get("tab")) != "" {
+			s.emitAlways("project-window:navigate", map[string]string{
+				"project_id": query.Get("id"),
+				"tab":        query.Get("tab"),
+			})
+		}
+	case "host":
+		if strings.TrimSpace(query.Get("tab")) != "" {
+			s.emitAlways("host-window:navigate", map[string]string{
+				"host_id": query.Get("id"),
+				"tab":     query.Get("tab"),
+			})
+		}
+	case "space":
+		if strings.TrimSpace(query.Get("tab")) != "" {
+			s.emitAlways("space-window:navigate", map[string]string{
+				"tab": query.Get("tab"),
+			})
+		}
+	}
+}
+
 func (s *Service) showToolWindow(key string, location *url.URL, query url.Values, title string, width, height int, stealFocus bool) (*toolWindow, bool) {
 	s.mu.RLock()
 	app := s.app
@@ -154,29 +220,9 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 		existing = nil
 	}
 	regMu.Unlock()
+
 	if existing != nil {
-		switch query.Get("view") {
-		case "project":
-			if strings.TrimSpace(query.Get("tab")) != "" {
-				s.emitAlways("project-window:navigate", map[string]string{
-					"project_id": query.Get("id"),
-					"tab":        query.Get("tab"),
-				})
-			}
-		case "host":
-			if strings.TrimSpace(query.Get("tab")) != "" {
-				s.emitAlways("host-window:navigate", map[string]string{
-					"host_id": query.Get("id"),
-					"tab":     query.Get("tab"),
-				})
-			}
-		case "space":
-			if strings.TrimSpace(query.Get("tab")) != "" {
-				s.emitAlways("space-window:navigate", map[string]string{
-					"tab": query.Get("tab"),
-				})
-			}
-		}
+		s.emitToolWindowReuseNavigate(existing, query, title)
 		if stealFocus {
 			existing.window.Show()
 			existing.window.Focus()
@@ -228,10 +274,12 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 	} else if runtime.GOOS == "windows" {
 		opts.Windows.NonClientRegionSupport = true
 	}
-	prepareActivityWindow(&opts, pinTop)
+	if !stealFocus {
+		prepareActivityWindow(&opts, pinTop)
+	}
 	win := app.Window.NewWithOptions(opts)
 	attachFramelessResizeSync(win)
-	s.attachWindowDWM(win)
+	s.attachWindowAppearance(win)
 	tool := &toolWindow{window: win, key: key, session: session, pinned: pinTop}
 	if hasSaved && (saved.X != 0 || saved.Y != 0) {
 		win.SetPosition(saved.X, saved.Y)
@@ -263,7 +311,31 @@ func (s *Service) showToolWindow(key string, location *url.URL, query url.Values
 	} else {
 		showActivityWithoutFocus(win)
 	}
+	s.SetWindowSamplingDemand("tool/"+session, true, workspaceForToolView(query.Get("view")), false)
 	return tool, false
+}
+
+func activeToolWindowCount() int {
+	regMu.Lock()
+	defer regMu.Unlock()
+	count := 0
+	for _, tool := range toolWindows {
+		if tool != nil && !tool.closing {
+			count++
+		}
+	}
+	return count
+}
+
+func clearLogWatchesByOwner(owner string) {
+	prefix := owner + "/"
+	regMu.Lock()
+	for watchKey := range logWatches {
+		if watchKey == owner || strings.HasPrefix(watchKey, prefix) {
+			delete(logWatches, watchKey)
+		}
+	}
+	regMu.Unlock()
 }
 
 func (s *Service) onToolWindowClosing(tool *toolWindow) {
@@ -292,6 +364,7 @@ func (s *Service) onToolWindowClosing(tool *toolWindow) {
 		}
 		regMu.Unlock()
 		s.SetTaskManagerVisible(owner, false)
+		s.clearWindowSamplingDemand(owner)
 		x, y := tool.window.Position()
 		w, h := tool.window.Size()
 		if w > 0 && h > 0 && tool.key != "updater" {
@@ -302,6 +375,14 @@ func (s *Service) onToolWindowClosing(tool *toolWindow) {
 	if source != "" {
 		span.SetAttributes(attribute.String("window.source", source))
 		s.engine.Telemetry.Audit(ctx, flow, "unregistered", tool.key, "ok", map[string]string{"session": tool.session, "source": source})
+	}
+	if activeToolWindowCount() == 0 {
+		s.mu.RLock()
+		hasWin := s.window != nil
+		s.mu.RUnlock()
+		if hasWin && s.engine != nil && s.engine.Sampler != nil && !s.engine.Sampler.Demand().WindowVisible {
+			s.scheduleMainUnload()
+		}
 	}
 }
 
@@ -428,8 +509,11 @@ type DockBackPayload struct {
 	Title      string `json:"title,omitempty"`
 }
 
-// ConsumePendingDockBack returns and clears any pending dock-back handoff queued before the main window mounted.
-func (s *Service) ConsumePendingDockBack() *DockBackPayload {
+// ConsumePendingDockBackForWindow restricts dock-back consumption to the main window so secondary windows cannot clear it.
+func (s *Service) ConsumePendingDockBackForWindow(sessionKey string) *DockBackPayload {
+	if normalizeDemandSessionKey(sessionKey) != "main" {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := s.pendingDockBack
@@ -520,103 +604,6 @@ func resolveMainWindowMinWidth(rightPaneOpen bool, workWidth int) int {
 	return minW
 }
 
-type rightPaneAccordionPlan struct {
-	Target  application.Rect
-	Changed bool
-	DeltaW  int
-	ShiftX  int
-}
-
-func planRightPaneAccordionOpen(cur application.Rect, work application.Rect, paneWidth int) rightPaneAccordionPlan {
-	desiredPane := paneWidth
-	if desiredPane <= 0 {
-		desiredPane = 521
-	} else if desiredPane < mainWindowRightPaneMinW {
-		desiredPane = mainWindowRightPaneMinW
-	}
-
-	desiredW := cur.Width + desiredPane
-	if work.Width <= 0 {
-		target := application.Rect{
-			X:      cur.X,
-			Y:      cur.Y,
-			Width:  desiredW,
-			Height: cur.Height,
-		}
-		return rightPaneAccordionPlan{
-			Target:  target,
-			Changed: target != cur,
-			DeltaW:  desiredPane,
-			ShiftX:  0,
-		}
-	}
-
-	targetW := min(desiredW, work.Width)
-	deltaW := targetW - cur.Width
-	if deltaW <= 0 {
-		return rightPaneAccordionPlan{
-			Target:  cur,
-			Changed: false,
-			DeltaW:  0,
-			ShiftX:  0,
-		}
-	}
-
-	targetX := cur.X
-	workRight := work.X + work.Width
-	if cur.X+targetW > workRight {
-		targetX = max(work.X, workRight-targetW)
-	}
-	shiftX := cur.X - targetX
-	target := application.Rect{
-		X:      targetX,
-		Y:      cur.Y,
-		Width:  targetW,
-		Height: cur.Height,
-	}
-	return rightPaneAccordionPlan{
-		Target:  target,
-		Changed: target != cur,
-		DeltaW:  deltaW,
-		ShiftX:  shiftX,
-	}
-}
-
-func planRightPaneAccordionClose(cur application.Rect, work application.Rect, anchor windowGeometry, deltaW int, shiftX int) (application.Rect, bool) {
-	if deltaW <= 0 {
-		return cur, false
-	}
-
-	workW := work.Width
-	minBaseW := resolveMainWindowMinWidth(false, workW)
-
-	diff := cur.Width - (anchor.Width + deltaW)
-	if diff < 0 {
-		diff = -diff
-	}
-	var targetW int
-	if anchor.Width > 0 && diff <= 2 {
-		targetW = max(minBaseW, anchor.Width)
-	} else {
-		targetW = max(minBaseW, cur.Width-deltaW)
-	}
-	if workW > 0 && targetW > workW {
-		targetW = workW
-	}
-
-	targetX := cur.X + shiftX
-	if workW > 0 {
-		targetX = max(work.X, min(targetX, work.X+workW-targetW))
-	}
-	target := application.Rect{
-		X:      targetX,
-		Y:      cur.Y,
-		Width:  targetW,
-		Height: cur.Height,
-	}
-	return target, target != cur
-}
-
 func interpolateRect(from, to application.Rect, progress float64) application.Rect {
 	if progress <= 0 {
 		return from
@@ -635,221 +622,6 @@ func interpolateRect(from, to application.Rect, progress float64) application.Re
 		Width:  lerp(from.Width, to.Width),
 		Height: lerp(from.Height, to.Height),
 	}
-}
-
-func (s *Service) isRightPaneAnimating() bool {
-	s.rightPaneMu.Lock()
-	defer s.rightPaneMu.Unlock()
-	return s.rightPaneAnimating
-}
-
-func (s *Service) isRightPaneSeqCurrent(seq uint64) bool {
-	s.rightPaneMu.Lock()
-	defer s.rightPaneMu.Unlock()
-	return s.rightPaneAnimSeq == seq
-}
-
-func (s *Service) resetRightPaneAccordionState() {
-	s.rightPaneMu.Lock()
-	s.rightPaneAnimSeq++
-	s.rightPaneAnimating = false
-	s.rightPaneExpanded = false
-	s.rightPaneAnchor = windowGeometry{}
-	s.rightPaneDeltaW = 0
-	s.rightPaneShiftX = 0
-	s.rightPaneMu.Unlock()
-}
-
-func (s *Service) normalizeMainWindowGeometryForSave(x, y, width, height int) windowGeometry {
-	s.rightPaneMu.Lock()
-	expanded := s.rightPaneExpanded
-	deltaW := s.rightPaneDeltaW
-	shiftX := s.rightPaneShiftX
-	s.rightPaneMu.Unlock()
-	if !expanded || deltaW <= 0 {
-		return windowGeometry{X: x, Y: y, Width: width, Height: height}
-	}
-	return windowGeometry{
-		X:      x + shiftX,
-		Y:      y,
-		Width:  max(mainWindowMinWidth, width-deltaW),
-		Height: height,
-	}
-}
-
-// SyncMainWindowRightPane animates the main window outward like an accordion when opening the right pane
-// and collapses it symmetrically back to the pre-open base geometry on close.
-func (s *Service) SyncMainWindowRightPane(open bool, paneWidth int) (err error) {
-	const flow = "同步右侧面板窗口伸缩"
-	if s.engine != nil {
-		_, span := s.engine.Telemetry.StartFlow(
-			context.Background(),
-			flow,
-			attribute.Bool("pane.open", open),
-			attribute.Int("pane.width", paneWidth),
-		)
-		defer func() { telemetry.EndSpan(span, err) }()
-	}
-
-	s.mu.RLock()
-	app := s.app
-	s.mu.RUnlock()
-	win := s.mainWindow()
-	if app == nil || win == nil {
-		return nil
-	}
-
-	s.rightPaneMu.Lock()
-	s.rightPaneAnimSeq++
-	seq := s.rightPaneAnimSeq
-	s.rightPaneAnimating = true
-	s.rightPaneMu.Unlock()
-
-	defer func() {
-		s.rightPaneMu.Lock()
-		if s.rightPaneAnimSeq == seq {
-			s.rightPaneAnimating = false
-		}
-		s.rightPaneMu.Unlock()
-	}()
-
-	var (
-		skip      bool
-		cur       application.Rect
-		work      application.Rect
-		workWidth int
-	)
-	application.InvokeSync(func() {
-		if s.IsQuitting() {
-			skip = true
-			return
-		}
-		if !win.IsVisible() || win.IsMaximised() || win.IsMinimised() {
-			if !open || win.IsMaximised() {
-				win.SetMinSize(mainWindowMinWidth, mainWindowMinHeight)
-			}
-			s.rightPaneMu.Lock()
-			s.rightPaneExpanded = false
-			s.rightPaneAnchor = windowGeometry{}
-			s.rightPaneDeltaW = 0
-			s.rightPaneShiftX = 0
-			s.rightPaneMu.Unlock()
-			skip = true
-			return
-		}
-
-		cur = win.Bounds()
-		screen := application.ScreenNearestDipRect(application.Rect{
-			X:      cur.X,
-			Y:      cur.Y,
-			Width:  max(1, cur.Width),
-			Height: max(1, cur.Height),
-		})
-		if screen == nil {
-			screen = app.Screen.GetPrimary()
-		}
-		if screen != nil {
-			work = screen.WorkArea
-			workWidth = work.Width
-		}
-	})
-	if skip {
-		return nil
-	}
-
-	const animSteps = 16
-	const stepInterval = 10 * time.Millisecond
-
-	if open {
-		s.rightPaneMu.Lock()
-		alreadyExpanded := s.rightPaneExpanded
-		s.rightPaneMu.Unlock()
-		if alreadyExpanded {
-			application.InvokeSync(func() {
-				if !s.IsQuitting() && !win.IsMaximised() {
-					win.SetMinSize(resolveMainWindowMinWidth(true, workWidth), mainWindowMinHeight)
-				}
-			})
-			return nil
-		}
-
-		plan := planRightPaneAccordionOpen(cur, work, paneWidth)
-		s.rightPaneMu.Lock()
-		if s.rightPaneAnimSeq != seq {
-			s.rightPaneMu.Unlock()
-			return nil
-		}
-		s.rightPaneExpanded = true
-		s.rightPaneAnchor = windowGeometry{X: cur.X, Y: cur.Y, Width: cur.Width, Height: cur.Height}
-		s.rightPaneDeltaW = plan.DeltaW
-		s.rightPaneShiftX = plan.ShiftX
-		s.rightPaneMu.Unlock()
-
-		if plan.Changed {
-			for step := 1; step <= animSteps; step++ {
-				if !s.isRightPaneSeqCurrent(seq) || s.IsQuitting() {
-					return nil
-				}
-				frame := interpolateRect(cur, plan.Target, float64(step)/float64(animSteps))
-				application.InvokeSync(func() {
-					if s.IsQuitting() || !s.isRightPaneSeqCurrent(seq) || win.IsMaximised() {
-						return
-					}
-					win.SetBounds(frame)
-				})
-				if step < animSteps {
-					time.Sleep(stepInterval)
-				}
-			}
-		}
-
-		application.InvokeSync(func() {
-			if s.IsQuitting() || !s.isRightPaneSeqCurrent(seq) || win.IsMaximised() {
-				return
-			}
-			win.SetMinSize(resolveMainWindowMinWidth(true, workWidth), mainWindowMinHeight)
-		})
-		return nil
-	}
-
-	s.rightPaneMu.Lock()
-	anchor := s.rightPaneAnchor
-	deltaW := s.rightPaneDeltaW
-	shiftX := s.rightPaneShiftX
-	s.rightPaneExpanded = false
-	s.rightPaneAnchor = windowGeometry{}
-	s.rightPaneDeltaW = 0
-	s.rightPaneShiftX = 0
-	s.rightPaneMu.Unlock()
-
-	// Lower MinWidth before shrinking bounds so Win32 allows contracting below 1079px.
-	application.InvokeSync(func() {
-		if s.IsQuitting() || !s.isRightPaneSeqCurrent(seq) {
-			return
-		}
-		win.SetMinSize(resolveMainWindowMinWidth(false, workWidth), mainWindowMinHeight)
-	})
-
-	target, changed := planRightPaneAccordionClose(cur, work, anchor, deltaW, shiftX)
-	if changed {
-		for step := 1; step <= animSteps; step++ {
-			if !s.isRightPaneSeqCurrent(seq) || s.IsQuitting() {
-				return nil
-			}
-			frame := interpolateRect(cur, target, float64(step)/float64(animSteps))
-			application.InvokeSync(func() {
-				if s.IsQuitting() || !s.isRightPaneSeqCurrent(seq) || win.IsMaximised() {
-					return
-				}
-				win.SetBounds(frame)
-			})
-			if step < animSteps {
-				time.Sleep(stepInterval)
-			}
-		}
-	}
-
-	return nil
 }
 
 // SubscribeServiceLog registers a daemon-pushed log tailer so ServiceLogInspector needs zero polling.
@@ -876,6 +648,7 @@ func (s *Service) SubscribeServiceLog(key, projectID, service, containerRef stri
 		LastHash:     hashStrings(lines),
 	}
 	regMu.Unlock()
+	s.wakePushLoop()
 	return lines, nil
 }
 

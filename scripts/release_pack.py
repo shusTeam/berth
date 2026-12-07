@@ -60,7 +60,7 @@ def utc_now_iso() -> str:
 def build_frontend_and_sync(skip_frontend: bool) -> None:
     if not skip_frontend:
         pnpm = shutil.which("pnpm") or "pnpm"
-        run([pnpm, "--dir", "frontend", "build"])
+        run([pnpm, "--filter", "@berth/frontend", "build"])
     run(["go", "run", "./scripts/sync_assets.go"])
 
 

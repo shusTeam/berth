@@ -12,8 +12,8 @@ import (
 	"berth/internal/actionrun"
 	"berth/internal/config"
 	"berth/internal/core"
-	"berth/internal/projects"
 	"berth/internal/safety"
+	"berth/internal/telemetry"
 )
 
 func (s *Service) actionChanged(r actionrun.Run) {
@@ -102,9 +102,11 @@ func (s *Service) PreviewProjectAttribution(id, raw string) (core.AttributionPre
 	defer cancel()
 	return s.engine.PreviewProjectAttribution(ctx, id, raw)
 }
-func (s *Service) SaveProjectExtension(r core.ProjectExtensionRequest) (string, error) {
+func (s *Service) SaveProjectExtension(r core.ProjectExtensionRequest) (filePath string, err error) {
+	ctx, span := s.startFlow(context.Background(), "保存项目扩展配置")
+	defer func() { telemetry.EndSpan(span, err) }()
 	r.Confirm.Confirmed = true
-	return s.engine.ImportProjectExtension(context.Background(), r.ProjectID, r.Kind, r.ID, []byte(r.TOML), false, r.Confirm)
+	return s.engine.ImportProjectExtension(ctx, r.ProjectID, r.Kind, r.ID, []byte(r.TOML), false, r.Confirm)
 }
 func (s *Service) GetProjectActionRuns(id string) []actionrun.Run    { return s.engine.Actions.List(id) }
 func (s *Service) GetProjectAction(id string) (actionrun.Run, error) { return s.engine.Actions.Get(id) }
@@ -114,16 +116,11 @@ func (s *Service) GetProjectActionLogs(id string, cursor int64, limit int) (acti
 func (s *Service) PreviewProjectAction(r actionrun.Request) (actionrun.Preview, error) {
 	return s.engine.Actions.Preview(context.Background(), r)
 }
-func (s *Service) StartProjectAction(r actionrun.Request) (actionrun.Run, error) {
+func (s *Service) StartProjectAction(r actionrun.Request) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "启动项目动作")
+	defer func() { telemetry.EndSpan(span, err) }()
 	r.Source = "桌面"
-	return s.engine.Actions.Start(context.Background(), r)
-}
-func (s *Service) GetProjectWorktrees(id string) ([]projects.Worktree, error) {
-	return s.engine.ProjectWorktrees(context.Background(), id)
-}
-
-func (s *Service) ChangeProjectWorktree(request projects.WorktreeChange, archive bool) ([]projects.Worktree, error) {
-	return s.engine.ChangeWorktree(context.Background(), request, archive)
+	return s.engine.Actions.Start(ctx, r)
 }
 func (s *Service) GetProjectBackups(id, tree string) ([]core.ProjectBackup, error) {
 	return s.engine.ProjectBackups(context.Background(), id, tree, "")

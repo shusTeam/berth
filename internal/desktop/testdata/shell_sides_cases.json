@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "note": "壳层三段宽度保护顺序用例，Go resolveShellSides 与前端 resolveShellSides 共用（ADR 0051）。",
+  "cases": [
+    { "name": "宽屏右栏打开放得下", "total": 1599, "rail": 175, "pane": 521, "want": { "rail": 175, "pane": 521, "main": 903 } },
+    { "name": "1079 先压右栏再收侧栏", "total": 1079, "rail": 175, "pane": 521, "want": { "rail": 57, "pane": 381, "main": 641 } },
+    { "name": "1197 右栏压到 381 侧栏保留", "total": 1197, "rail": 175, "pane": 521, "want": { "rail": 175, "pane": 381, "main": 641 } },
+    { "name": "压缩后右栏取奇数", "total": 1300, "rail": 175, "pane": 641, "want": { "rail": 175, "pane": 483, "main": 642 } },
+    { "name": "最小窗宽侧栏收为窄轨", "total": 699, "rail": 175, "pane": 0, "want": { "rail": 57, "pane": 0, "main": 642 } },
+    { "name": "816 侧栏恰好展开", "total": 816, "rail": 175, "pane": 0, "want": { "rail": 175, "pane": 0, "main": 641 } },
+    { "name": "815 侧栏收起", "total": 815, "rail": 175, "pane": 0, "want": { "rail": 57, "pane": 0, "main": 758 } },
+    { "name": "总宽未知只归一", "total": 0, "rail": 175, "pane": 521, "want": { "rail": 175, "pane": 521, "main": 0 } },
+    { "name": "低于双栏保底时主区让出", "total": 1000, "rail": 175, "pane": 300, "want": { "rail": 57, "pane": 381, "main": 562 } },
+    { "name": "脏值侧栏与偶数右栏归一", "total": 1599, "rail": 100, "pane": 382, "want": { "rail": 175, "pane": 381, "main": 1043 } },
+    { "name": "零与负值", "total": 1599, "rail": 0, "pane": -5, "want": { "rail": 57, "pane": 0, "main": 1542 } }
+  ]
+}

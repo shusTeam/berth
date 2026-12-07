@@ -4,12 +4,11 @@ package sandbox
 
 import (
 	"os/exec"
-	"strconv"
 	"syscall"
 )
 
-func startFixtureProcess(exe, cwd string, port int) (int, error) {
-	cmd := exec.Command(exe, "__fixture-serve", strconv.Itoa(port))
+func startFixtureProcess(exe, cwd string, port int, lockPath string) (int, error) {
+	cmd := exec.Command(exe, fixtureServeArgs(port, lockPath)...)
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

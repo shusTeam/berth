@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -29,7 +30,9 @@ func (s *Service) ListPendingApprovals() []actionrun.ApprovalRequest {
 	return s.engine.Actions.ListApprovals()
 }
 
-func (s *Service) ResolvePendingApproval(id string, approved bool, sessionMinutes int, confirmed bool) (actionrun.Run, error) {
+func (s *Service) ResolvePendingApproval(id string, approved bool, sessionMinutes int, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "处理远程执行审批")
+	defer func() { telemetry.EndSpan(span, err) }()
 	req, ok := s.engine.Actions.ResolveApproval(id)
 	if !ok {
 		return actionrun.Run{}, safety.NewInvalidError("未找到待确认操作")
@@ -46,11 +49,13 @@ func (s *Service) ResolvePendingApproval(id string, approved bool, sessionMinute
 		}
 		_, _ = s.engine.SSH.GrantSessionApproval(sessionMinutes, scope, tok)
 	}
-	return s.engine.RunRemoteRecipe(context.Background(), req.HostID, "", req.Command, nil, tok)
+	return s.engine.RunRemoteRecipe(ctx, req.HostID, "", req.Command, nil, tok)
 }
 
-func (s *Service) StartDeepVolumeScan(mount string) (actionrun.Run, error) {
-	return s.engine.StartDeepVolumeScan(context.Background(), mount)
+func (s *Service) StartDeepVolumeScan(mount string) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "深度扫描卷大文件目录", attribute.String("mount", mount))
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.StartDeepVolumeScan(ctx, mount)
 }
 
 func (s *Service) GetSSHPoolStats() sshbroker.PoolStats {
@@ -147,12 +152,16 @@ func (s *Service) GetRemoteRecipes() []config.RemoteRecipeSpec {
 	return snap.RemoteRecipes
 }
 
-func (s *Service) RunRemoteRecipe(hostID, recipeID, command string, params map[string]string, confirmed bool) (actionrun.Run, error) {
-	return s.engine.RunRemoteRecipe(context.Background(), hostID, recipeID, command, params, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RunRemoteRecipe(hostID, recipeID, command string, params map[string]string, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "执行远程运维配方", attribute.String("host.id", hostID), attribute.String("recipe.id", recipeID))
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.RunRemoteRecipe(ctx, hostID, recipeID, command, params, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) RollbackRemoteRecipe(hostID, recipeID string, params map[string]string, confirmed bool) (actionrun.Run, error) {
-	return s.engine.RollbackRemoteRecipe(context.Background(), hostID, recipeID, params, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RollbackRemoteRecipe(hostID, recipeID string, params map[string]string, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "回滚远程运维配方", attribute.String("host.id", hostID), attribute.String("recipe.id", recipeID))
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.RollbackRemoteRecipe(ctx, hostID, recipeID, params, safety.ConfirmToken{Confirmed: confirmed})
 }
 
 func (s *Service) ListSSHRemoteDir(hostID, remotePath string) (sshbroker.RemoteDirListing, error) {
@@ -167,8 +176,10 @@ func (s *Service) ReadSSHRemoteFile(hostID, remotePath string) (sshbroker.Remote
 	return s.engine.SSH.ReadRemoteFile(ctx, hostID, remotePath, 512*1024)
 }
 
-func (s *Service) WriteSSHRemoteFile(hostID, remotePath, content string, backup, confirmed bool) (sshbroker.RemoteTransferResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+func (s *Service) WriteSSHRemoteFile(hostID, remotePath, content string, backup, confirmed bool) (res sshbroker.RemoteTransferResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "写入远程主机文件", attribute.String("host.id", hostID))
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	return s.engine.SSH.WriteRemoteFile(ctx, hostID, remotePath, []byte(content), backup, safety.ConfirmToken{Confirmed: confirmed})
 }
@@ -215,10 +226,15 @@ func (s *Service) PickAndDownloadSSHFile(hostID, remotePath string) (*sshbroker.
 	}
 	dlg := app.Dialog.SaveFile().
 		SetFilename(path.Base(strings.TrimSpace(remotePath)))
-	if home, hErr := os.UserHomeDir(); hErr == nil {
-		dlDir := filepath.Join(home, "Downloads")
-		if st, sErr := os.Stat(dlDir); sErr == nil && st.IsDir() {
-			dlg.SetDirectory(dlDir)
+	if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
+		if runtime.GOOS == "darwin" {
+			// On macOS, let NSSavePanel open without probing ~/Downloads via os.Stat beforehand.
+			dlg.SetDirectory(home)
+		} else {
+			dlDir := filepath.Join(home, "Downloads")
+			if st, sErr := os.Stat(dlDir); sErr == nil && st.IsDir() {
+				dlg.SetDirectory(dlDir)
+			}
 		}
 	}
 	if win != nil {
@@ -281,10 +297,10 @@ func (s *Service) GetActivityPolicy() config.EffectiveActivityPolicy {
 
 func (s *Service) SaveActivityPolicy(policy config.ActivityPolicySpec, confirmed bool) (_ config.EffectiveActivityPolicy, err error) {
 	const flow = "更新活动窗口偏好"
-	ctx, span := s.engine.Telemetry.StartFlow(context.Background(), flow)
+	ctx, span := s.startFlow(context.Background(), flow)
 	defer func() { telemetry.EndSpan(span, err) }()
 	prior := s.GetActivityPolicy()
-	if err := s.engine.Config.SaveActivityPolicy(ctx, policy, safety.ConfirmToken{Confirmed: confirmed}); err != nil {
+	if err = s.engine.Config.SaveActivityPolicy(ctx, policy, safety.ConfirmToken{Confirmed: confirmed}); err != nil {
 		return s.GetActivityPolicy(), err
 	}
 	effective := s.GetActivityPolicy()
@@ -303,35 +319,40 @@ func (s *Service) GetIgnoredProcessPatterns() []string {
 	return snap.Processes.IgnoredPatterns
 }
 
-func (s *Service) SetIgnoredProcessPatterns(patterns []string, confirmed bool) ([]string, error) {
-	if err := s.engine.Config.SetIgnoredPatterns(context.Background(), patterns, safety.ConfirmToken{Confirmed: confirmed}); err != nil {
+func (s *Service) SetIgnoredProcessPatterns(patterns []string, confirmed bool) (_ []string, err error) {
+	ctx, span := s.startFlow(context.Background(), "更新忽略进程规则")
+	defer func() { telemetry.EndSpan(span, err) }()
+	if err = s.engine.Config.SetIgnoredPatterns(ctx, patterns, safety.ConfirmToken{Confirmed: confirmed}); err != nil {
 		return s.GetIgnoredProcessPatterns(), err
 	}
 	s.engine.Sampler.Invalidate("runtime")
 	return s.GetIgnoredProcessPatterns(), nil
 }
 
-func (s *Service) SetProjectArchived(projectID string, archived bool, confirmed bool) error {
-	ctx := context.Background()
+func (s *Service) SetProjectArchived(projectID string, archived bool, confirmed bool) (err error) {
+	ctx, span := s.startFlow(context.Background(), "切换项目归档状态", attribute.String("project.id", projectID), attribute.Bool("archived", archived))
+	defer func() { telemetry.EndSpan(span, err) }()
 	tok := safety.ConfirmToken{Confirmed: confirmed}
-	if err := safety.RequireConfirmed(tok, "更新项目归档状态"); err != nil {
+	if err = safety.RequireConfirmed(tok, "更新项目归档状态"); err != nil {
 		return err
 	}
-	if _, err := s.engine.Projects.EnsureRegistered(ctx, projectID, "", tok); err != nil {
+	if _, err = s.engine.Projects.EnsureRegistered(ctx, projectID, "", tok); err != nil {
 		return err
 	}
 	if archived {
 		_ = s.engine.Supervisor.StopProject(ctx, projectID, tok)
 	}
-	if err := s.engine.Config.SetProjectArchived(ctx, projectID, archived, tok); err != nil {
+	if err = s.engine.Config.SetProjectArchived(ctx, projectID, archived, tok); err != nil {
 		return err
 	}
 	s.engine.Sampler.Invalidate("fleet", "runtime")
 	return nil
 }
 
-func (s *Service) DeleteProjectLifecycle(opts core.DeleteProjectOptions) (actionrun.Run, error) {
-	return s.engine.DeleteProjectLifecycle(context.Background(), opts)
+func (s *Service) DeleteProjectLifecycle(opts core.DeleteProjectOptions) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "删除项目生命周期资源", attribute.String("project.id", opts.ProjectID))
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.DeleteProjectLifecycle(ctx, opts)
 }
 
 func (s *Service) ListManagedGitHubRepos(owner string, limit int) ([]bsync.GitHubRepoItem, error) {
@@ -364,8 +385,4 @@ func (s *Service) CheckAllConfigs() ([]config.ConfigDiagnostic, error) {
 		diags = []config.ConfigDiagnostic{}
 	}
 	return diags, err
-}
-
-func (s *Service) SaveSecretEntry(name, value string, confirmed bool) error {
-	return s.engine.Sync.SetSecret(context.Background(), name, value, safety.ConfirmToken{Confirmed: confirmed})
 }

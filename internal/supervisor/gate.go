@@ -152,6 +152,9 @@ func (m *Manager) CheckProtectedContainer(c docker.ContainerView) (string, bool)
 func (m *Manager) InvalidateContainerCache() {
 	m.mu.Lock()
 	m.containersAt = time.Time{}
+	m.containersErrAt = time.Time{}
+	m.containersFreshAt = time.Time{}
+	m.lastUnmatchedDockerSig = ""
 	m.mu.Unlock()
 }
 
@@ -166,7 +169,7 @@ func (m *Manager) peekCachedContainers() []docker.ContainerView {
 	return out
 }
 
-func hasUnmatchedDockerForwarder(portOwners map[int][]PortSlot, cached []docker.ContainerView) bool {
+func unmatchedDockerForwarderSig(portOwners map[int][]PortSlot, cached []docker.ContainerView) string {
 	known := map[int]bool{}
 	for _, c := range cached {
 		if !c.Running {
@@ -178,59 +181,147 @@ func hasUnmatchedDockerForwarder(portOwners map[int][]PortSlot, cached []docker.
 			}
 		}
 	}
+	var hits []string
+	seen := map[string]bool{}
 	for port, slots := range portOwners {
 		if known[port] {
 			continue
 		}
 		for _, s := range slots {
 			if s.Kind == "external" && s.ContainerID == "" && isDockerForwarderProcess(s.OwnerLabel, s.GroupKey) {
-				return true
+				entry := fmt.Sprintf("%d:%d", port, s.PID)
+				if !seen[entry] {
+					seen[entry] = true
+					hits = append(hits, entry)
+				}
 			}
 		}
 	}
-	return false
+	if len(hits) == 0 {
+		return ""
+	}
+	sort.Strings(hits)
+	return strings.Join(hits, ",")
 }
 
+func hasUnmatchedDockerForwarder(portOwners map[int][]PortSlot, cached []docker.ContainerView) bool {
+	return unmatchedDockerForwarderSig(portOwners, cached) != ""
+}
+
+const (
+	dockerContainerCacheTTL     = 15 * time.Second
+	dockerForwarderMinCooldown  = 10 * time.Second
+	dockerForwarderSameCooldown = 30 * time.Second
+	dockerErrorBackoff          = 15 * time.Second
+)
+
 func (m *Manager) fetchDockerContainers(ctx context.Context, fresh bool) []docker.ContainerView {
+	return m.fetchDockerContainersInternal(ctx, fresh, "")
+}
+
+func (m *Manager) fetchDockerContainersWithSig(ctx context.Context, unmatchedSig string) []docker.ContainerView {
+	return m.fetchDockerContainersInternal(ctx, unmatchedSig != "", unmatchedSig)
+}
+
+func copyContainerViews(src []docker.ContainerView) []docker.ContainerView {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make([]docker.ContainerView, len(src))
+	copy(out, src)
+	return out
+}
+
+func (m *Manager) fetchDockerContainersInternal(ctx context.Context, wantFresh bool, unmatchedSig string) []docker.ContainerView {
+	shouldFetch := func() ([]docker.ContainerView, bool) {
+		now := time.Now()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		src := m.dockerSrc
+		cached := m.cachedContainers
+		at := m.containersAt
+		errAt := m.containersErrAt
+		freshAt := m.containersFreshAt
+		lastSig := m.lastUnmatchedDockerSig
+		if src == nil {
+			return nil, false
+		}
+		if (!wantFresh || unmatchedSig != "") && !errAt.IsZero() && now.Sub(errAt) < dockerErrorBackoff {
+			return copyContainerViews(cached), false
+		}
+		cacheValid := cached != nil && !at.IsZero() && now.Sub(at) < dockerContainerCacheTTL
+		if !wantFresh {
+			if cacheValid {
+				return copyContainerViews(cached), false
+			}
+			return nil, true
+		}
+		if unmatchedSig != "" && !at.IsZero() {
+			if !freshAt.IsZero() && now.Sub(freshAt) < dockerForwarderMinCooldown {
+				return copyContainerViews(cached), false
+			}
+			if unmatchedSig == lastSig && now.Sub(at) < dockerForwarderSameCooldown {
+				return copyContainerViews(cached), false
+			}
+		}
+		return nil, true
+	}
+
+	if cached, ok := shouldFetch(); !ok {
+		return cached
+	}
+
+	m.dockerFetchMu.Lock()
+	defer m.dockerFetchMu.Unlock()
+
+	if cached, ok := shouldFetch(); !ok {
+		return cached
+	}
+
 	m.mu.Lock()
 	src := m.dockerSrc
 	cached := m.cachedContainers
-	age := time.Since(m.containersAt)
 	m.mu.Unlock()
-
 	if src == nil {
 		return nil
 	}
-	if !fresh && cached != nil && age < 6*time.Second {
-		out := make([]docker.ContainerView, len(cached))
-		copy(out, cached)
-		return out
-	}
+
 	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	list, _, err := src.InspectContainers(cctx, "")
+	now := time.Now()
 	if err != nil {
-		if cached != nil {
-			out := make([]docker.ContainerView, len(cached))
-			copy(out, cached)
-			return out
+		m.mu.Lock()
+		m.containersErrAt = now
+		cachedAfter := m.cachedContainers
+		m.mu.Unlock()
+		if cachedAfter != nil {
+			return copyContainerViews(cachedAfter)
 		}
-		return nil
+		return copyContainerViews(cached)
 	}
 	m.mu.Lock()
 	m.cachedContainers = list
-	m.containersAt = time.Now()
+	m.containersAt = now
+	m.containersErrAt = time.Time{}
+	if wantFresh {
+		m.containersFreshAt = now
+		m.lastUnmatchedDockerSig = unmatchedSig
+	}
 	m.mu.Unlock()
 	return list
 }
 
 func isDockerForwarderProcess(baseName, exe string) bool {
 	switch strings.ToLower(strings.TrimSuffix(baseName, ".exe")) {
-	case "com.docker.backend", "vpnkit", "wslrelay", "docker-proxy", "gvproxy", "limactl":
+	case "com.docker.backend", "vpnkit", "wslrelay", "docker-proxy", "gvproxy", "limactl",
+		"orbstack helper", "orbstack", "com.orbstack.orbstack":
 		return true
 	}
-	lowExe := strings.ToLower(exe)
-	return strings.Contains(lowExe, `\docker\`) && strings.Contains(lowExe, `backend`)
+	lowExe := strings.ToLower(strings.ReplaceAll(exe, "\\", "/"))
+	return (strings.Contains(lowExe, "/docker/") && strings.Contains(lowExe, "backend")) ||
+		strings.Contains(lowExe, "/orbstack.app/") ||
+		strings.Contains(lowExe, "/.orbstack/")
 }
 
 func matchContainerToProject(snap *config.Snapshot, c docker.ContainerView) (string, string, *config.BoundContainerSpec) {

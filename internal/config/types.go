@@ -125,15 +125,25 @@ type GitHubPolicySpec struct {
 }
 
 type ProjectWorktreeSpec struct {
-	RootDir    string            `toml:"root_dir,omitempty" json:"root_dir,omitempty"`
-	CopyFiles  []string          `toml:"copy_files,omitempty" json:"copy_files,omitempty"`
-	LinkFiles  []string          `toml:"link_files,omitempty" json:"link_files,omitempty"`
-	SharedDirs []string          `toml:"shared_dirs,omitempty" json:"shared_dirs,omitempty"`
-	Lockfiles  []string          `toml:"lockfiles,omitempty" json:"lockfiles,omitempty"`
-	Env        map[string]string `toml:"env,omitempty" json:"env,omitempty"`
-	PostCreate []string          `toml:"post_create,omitempty" json:"post_create,omitempty"`
-	PreRemove  []string          `toml:"pre_remove,omitempty" json:"pre_remove,omitempty"`
-	PortStride int               `toml:"port_stride,omitempty" json:"port_stride,omitempty"`
+	RootDir    string                  `toml:"root_dir,omitempty" json:"root_dir,omitempty"`
+	CopyFiles  []string                `toml:"copy_files,omitempty" json:"copy_files,omitempty"`
+	LinkFiles  []string                `toml:"link_files,omitempty" json:"link_files,omitempty"`
+	SharedDirs []string                `toml:"shared_dirs,omitempty" json:"shared_dirs,omitempty"`
+	Lockfiles  []string                `toml:"lockfiles,omitempty" json:"lockfiles,omitempty"`
+	Env        map[string]string       `toml:"env,omitempty" json:"env,omitempty"`
+	PostCreate []string                `toml:"post_create,omitempty" json:"post_create,omitempty"`
+	PreRemove  []string                `toml:"pre_remove,omitempty" json:"pre_remove,omitempty"`
+	PortStride int                     `toml:"port_stride,omitempty" json:"port_stride,omitempty"`
+	StateForks []WorktreeStateForkSpec `toml:"state_forks,omitempty" json:"state_forks,omitempty"`
+}
+
+type WorktreeStateForkSpec struct {
+	Kind        string `toml:"kind" json:"kind"`
+	SourcePath  string `toml:"source_path,omitempty" json:"source_path,omitempty"`
+	DestRelPath string `toml:"dest_rel_path,omitempty" json:"dest_rel_path,omitempty"`
+	BaseDB      string `toml:"base_db,omitempty" json:"base_db,omitempty"`
+	TargetDB    string `toml:"target_db,omitempty" json:"target_db,omitempty"`
+	EnvVarName  string `toml:"env_var_name,omitempty" json:"env_var_name,omitempty"`
 }
 
 type SoftwareStopRule struct {
@@ -154,25 +164,27 @@ type AgentCommandSpec struct {
 }
 
 type RulesFile struct {
-	Schema         int                `toml:"schema" json:"schema"`
-	Workspace      WorkspaceConfig    `toml:"workspace,omitempty" json:"workspace,omitempty"`
-	PortBands      []PortBand         `toml:"port_bands,omitempty" json:"port_bands,omitempty"`
-	Detectors      []DetectorRule     `toml:"detectors,omitempty" json:"detectors,omitempty"`
-	CacheItems     []CacheItemRule    `toml:"cache_items,omitempty" json:"cache_items,omitempty"`
-	CleanRules     []CleanRule        `toml:"clean_rules,omitempty" json:"clean_rules,omitempty"`
-	ProcessPolicy  ProcessPolicy      `toml:"process_policy,omitempty" json:"process_policy,omitempty"`
-	SoftwareStop   []SoftwareStopRule `toml:"software_stop,omitempty" json:"software_stop,omitempty"`
-	Agents         []AgentCommandSpec `toml:"agents,omitempty" json:"agents,omitempty"`
-	Monitor        monitor.Thresholds `toml:"monitor,omitempty" json:"monitor,omitempty"`
-	Openers        []OpenerSpec        `toml:"openers,omitempty" json:"openers,omitempty"`
-	OpenersDefault OpenersPreference   `toml:"openers_default,omitempty" json:"openers_default,omitempty"`
-	RemoteRecipes  []RemoteRecipeSpec  `toml:"remote_recipes,omitempty" json:"remote_recipes,omitempty"`
-	HostAdapters   []HostAdapterSpec   `toml:"host_adapters,omitempty" json:"host_adapters,omitempty"`
-	DBDumpHooks    []DBDumpHookSpec    `toml:"db_dump_hooks,omitempty" json:"db_dump_hooks,omitempty"`
-	StackTemplates []StackTemplateSpec `toml:"stack_templates,omitempty" json:"stack_templates,omitempty"`
-	Activity       ActivityPolicySpec  `toml:"activity,omitempty" json:"activity,omitempty"`
-	Worktree       WorktreePolicySpec `toml:"worktree,omitempty" json:"worktree,omitempty"`
-	GitHub         GitHubPolicySpec   `toml:"github,omitempty" json:"github,omitempty"`
+	AgentPresets      []AgentPresetSpec   `toml:"agent_presets,omitempty" json:"agent_presets,omitempty"`
+	ProcessCategories ProcessCategories   `toml:"process_categories,omitempty" json:"process_categories,omitempty"`
+	Schema            int                 `toml:"schema" json:"schema"`
+	Workspace         WorkspaceConfig     `toml:"workspace,omitempty" json:"workspace,omitempty"`
+	PortBands         []PortBand          `toml:"port_bands,omitempty" json:"port_bands,omitempty"`
+	Detectors         []DetectorRule      `toml:"detectors,omitempty" json:"detectors,omitempty"`
+	CacheItems        []CacheItemRule     `toml:"cache_items,omitempty" json:"cache_items,omitempty"`
+	CleanRules        []CleanRule         `toml:"clean_rules,omitempty" json:"clean_rules,omitempty"`
+	ProcessPolicy     ProcessPolicy       `toml:"process_policy,omitempty" json:"process_policy,omitempty"`
+	SoftwareStop      []SoftwareStopRule  `toml:"software_stop,omitempty" json:"software_stop,omitempty"`
+	Agents            []AgentCommandSpec  `toml:"agents,omitempty" json:"agents,omitempty"`
+	Monitor           monitor.Thresholds  `toml:"monitor,omitempty" json:"monitor,omitempty"`
+	Openers           []OpenerSpec        `toml:"openers,omitempty" json:"openers,omitempty"`
+	OpenersDefault    OpenersPreference   `toml:"openers_default,omitempty" json:"openers_default,omitempty"`
+	RemoteRecipes     []RemoteRecipeSpec  `toml:"remote_recipes,omitempty" json:"remote_recipes,omitempty"`
+	HostAdapters      []HostAdapterSpec   `toml:"host_adapters,omitempty" json:"host_adapters,omitempty"`
+	DBDumpHooks       []DBDumpHookSpec    `toml:"db_dump_hooks,omitempty" json:"db_dump_hooks,omitempty"`
+	StackTemplates    []StackTemplateSpec `toml:"stack_templates,omitempty" json:"stack_templates,omitempty"`
+	Activity          ActivityPolicySpec  `toml:"activity,omitempty" json:"activity,omitempty"`
+	Worktree          WorktreePolicySpec  `toml:"worktree,omitempty" json:"worktree,omitempty"`
+	GitHub            GitHubPolicySpec    `toml:"github,omitempty" json:"github,omitempty"`
 }
 
 type ServiceSpec struct {
@@ -194,6 +206,38 @@ type ServiceSpec struct {
 	ShutdownTimeout int               `toml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
 	Env             map[string]string `toml:"env,omitempty" json:"env,omitempty"`
 	SecretRefs      map[string]string `toml:"secret_refs,omitempty" json:"secret_refs,omitempty"`
+}
+
+// ServiceSpecPatch 表示对服务字段的增量覆盖（nil 字段不写入上层配置）。
+type ServiceSpecPatch struct {
+	Disabled        *bool              `toml:"disabled,omitempty" json:"disabled,omitempty"`
+	Command         *string            `toml:"command,omitempty" json:"command,omitempty"`
+	SetupCommand    *[]string          `toml:"setup_command,omitempty" json:"setup_command,omitempty"`
+	WorkingSubdir   *string            `toml:"working_subdir,omitempty" json:"working_subdir,omitempty"`
+	Port            *int               `toml:"port,omitempty" json:"port,omitempty"`
+	FixedPort       *bool              `toml:"fixed_port,omitempty" json:"fixed_port,omitempty"`
+	PortBand        *string            `toml:"port_band,omitempty" json:"port_band,omitempty"`
+	PortEnv         *string            `toml:"port_env,omitempty" json:"port_env,omitempty"`
+	DependsOn       *[]string          `toml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	ReadyHTTP       *string            `toml:"ready_http,omitempty" json:"ready_http,omitempty"`
+	ReadyTCP        *bool              `toml:"ready_tcp,omitempty" json:"ready_tcp,omitempty"`
+	NoActivate      *bool              `toml:"no_activate,omitempty" json:"no_activate,omitempty"`
+	AutoRestart     *bool              `toml:"auto_restart,omitempty" json:"auto_restart,omitempty"`
+	Autostart       *bool              `toml:"autostart,omitempty" json:"autostart,omitempty"`
+	ShutdownCommand *string            `toml:"shutdown_command,omitempty" json:"shutdown_command,omitempty"`
+	ShutdownTimeout *int               `toml:"shutdown_timeout,omitempty" json:"shutdown_timeout,omitempty"`
+	Env             *map[string]string `toml:"env,omitempty" json:"env,omitempty"`
+	SecretRefs      *map[string]string `toml:"secret_refs,omitempty" json:"secret_refs,omitempty"`
+}
+
+// ProjectServiceForm 返回服务编辑表单所需的生效值、下层基线与 managed 覆盖字段名。
+type ProjectServiceForm struct {
+	ProjectID        string       `json:"project_id"`
+	ServiceName      string       `json:"service_name"`
+	Effective        ServiceSpec  `json:"effective"`
+	LowerBaseline    *ServiceSpec `json:"lower_baseline,omitempty"`
+	ManagedOverrides []string     `json:"managed_overrides"`
+	HasLowerLayer    bool         `json:"has_lower_layer"`
 }
 
 type BoundContainerSpec struct {
@@ -355,6 +399,8 @@ type EffectiveGitHubPolicy struct {
 }
 
 type Snapshot struct {
+	AgentPresets      []AgentPresetSpec            `json:"agent_presets"`
+	ProcessCategories ProcessCategories            `json:"process_categories"`
 	Workspace         EffectiveWorkspace           `json:"workspace"`
 	PortBands         []PortBand                   `json:"port_bands"`
 	Detectors         []DetectorRule               `json:"detectors"`

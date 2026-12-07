@@ -92,7 +92,7 @@ func TestThemeMatchesDesignTokens(t *testing.T) {
 func TestTaskbarGridZeroWidthJumpAndCompressionTiers(t *testing.T) {
 	layout := monitor.Layout{Rows: monitor.DefaultRows, Enabled: monitor.Metrics}
 	calm := monitor.Snapshot{CPUPercent: 6, MemPercent: 54, NetRxBps: 1.2 * 1024 * 1024, NetTxBps: 100 * 1024, DiskReadBps: 3.4 * 1024 * 1024,
-		DevKnown: true, RunningServices: 4, WildProcesses: 1, ActiveTaskCount: 1, ActiveTaskPct: 5, PendingApprovals: 1, SSDFreeGB: ptr(61), Sensors: monitor.Sensors{GPUPercent: ptr(6), CPUTempC: ptr(52), FanRPM: ptr(1200)}}
+		DevKnown: true, RunningServices: 4, WildProcesses: 1, ActiveTaskCount: 1, ActiveTaskPct: 5, PendingApprovals: 1, SSDFreeGB: ptr(61), BatteryPercent: ptr(76), Sensors: monitor.Sensors{GPUPercent: ptr(6), CPUTempC: ptr(52), FanRPM: ptr(1200)}}
 	monitor.Evaluate(&calm, monitor.DefaultThresholds())
 
 	busy := calm
@@ -102,6 +102,7 @@ func TestTaskbarGridZeroWidthJumpAndCompressionTiers(t *testing.T) {
 	busy.NetTxBps = 8.9 * 1024 * 1024
 	busy.DiskReadBps = 240 * 1024 * 1024
 	busy.SSDFreeGB = ptr(1450)
+	busy.BatteryPercent = ptr(100)
 	busy.Sensors.GPUPercent = ptr(100)
 	busy.Sensors.CPUTempC = ptr(100)
 	busy.FailedServices = 1
@@ -117,8 +118,8 @@ func TestTaskbarGridZeroWidthJumpAndCompressionTiers(t *testing.T) {
 	if rCalm.Image.Bounds().Dx() != rBusy.Image.Bounds().Dx() {
 		t.Fatalf("expected 0px width jump across calm/busy/task/approvals, got %d vs %d", rCalm.Image.Bounds().Dx(), rBusy.Image.Bounds().Dx())
 	}
-	if len(rCalm.Hits) < 12 {
-		t.Fatalf("expected hit rects for all 12 metrics (13 cells), got %d", len(rCalm.Hits))
+	if len(rCalm.Hits) < 13 {
+		t.Fatalf("expected hit rects for all 13 metrics (14 cells), got %d", len(rCalm.Hits))
 	}
 
 	// Verify 3-tier automatic compression without hiding any cells

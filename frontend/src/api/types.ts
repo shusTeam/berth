@@ -510,6 +510,7 @@ export interface JournalEntry {
   trace_id?: string;
   started_at: string;
   status: string;
+  undoable?: boolean;
   steps: {
     index: number;
     kind: string;
@@ -568,6 +569,8 @@ export interface MonitorView {
   disk_write_bps: number;
   ssd_free_gb: number | null;
   min_free_gb: number;
+  battery_pct: number | null;
+  battery_charging?: boolean;
   dev_known: boolean;
   running_services: number;
   failed_services: number;
@@ -592,11 +595,40 @@ export interface MonitorView {
   trends?: VitalTrendPoint[];
 }
 
+export type MonitorHistoryWindow = "10m" | "1h" | "24h";
+
+export interface MonitorHistoryCulprit {
+  id: string;
+  d_cpu_pct: number | null;
+  d_io_bps: number | null;
+}
+
+export interface MonitorHistoryPoint {
+  ts: number;
+  values: (number | null)[];
+  culprits?: MonitorHistoryCulprit[];
+}
+
+export interface MonitorHistorySeries {
+  key: string;
+  fields: string[];
+  points: MonitorHistoryPoint[];
+}
+
+export interface MonitorHistoryView {
+  window: MonitorHistoryWindow;
+  step_s: number;
+  from: number;
+  to: number;
+  series: MonitorHistorySeries[];
+}
+
 export interface StatusLayoutConfig {
   version: number;
   enabled: boolean;
   show_while_window_open: boolean;
   show_logo: boolean;
+  bar_order: string[];
   rows: string[][];
   enabled_metrics: string[];
   float_rows: string[][];
@@ -609,6 +641,19 @@ export interface StatusLayoutConfig {
   split_items: boolean;
   accent: "blue" | "indigo" | "teal" | "orange";
   compact: boolean;
+}
+
+export interface MonitorThresholds {
+  cpu_warn_pct: number;
+  cpu_danger_pct: number;
+  mem_warn_pct: number;
+  mem_danger_pct: number;
+  temp_warn_c: number;
+  temp_danger_c: number;
+  gpu_warn_pct: number;
+  battery_warn_pct: number;
+  battery_danger_pct: number;
+  self_cpu_max_pct?: number;
 }
 
 export interface TrayPopoverSnapshot {
@@ -772,6 +817,27 @@ export interface ExtPluginActionSpec {
   icon?: string;
 }
 
+export interface SidecarSpecView {
+  command: string;
+  args?: string[];
+  mode?: "oneshot" | "daemon" | string;
+  methods?: string[];
+  timeout_sec?: number;
+  work_dir?: string;
+}
+
+export interface SidecarEvent {
+  plugin_id: string;
+  request_id?: string;
+  topic: string;
+  data?: unknown;
+}
+
+export interface SidecarInvokeResult {
+  request_id: string;
+  result?: unknown;
+}
+
 export interface ExtPluginView {
   id: string;
   name: string;
@@ -788,6 +854,7 @@ export interface ExtPluginView {
   permissions: string[];
   actions: ExtPluginActionSpec[];
   page?: { title: string; file: string; icon?: string };
+  sidecar?: SidecarSpecView;
   tools: { name: string; description: string; args?: string[] }[];
   official_seed: boolean;
   installed: boolean;
@@ -837,6 +904,7 @@ export interface SSHHostEntry {
 export interface SSHHostView extends SSHHostEntry {
   has_secret: boolean;
   days_until_expiry?: number;
+  session_approved?: boolean;
 }
 
 export type SSHFailureKind =
@@ -917,7 +985,7 @@ export interface SSHRemoteContainerItem {
   ports: string;
   cpu_pct?: string;
   mem_usage?: string;
-  stack_name?: string;
+  stack?: string;
   stack_dir?: string;
 }
 
@@ -1034,6 +1102,8 @@ export interface Appearance {
   strip_rows: 1 | 2;
   strip_mono: boolean;
   locale?: "system" | "zh-CN" | "en-US";
+  render_tier?: "auto" | "high" | "low" | "";
+  effective_render_tier?: "high" | "low" | "";
 }
 
 export interface PluginSetting {
@@ -1086,6 +1156,25 @@ export type UpdaterStateKind =
   | "ready"
   | "error";
 
+/** 壳层手风琴同步请求（Go `desktop.ShellSyncRequest`，ADR 0051）。 */
+export interface ShellSyncRequest {
+  rail_w: number;
+  pane_w: number;
+  cur_rail_w: number;
+  cur_pane_w: number;
+  drag: boolean;
+}
+
+/** 壳层落定的三段宽度（Go `desktop.ShellLayout`）。 */
+export interface ShellLayout {
+  rail_w: number;
+  pane_w: number;
+  main_w: number;
+  resized: boolean;
+  /** 普通窗口外框确实落到这份布局；最大化、隐藏或被取消时为 false，前端据此决定是否记为已同步。 */
+  applied: boolean;
+}
+
 export interface UpdaterPrefs {
   channel: UpdaterChannel;
   auto_check: boolean;
@@ -1126,6 +1215,10 @@ export interface MacCLISymlinkStatus {
   path?: string;
   target?: string;
   candidate?: string;
+  conflict?: boolean;
+  conflict_path?: string;
+  conflict_kind?: string;
+  conflict_target?: string;
 }
 
 export interface MacPermissionItem {
@@ -1393,6 +1486,7 @@ export interface SSHRemoteProcessItem {
   elapsed: string;
   name: string;
   command: string;
+  start_id?: string;
   protected?: boolean;
 }
 
@@ -1401,6 +1495,7 @@ export interface SSHFirewallRuleItem {
   target: string;
   action: string;
   from: string;
+  raw_rule?: string;
   ssh_guard?: boolean;
 }
 
@@ -1643,6 +1738,7 @@ export interface ServiceCandidate {
 }
 
 export interface ServiceSpecInput {
+  disabled?: boolean;
   command: string;
   setup_command?: string[];
   working_subdir?: string;
@@ -1655,6 +1751,54 @@ export interface ServiceSpecInput {
   ready_tcp?: boolean;
   no_activate?: boolean;
   auto_restart?: boolean;
+  autostart?: boolean;
+  shutdown_command?: string;
+  shutdown_timeout?: number;
+  env?: Record<string, string>;
+  secret_refs?: Record<string, string>;
+}
+
+export interface ServiceSpecPatch {
+  disabled?: boolean;
+  command?: string;
+  setup_command?: string[];
+  working_subdir?: string;
+  port?: number;
+  fixed_port?: boolean;
+  port_band?: string;
+  port_env?: string;
+  depends_on?: string[];
+  ready_http?: string;
+  ready_tcp?: boolean;
+  no_activate?: boolean;
+  auto_restart?: boolean;
+  autostart?: boolean;
+  shutdown_command?: string;
+  shutdown_timeout?: number;
+  env?: Record<string, string>;
+  secret_refs?: Record<string, string>;
+}
+
+export interface ProjectServiceForm {
+  project_id: string;
+  service_name: string;
+  effective: ServiceSpecInput;
+  lower_baseline?: ServiceSpecInput;
+  managed_overrides: string[];
+  has_lower_layer: boolean;
+}
+
+export interface TraceSpanView {
+  trace_id: string;
+  span_id: string;
+  parent_span_id?: string;
+  name: string;
+  start_time_unix_nano: string;
+  end_time_unix_nano: string;
+  duration_ms: number;
+  status: "ok" | "error" | string;
+  status_message?: string;
+  attributes?: Record<string, string>;
 }
 
 export interface GitCommitNode {
@@ -1783,6 +1927,7 @@ export interface GitBranchInfo {
 
 export interface GitStashEntry {
   ref: string;
+  sha?: string;
   branch?: string;
   message: string;
   timestamp?: string;
@@ -1797,6 +1942,7 @@ export interface WorktreeSharedDirStatus {
 }
 
 export interface WorktreeInfo {
+  id?: string;
   path: string;
   slug: string;
   branch: string;

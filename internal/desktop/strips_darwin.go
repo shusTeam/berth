@@ -11,27 +11,22 @@ package desktop
 import "C"
 
 import (
-	"math"
+	"fmt"
 	"strings"
 	"sync"
-	"unicode/utf16"
-	"unicode/utf8"
 	"unsafe"
 
+	"berth/internal/core"
 	"berth/internal/i18n"
 	"berth/internal/monitor"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// The menu bar item follows DevStop: the width is measured on the
-// digit-normalized text and cached, and nothing is sent when the text is unchanged.
 var statusItem struct {
-	mu       sync.Mutex
-	service  *Service
-	shown    string
-	widthKey string
-	width    float64
+	mu      sync.Mutex
+	service *Service
+	shown   string
 }
 
 var statusMenu = []struct {
@@ -75,15 +70,18 @@ func (s *Service) startMonitorStrips() {
 	C.berthStatusItemCreate(markPtr, C.int(len(mark)), &titles[0], C.int(len(titles)))
 	s.engine.Sampler.OnMonitorChange(func(monitor.Snapshot) { s.drawStatusItem() })
 	s.engine.Sampler.SetTrayUpdater(func(string, string, string, bool) { s.drawStatusItem() })
-	demand := s.engine.Sampler.Demand()
-	demand.StatusBarVisible = true
-	s.engine.Sampler.SetDemand(demand)
+	s.setStatusBarVisible(true)
 	s.drawStatusItem()
 }
 
-func (s *Service) closeMonitorStrips()      {}
-func (s *Service) applyStrips(Appearance)   { s.drawStatusItem() }
-func (s *Service) StripStatus() StripStatus { return StripStatus{} }
+func (s *Service) closeMonitorStrips()                              {}
+func (s *Service) applyStrips(Appearance)                           { s.drawStatusItem() }
+func (s *Service) StripStatus() StripStatus                         { return StripStatus{} }
+func (s *Service) ResetFloatPosition() error                        { return nil }
+func (s *Service) hasNativeCard() bool                              { return false }
+func (s *Service) toggleNativeCard(*application.Rect, bool, string) {}
+func (s *Service) hideNativeCard()                                  {}
+func (s *Service) refreshNativeCard()                               {}
 func (s *Service) refreshLocalizedSurfaces() {
 	statusItem.mu.Lock()
 	hasSvc := statusItem.service != nil
@@ -98,47 +96,268 @@ func (s *Service) refreshLocalizedSurfaces() {
 	s.drawStatusItem()
 }
 
-func textWidth(text string) float64 {
-	raw := C.CString(text)
-	defer C.free(unsafe.Pointer(raw))
-	return float64(C.berthStatusTextWidth(raw))
+type darwinStatusCell struct {
+	ID            string
+	Top           string
+	Bottom        string
+	Kind          int // 0=logo, 1=metric, 2=network
+	ColorLevel    int // 0=normal, 1=ok, 2=warn, 3=danger, 4=info, 5=dim
+	DividerBefore bool
+	Width         float64
 }
 
-func statusGridText(columns []monitor.GridColumn, short, colour bool) ([2]string, [2][]C.int) {
-	glyphs := map[string]string{
-		"cpu": "▣", "gpu": "▤", "memory": "▥", "sensors": "♨", "fan": "✣", "rx": "↓", "tx": "↑",
-		"disk": "▱", "ssd": "▰", "services": "◈", "wild": "◎", "task": "◷", "agent": "!",
-	}
-	var rows [2]strings.Builder
-	var warning [2][]C.int
-	for index, column := range columns {
-		cells := [2]*monitor.Segment{column.Top, column.Bottom}
-		width := 0
-		for _, cell := range cells {
-			if cell != nil {
-				width = max(width, 2+max(utf8.RuneCountInString(cell.Value), utf8.RuneCountInString(monitor.ValueSlotTemplate(cell.Icon, short))))
-			}
+func darwinMetricMicroLabel(metric string, chinese bool) string {
+	if chinese {
+		switch metric {
+		case "cpu":
+			return "核心"
+		case "gpu":
+			return "显卡"
+		case "memory":
+			return "内存"
+		case "sensors":
+			return "温度"
+		case "fan":
+			return "风扇"
+		case "disk":
+			return "读写"
+		case "ssd":
+			return "余量"
+		case "battery":
+			return "电池"
+		case "services":
+			return "服务"
+		case "wild":
+			return "野进"
+		case "task":
+			return "任务"
+		case "agent":
+			return "审批"
 		}
-		for indexRow, cell := range cells {
-			row := &rows[indexRow]
-			if column.DividerBefore {
-				row.WriteString(" │ ")
-			} else if index > 0 {
-				row.WriteByte(' ')
+		return metric
+	}
+	switch metric {
+	case "cpu":
+		return "CPU"
+	case "gpu":
+		return "GPU"
+	case "memory":
+		return "MEM"
+	case "sensors":
+		return "TMP"
+	case "fan":
+		return "RPM"
+	case "disk":
+		return "DSK"
+	case "ssd":
+		return "SSD"
+	case "battery":
+		return "BAT"
+	case "services":
+		return "SVC"
+	case "wild":
+		return "DEV"
+	case "task":
+		return "TSK"
+	case "agent":
+		return "AGT"
+	}
+	return strings.ToUpper(metric)
+}
+
+func darwinBatteryMicroLabel(charging, chinese bool) string {
+	if chinese {
+		if charging {
+			return "充电"
+		}
+		return "电池"
+	}
+	if charging {
+		return "CHG"
+	}
+	return "BAT"
+}
+
+func darwinFormatNetRate(bps float64) string {
+	if bps < 0 {
+		bps = 0
+	}
+	switch {
+	case bps >= 1024*1024*1024:
+		return fmt.Sprintf("%.1f G/s", bps/(1024*1024*1024))
+	case bps >= 100*1024*1024:
+		return fmt.Sprintf("%.0f M/s", bps/(1024*1024))
+	case bps >= 1024*1024:
+		return fmt.Sprintf("%.1f M/s", bps/(1024*1024))
+	case bps >= 100*1024:
+		return fmt.Sprintf("%.0f K/s", bps/1024)
+	case bps >= 1024:
+		return fmt.Sprintf("%.1f K/s", bps/1024)
+	default:
+		return fmt.Sprintf("%.0f K/s", bps/1024)
+	}
+}
+
+func darwinFormatSingleValue(metric string, s monitor.Snapshot) string {
+	switch metric {
+	case "cpu":
+		return fmt.Sprintf("%.0f%%", s.CPUPercent)
+	case "gpu":
+		if s.GPUPercent == nil {
+			return "--"
+		}
+		return fmt.Sprintf("%.0f%%", *s.GPUPercent)
+	case "memory":
+		return fmt.Sprintf("%.0f%%", s.MemPercent)
+	case "sensors":
+		if hottest, ok := s.HottestC(); ok {
+			return fmt.Sprintf("%.0f°", hottest)
+		}
+		return "--°"
+	case "fan":
+		if s.FanRPM == nil {
+			return "--"
+		}
+		return fmt.Sprintf("%.0f", *s.FanRPM)
+	case "disk":
+		bps := s.DiskReadBps + s.DiskWriteBps
+		switch {
+		case bps >= 1024*1024*1024:
+			return fmt.Sprintf("%.1fG", bps/(1024*1024*1024))
+		case bps >= 100*1024*1024:
+			return fmt.Sprintf("%.0fM", bps/(1024*1024))
+		case bps >= 1024*1024:
+			return fmt.Sprintf("%.1fM", bps/(1024*1024))
+		default:
+			return fmt.Sprintf("%.0fK", bps/1024)
+		}
+	case "ssd":
+		if s.SSDFreeGB == nil {
+			return "--"
+		}
+		if *s.SSDFreeGB >= 1000 {
+			return fmt.Sprintf("%.1fT", *s.SSDFreeGB/1024)
+		}
+		return fmt.Sprintf("%.0fG", *s.SSDFreeGB)
+	case "battery":
+		if s.BatteryPercent == nil {
+			return "--"
+		}
+		return fmt.Sprintf("%.0f%%", *s.BatteryPercent)
+	case "services":
+		if !s.DevKnown {
+			return "--"
+		}
+		if s.FailedServices > 0 {
+			return fmt.Sprintf("%d·%d!", s.RunningServices, s.FailedServices)
+		}
+		return fmt.Sprintf("%d", s.RunningServices)
+	case "wild":
+		if !s.DevKnown {
+			return "--"
+		}
+		return fmt.Sprintf("%d", s.WildProcesses)
+	case "task":
+		if s.ActiveTaskCount <= 0 {
+			return "—"
+		}
+		return fmt.Sprintf("%d%%", s.ActiveTaskPct)
+	case "agent":
+		return fmt.Sprintf("%d", s.PendingApprovals)
+	}
+	return ""
+}
+
+func darwinColorCode(level monitor.Level, colorMode string) int {
+	if colorMode == "mono" {
+		if level == monitor.LevelDim {
+			return 5
+		}
+		return 0
+	}
+	switch level {
+	case monitor.LevelWarn:
+		return 2
+	case monitor.LevelDanger:
+		return 3
+	case monitor.LevelInfo:
+		if colorMode == "always" {
+			return 4
+		}
+		return 4
+	case monitor.LevelDim:
+		return 5
+	case monitor.LevelOK:
+		if colorMode == "always" {
+			return 1
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+func darwinSlotWidth(metric, topText string, compact bool) float64 {
+	if metric == "network" {
+		if compact {
+			return 44
+		}
+		return 48
+	}
+	base := 30.0
+	if compact {
+		base = 27.0
+	}
+	switch metric {
+	case "fan", "ssd", "disk", "services":
+		if len(topText) >= 4 {
+			if compact {
+				return 33.0
 			}
-			if cell == nil {
-				row.WriteString(strings.Repeat(" ", width))
-				continue
+			return 36.0
+		}
+		if compact {
+			return 30.0
+		}
+		return 32.0
+	default:
+		if len(topText) >= 4 {
+			if compact {
+				return 31.0
 			}
-			value := glyphs[cell.Icon] + " " + cell.Value
-			if colour && (cell.Level == monitor.LevelWarn || cell.Level == monitor.LevelDanger) {
-				warning[indexRow] = append(warning[indexRow], C.int(len(utf16.Encode([]rune(row.String())))), C.int(len(utf16.Encode([]rune(value)))))
-			}
-			row.WriteString(value)
-			row.WriteString(strings.Repeat(" ", max(0, width-utf8.RuneCountInString(value))))
+			return 34.0
+		}
+		return base
+	}
+}
+
+func orderedDarwinMetrics(layout core.StatusLayoutConfig, s monitor.Snapshot, devVisible map[string]bool) []string {
+	enabled := map[string]bool{}
+	for _, m := range layout.EnabledMetrics {
+		enabled[m] = true
+	}
+
+	isShown := func(metric string) bool {
+		if !enabled[metric] || !monitor.HasSource(metric, s) {
+			return false
+		}
+		if !monitor.IsDevMetric(metric) {
+			return true
+		}
+		if devVisible != nil {
+			return devVisible[metric]
+		}
+		return monitor.DevActive(metric, s)
+	}
+
+	order := monitor.NormalizeBarOrder(layout.BarOrder)
+	out := make([]string, 0, len(order))
+	for _, m := range order {
+		if isShown(m) {
+			out = append(out, m)
 		}
 	}
-	return [2]string{rows[0].String(), rows[1].String()}, warning
+	return out
 }
 
 func (s *Service) drawStatusItem() {
@@ -146,82 +365,118 @@ func (s *Service) drawStatusItem() {
 	layout := s.engine.Sampler.StatusLayout()
 	demand := s.engine.Sampler.Demand()
 	visible := layout.Enabled && (layout.ShowWhileWindowOpen || !demand.WindowVisible)
-	short := layout.CompressionMode == "compact"
-	colour := layout.ColorMode != "mono" && !s.appearance().StripMono
-	grid := monitor.Layout{Rows: layout.Rows, Enabled: layout.EnabledMetrics, DevVisible: s.engine.Sampler.DevVisible()}.BuildGrid(snapshot, short)
-	rows, warnings := statusGridText(grid, short, colour)
-	first, second := rows[0], rows[1]
-	branded := layout.ShowLogo || (first == "" && second == "")
-	key := first + "\n" + second
-	for _, row := range warnings {
-		for _, position := range row {
-			key += string(rune(position + 1))
+	if demand.StatusBarVisible != visible {
+		demand.StatusBarVisible = visible
+		s.engine.Sampler.SetDemand(demand)
+	}
+
+	compact := layout.CompressionMode == "compact" || layout.Compact
+	chineseLabels := layout.LabelMode == "text"
+	colorMode := layout.ColorMode
+	if s.appearance().StripMono {
+		colorMode = "mono"
+	}
+
+	ordered := orderedDarwinMetrics(layout, snapshot, s.engine.Sampler.DevVisible())
+	var cells []darwinStatusCell
+	if layout.ShowLogo || len(ordered) == 0 {
+		cells = append(cells, darwinStatusCell{
+			ID:    "logo",
+			Kind:  0,
+			Width: 22,
+		})
+	}
+
+	var tipParts []string
+	for idx, metric := range ordered {
+		divider := idx > 0 && monitor.IsDevMetric(metric) != monitor.IsDevMetric(ordered[idx-1])
+		lvl := snapshot.Levels[metric]
+		if lvl == "" {
+			lvl = monitor.LevelOK
 		}
+		cLevel := darwinColorCode(lvl, colorMode)
+		if metric == "network" {
+			tx := darwinFormatNetRate(snapshot.NetTxBps)
+			rx := darwinFormatNetRate(snapshot.NetRxBps)
+			cells = append(cells, darwinStatusCell{
+				ID:            "network",
+				Top:           tx,
+				Bottom:        rx,
+				Kind:          2,
+				ColorLevel:    cLevel,
+				DividerBefore: divider,
+				Width:         darwinSlotWidth("network", "", compact),
+			})
+			tipParts = append(tipParts, "↑"+tx+" ↓"+rx)
+			continue
+		}
+		val := darwinFormatSingleValue(metric, snapshot)
+		lbl := darwinMetricMicroLabel(metric, chineseLabels)
+		if metric == "battery" {
+			lbl = darwinBatteryMicroLabel(snapshot.BatteryCharging, chineseLabels)
+		}
+		cells = append(cells, darwinStatusCell{
+			ID:            metric,
+			Top:           val,
+			Bottom:        lbl,
+			Kind:          1,
+			ColorLevel:    cLevel,
+			DividerBefore: divider,
+			Width:         darwinSlotWidth(metric, val, compact),
+		})
+		tipParts = append(tipParts, lbl+" "+val)
 	}
-	if branded {
-		key += "\nlogo"
+
+	var keyBuf strings.Builder
+	fmt.Fprintf(&keyBuf, "v=%v|s=%v|c=%v|", visible, layout.SplitItems, compact)
+	for _, c := range cells {
+		fmt.Fprintf(&keyBuf, "%s:%s:%s:%d:%d:%v:%.0f|", c.ID, c.Top, c.Bottom, c.Kind, c.ColorLevel, c.DividerBefore, c.Width)
 	}
-	if !visible {
-		key = "hidden"
-	}
+	key := keyBuf.String()
+
 	statusItem.mu.Lock()
 	if statusItem.shown == key {
 		statusItem.mu.Unlock()
 		return
 	}
 	statusItem.shown = key
-	widthKey := monitor.MeasurementKey(first) + "\n" + monitor.MeasurementKey(second)
-	if branded {
-		widthKey += "\nlogo"
-	}
-	if statusItem.widthKey != widthKey {
-		statusItem.widthKey = widthKey
-		w1 := textWidth(monitor.MeasurementKey(first))
-		w2 := textWidth(monitor.MeasurementKey(second))
-		if branded {
-			switch {
-			case first == "" && second == "":
-				w1 = 14
-			case first == "":
-				w2 += 18
-			default:
-				w1 += 18
-			}
-		}
-		statusItem.width = math.Ceil(math.Max(w1, w2)) + 4
-	}
-	width := statusItem.width
 	statusItem.mu.Unlock()
 
-	warnFirst, warnSecond := warnings[0], warnings[1]
-	ptr := func(values []C.int) *C.int {
-		if len(values) == 0 {
-			return nil
-		}
-		return &values[0]
+	cCells := make([]C.BerthStatusCell, len(cells))
+	var toFree []*C.char
+	allocStr := func(v string) *C.char {
+		p := C.CString(v)
+		toFree = append(toFree, p)
+		return p
 	}
-	tooltip := first
-	if second != "" {
-		if tooltip != "" {
-			tooltip += " · " + second
-		} else {
-			tooltip = second
+	for i, c := range cells {
+		cCells[i] = C.BerthStatusCell{
+			id:            allocStr(c.ID),
+			top:           allocStr(c.Top),
+			bottom:        allocStr(c.Bottom),
+			kind:          C.int(c.Kind),
+			colorLevel:    C.int(c.ColorLevel),
+			dividerBefore: boolToCInt(c.DividerBefore),
+			width:         C.double(c.Width),
 		}
 	}
-	dragHint := i18n.T("statusbar.drag_hint")
-	cFirst, cSecond, cTip, cHint := C.CString(first), C.CString(second), C.CString(tooltip), C.CString(dragHint)
-	defer C.free(unsafe.Pointer(cFirst))
-	defer C.free(unsafe.Pointer(cSecond))
-	defer C.free(unsafe.Pointer(cTip))
-	defer C.free(unsafe.Pointer(cHint))
-	flag := func(v bool) C.int {
-		if v {
-			return 1
-		}
-		return 0
+	cTip := allocStr(strings.Join(tipParts, " · "))
+	cHint := allocStr(i18n.T("statusbar.drag_hint"))
+	var cellsPtr *C.BerthStatusCell
+	if len(cCells) > 0 {
+		cellsPtr = &cCells[0]
 	}
-	C.berthStatusItemUpdate(cFirst, cSecond, flag(branded), C.double(width), flag(visible),
-		ptr(warnFirst), C.int(len(warnFirst)/2), ptr(warnSecond), C.int(len(warnSecond)/2), cTip, cHint)
+	C.berthStatusItemRender(cellsPtr, C.int(len(cCells)), boolToCInt(visible), boolToCInt(layout.SplitItems), boolToCInt(compact), cTip, cHint)
+	for _, p := range toFree {
+		C.free(unsafe.Pointer(p))
+	}
+}
+
+func boolToCInt(v bool) C.int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 //export berthStatusItemClicked

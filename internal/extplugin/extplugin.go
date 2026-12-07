@@ -48,6 +48,27 @@ type ToolSpec struct {
 	Args        []string `toml:"args,omitempty" json:"args,omitempty"`
 }
 
+type SidecarSpec struct {
+	Command    string   `toml:"command" json:"command"`
+	Args       []string `toml:"args,omitempty" json:"args,omitempty"`
+	Mode       string   `toml:"mode,omitempty" json:"mode,omitempty"` // "oneshot" | "daemon"
+	Methods    []string `toml:"methods,omitempty" json:"methods,omitempty"`
+	TimeoutSec int      `toml:"timeout_sec,omitempty" json:"timeout_sec,omitempty"`
+	WorkDir    string   `toml:"work_dir,omitempty" json:"work_dir,omitempty"`
+}
+
+type SidecarEvent struct {
+	PluginID  string `json:"plugin_id"`
+	RequestID string `json:"request_id,omitempty"`
+	Topic     string `json:"topic"`
+	Data      any    `json:"data,omitempty"`
+}
+
+type SidecarInvokeResult struct {
+	RequestID string          `json:"request_id"`
+	Result    json.RawMessage `json:"result,omitempty"`
+}
+
 type CatalogEntry struct {
 	ID            string              `toml:"id" json:"id"`
 	Name          string              `toml:"name" json:"name"`
@@ -68,6 +89,7 @@ type CatalogEntry struct {
 	ExeName       map[string]string   `toml:"exe_name,omitempty" json:"-"`
 	Actions       []ActionSpec        `toml:"actions,omitempty" json:"actions,omitempty"`
 	Page          *PageSpec           `toml:"page,omitempty" json:"page,omitempty"`
+	Sidecar       *SidecarSpec        `toml:"sidecar,omitempty" json:"sidecar,omitempty"`
 	Tools         []ToolSpec          `toml:"tools,omitempty" json:"tools,omitempty"`
 	OfficialSeed  bool                `toml:"official_seed,omitempty" json:"official_seed"`
 }
@@ -150,14 +172,30 @@ type SandboxedPageBundle struct {
 }
 
 type Manager struct {
-	dataDir string
-	tel     *telemetry.Manager
-	mu      sync.RWMutex
-	remote  []CatalogEntry
+	dataDir   string
+	tel       *telemetry.Manager
+	mu        sync.RWMutex
+	remote    []CatalogEntry
+	sidecarMu sync.Mutex
+	closed    bool
+	daemons   map[string]*sidecarDaemon
+	inflight  map[sidecarInflightKey]sidecarInflight
+	onEvent   func(SidecarEvent)
 }
 
 func NewManager(dataDir string, tel *telemetry.Manager) *Manager {
-	return &Manager{dataDir: dataDir, tel: tel}
+	return &Manager{
+		dataDir:  dataDir,
+		tel:      tel,
+		daemons:  map[string]*sidecarDaemon{},
+		inflight: map[sidecarInflightKey]sidecarInflight{},
+	}
+}
+
+func (m *Manager) SetOnSidecarEvent(fn func(SidecarEvent)) {
+	m.sidecarMu.Lock()
+	m.onEvent = fn
+	m.sidecarMu.Unlock()
 }
 
 func (m *Manager) configPath() string {
@@ -435,7 +473,19 @@ func (m *Manager) Overview() MarketOverview {
 				isPagePlugin = false
 			}
 		}
-		installed := isEmbedded || isPagePlugin || binPath != ""
+		isSidecarPlugin := entry.Sidecar != nil && rec.LocalDir != ""
+		sidecarCmd := ""
+		if isSidecarPlugin {
+			if _, sErr := os.Stat(rec.LocalDir); sErr != nil {
+				isSidecarPlugin = false
+			} else if resolvedCmd, cErr := resolveSidecarCommand(entry.Sidecar.Command, rec.LocalDir); cErr == nil {
+				sidecarCmd = resolvedCmd
+			}
+		}
+		if binPath == "" && sidecarCmd != "" {
+			binPath = sidecarCmd
+		}
+		installed := isEmbedded || isPagePlugin || isSidecarPlugin || binPath != ""
 		enabled := installed && rec.Enabled
 		portableAvail := entry.Repo != "" && resolveReleaseAsset(entry) != ""
 		ready := installed && enabled
@@ -445,6 +495,18 @@ func (m *Manager) Overview() MarketOverview {
 				note = "Berth 内嵌组件已挂载"
 			} else {
 				note = "第一方内嵌组件，可随时启用"
+			}
+		} else if isSidecarPlugin {
+			if sidecarCmd == "" {
+				note = "缺少 Sidecar 运行时 · " + entry.Sidecar.Command
+			} else if enabled {
+				if isPagePlugin {
+					note = "Sidecar 交互页面已挂载 · " + filepath.Base(sidecarCmd)
+				} else {
+					note = "Sidecar 服务已挂载 · " + filepath.Base(sidecarCmd)
+				}
+			} else {
+				note = "Sidecar 插件已就绪 · " + filepath.Base(sidecarCmd)
 			}
 		} else if isPagePlugin {
 			if enabled {
@@ -637,9 +699,13 @@ func (m *Manager) InstallOrToggle(ctx context.Context, idOrSource string, enable
 	resolvedBin := m.resolveBinary(target.CatalogEntry, rec)
 	isEmbedded := target.UI == "embedded"
 	isPagePlugin := target.Page != nil && rec.LocalDir != ""
-	if wantEnabled && !isEmbedded && !isPagePlugin && resolvedBin == "" {
+	isSidecarPlugin := target.Sidecar != nil && rec.LocalDir != ""
+	if wantEnabled && !isEmbedded && !isPagePlugin && !isSidecarPlugin && resolvedBin == "" {
 		retErr = safety.NewBlockedError("plugin_not_installed", fmt.Sprintf("尚未安装 %s，请先下载便携版或定位程序后再启用", target.Name))
 		return ov, retErr
+	}
+	if !wantEnabled {
+		_ = m.StopSidecar(target.ID)
 	}
 	rec.Enabled = wantEnabled
 
@@ -670,6 +736,7 @@ func (m *Manager) Remove(ctx context.Context, id string, tok safety.ConfirmToken
 	if filepath.Dir(managedDir) != rootAbs || managedDir == rootAbs {
 		return m.Overview(), safety.NewBlockedError("plugin_path_escape", "拒绝移除插件目录之外的路径")
 	}
+	_ = m.StopSidecar(id)
 	st := m.loadState()
 	delete(st.Installed, id)
 	if err := m.saveState(ctx, "移除外部插件 "+id, st, tok); err != nil {
@@ -813,6 +880,9 @@ func (m *Manager) LoadSandboxedPage(pluginID, theme string) (SandboxedPageBundle
 	if err != nil || manifest.Page == nil {
 		return SandboxedPageBundle{}, safety.NewInvalidError("插件未声明 page 视图")
 	}
+	if manifest.ID != pluginID {
+		return SandboxedPageBundle{}, safety.NewBlockedError("plugin_id_mismatch", fmt.Sprintf("本地插件清单 ID (%s) 与已启用插件 (%s) 不一致", manifest.ID, pluginID))
+	}
 	cleanRel := filepath.Clean(filepath.FromSlash(manifest.Page.File))
 	if strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
 		return SandboxedPageBundle{}, safety.NewBlockedError("plugin_path_escape", "拒绝访问插件目录以外的页面文件")
@@ -843,8 +913,12 @@ func buildBerthBridgeHead(pluginID, theme string, perms []string) string {
 	if theme == "dark" {
 		safeTheme = "dark"
 	}
+	themeVars := `:root{color-scheme:light;--color-canvas:#f4f5f7;--color-panel:#fcfcfd;--mat-inspector:#f7f8fa;--color-border:#e2e5ea;--color-text:#181a1f;--color-muted:#666b75;--color-accent:#2563eb;--color-accent-soft:rgba(37,99,235,0.09);--mat-on-accent:#fcfcfd;--color-ok:#1d8348;--color-ok-soft:rgba(29,131,72,0.11);--color-warn:#d97706;--color-warn-soft:rgba(217,119,6,0.10);--color-danger:#dc2626;--color-danger-soft:rgba(220,38,38,0.10);--mat-hover:rgba(24,26,31,0.045);--mat-sunken:#e9ecf0;--font-sans:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;--font-mono:"Cascadia Mono","JetBrains Mono","SF Mono",Consolas,monospace;}`
+	if safeTheme == "dark" {
+		themeVars = `:root{color-scheme:dark;--color-canvas:#14161a;--color-panel:#1b1e24;--mat-inspector:#171a20;--color-border:rgba(255,255,255,0.08);--color-text:#eceef2;--color-muted:#8b909c;--color-accent:#5b8def;--color-accent-soft:rgba(91,141,239,0.12);--mat-on-accent:#f4f5f8;--color-ok:#34c77b;--color-ok-soft:rgba(52,199,123,0.12);--color-warn:#f59e0b;--color-warn-soft:rgba(245,158,11,0.11);--color-danger:#f2645a;--color-danger-soft:rgba(242,100,90,0.12);--mat-hover:rgba(255,255,255,0.05);--mat-sunken:#111317;--font-sans:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;--font-mono:"Cascadia Mono","JetBrains Mono","SF Mono",Consolas,monospace;}`
+	}
 	return fmt.Sprintf(`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'unsafe-inline';">
-<style>:where(html,body){margin:0;padding:11px;font-family:system-ui,sans-serif;background:transparent;color:%s;}</style>
+<style>%s:where(html,body){margin:0;padding:11px;font-family:var(--font-sans);background:var(--color-canvas);color:var(--color-text);font-size:13px;box-sizing:border-box;}*,*::before,*::after{box-sizing:border-box;}</style>
 <script>
 window.berth = Object.freeze({
   pluginId: %q,
@@ -863,9 +937,74 @@ window.berth = Object.freeze({
       window.addEventListener("message", onMsg);
       parent.postMessage({ berthPluginRead: scope, pluginId: %q, reqId: reqId, params: params || {} }, "*");
     });
+  },
+  invoke: function(method, params, options) {
+    var reqId = (options && options.requestId) || ("sc-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8));
+    var p = new Promise(function(resolve, reject) {
+      function onMsg(ev) {
+        if (!ev.data || ev.data.berthInvokeReply !== reqId) return;
+        window.removeEventListener("message", onMsg);
+        if (ev.data.error) reject(new Error(ev.data.error));
+        else resolve(ev.data.result);
+      }
+      window.addEventListener("message", onMsg);
+      parent.postMessage({ berthPluginInvoke: method, pluginId: %q, reqId: reqId, params: params || {} }, "*");
+    });
+    p.requestId = reqId;
+    return p;
+  },
+  cancel: function(reqId) {
+    return new Promise(function(resolve, reject) {
+      var replyId = "cancel-" + Math.random().toString(36).slice(2);
+      function onMsg(ev) {
+        if (!ev.data || ev.data.berthCancelReply !== replyId) return;
+        window.removeEventListener("message", onMsg);
+        if (ev.data.error) reject(new Error(ev.data.error));
+        else resolve(true);
+      }
+      window.addEventListener("message", onMsg);
+      parent.postMessage({ berthPluginCancel: reqId, pluginId: %q, replyId: replyId }, "*");
+    });
+  },
+  copyText: function(text) {
+    return new Promise(function(resolve, reject) {
+      var replyId = "copy-" + Math.random().toString(36).slice(2);
+      function onMsg(ev) {
+        if (!ev.data || ev.data.berthCopyReply !== replyId) return;
+        window.removeEventListener("message", onMsg);
+        if (ev.data.error) reject(new Error(ev.data.error));
+        else resolve(true);
+      }
+      window.addEventListener("message", onMsg);
+      parent.postMessage({ berthPluginCopyText: String(text == null ? "" : text), pluginId: %q, replyId: replyId }, "*");
+    });
+  },
+  onEvent: function(handler) {
+    if (typeof handler !== "function") return function() {};
+    function onMsg(ev) {
+      if (!ev.data || !ev.data.berthSidecarEvent) return;
+      handler(ev.data.berthSidecarEvent);
+    }
+    window.addEventListener("message", onMsg);
+    return function() { window.removeEventListener("message", onMsg); };
   }
 });
-</script>`, map[string]string{"light": "#1d1d1b", "dark": "#f3f3f3"}[safeTheme], pluginID, safeTheme, string(permJSON), safeTheme == "dark", pluginID)
+window.addEventListener("message", function(ev) {
+  if (!ev.data || !ev.data.berthThemeTokens || typeof ev.data.berthThemeTokens !== "object") return;
+  if (ev.data.theme === "light" || ev.data.theme === "dark") {
+    document.documentElement.style.colorScheme = ev.data.theme;
+  }
+  var tokens = ev.data.berthThemeTokens;
+  var rootStyle = document.documentElement.style;
+  for (var key in tokens) {
+    if (!Object.prototype.hasOwnProperty.call(tokens, key)) continue;
+    if (typeof key !== "string" || key.indexOf("--") !== 0) continue;
+    var val = tokens[key];
+    if (typeof val !== "string" || val.length > 256 || /[;{}]/.test(val)) continue;
+    rootStyle.setProperty(key, val);
+  }
+});
+</script>`, themeVars, pluginID, safeTheme, string(permJSON), safeTheme == "dark", pluginID, pluginID, pluginID, pluginID)
 }
 
 func loadFolderManifest(dir string) (CatalogEntry, error) {
@@ -894,6 +1033,7 @@ func loadFolderManifest(dir string) (CatalogEntry, error) {
 			Category    string       `json:"category"`
 			Permissions []string     `json:"permissions"`
 			Page        *PageSpec    `json:"page"`
+			Sidecar     *SidecarSpec `json:"sidecar"`
 			Actions     []ActionSpec `json:"actions"`
 			Tools       []ToolSpec   `json:"tools"`
 		} `json:"berth"`
@@ -926,6 +1066,7 @@ func loadFolderManifest(dir string) (CatalogEntry, error) {
 		Version:     pkg.Version,
 		Permissions: pkg.Berth.Permissions,
 		Page:        pkg.Berth.Page,
+		Sidecar:     pkg.Berth.Sidecar,
 		Actions:     pkg.Berth.Actions,
 		Tools:       pkg.Berth.Tools,
 	}, nil
@@ -961,8 +1102,7 @@ func launchInSystemTerminal(workDir, bin string, args ...string) error {
 		if workDir != "" {
 			shLine = "cd " + shellQuotePOSIX(workDir) + " && " + shLine
 		}
-		apple := fmt.Sprintf("tell application \"Terminal\"\nactivate\ndo script %q\nend tell", shLine)
-		return exec.Command("osascript", "-e", apple).Start()
+		return openMacTerminalScript(shLine)
 	default:
 		cmd := exec.Command(bin, args...)
 		if workDir != "" {
@@ -993,11 +1133,33 @@ func launchTerminalShellPipeline(workDir, pipeline string) error {
 		if workDir != "" {
 			shLine = "cd " + shellQuotePOSIX(workDir) + " && " + shLine
 		}
-		apple := fmt.Sprintf("tell application \"Terminal\"\nactivate\ndo script %q\nend tell", shLine)
-		return exec.Command("osascript", "-e", apple).Start()
+		return openMacTerminalScript(shLine)
 	default:
 		return safety.NewInvalidError("当前系统暂不支持终端管道预览")
 	}
+}
+
+func openMacTerminalScript(scriptBody string) error {
+	f, err := os.CreateTemp("", "berth-term-*.command")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	content := "#!/bin/sh\nrm -f -- " + shellQuotePOSIX(path) + "\n" + scriptBody + "\n"
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return exec.Command("open", "-a", "Terminal", path).Start()
 }
 
 func shellQuotePOSIX(s string) string {

@@ -3,6 +3,7 @@ package projects
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"berth/internal/config"
@@ -31,6 +33,7 @@ type WorktreeSharedDirStatus struct {
 }
 
 type WorktreeInfo struct {
+	ID              string                    `json:"id"`
 	Path            string                    `json:"path"`
 	Slug            string                    `json:"slug"`
 	Branch          string                    `json:"branch"`
@@ -60,7 +63,7 @@ type worktreeSlotStore struct {
 }
 
 var (
-	wtSlugSanitizer = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
+	wtSlugSanitizer  = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 	defaultLockfiles = []string{
 		"pnpm-lock.yaml",
 		"package-lock.json",
@@ -230,6 +233,11 @@ func detectLockfileDrift(mainDir, wtDir string, lockfiles []string) (bool, strin
 	return false, ""
 }
 
+func worktreeIDForPath(path string) string {
+	sum := sha256.Sum256([]byte(normalizeKey(path)))
+	return hex.EncodeToString(sum[:12])
+}
+
 func isPathUnder(child, parent string) bool {
 	cAbs, err1 := filepath.Abs(child)
 	pAbs, err2 := filepath.Abs(parent)
@@ -271,6 +279,7 @@ func (m *Manager) ListWorktrees(
 			return
 		}
 		cur.Path = filepath.Clean(cur.Path)
+		cur.ID = worktreeIDForPath(cur.Path)
 		cur.IsMain = normalizeKey(cur.Path) == normalizeKey(absMain)
 		if cur.IsMain {
 			cur.Slug = "main"
@@ -422,6 +431,16 @@ func copySingleFile(src, dst string) error {
 	return err
 }
 
+var worktreeInProcessLocks sync.Map // normalized dataDir -> *sync.Mutex
+
+func lockWorktreeDataDir(dataDir string) func() {
+	key := normalizeKey(dataDir)
+	v, _ := worktreeInProcessLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
 func (m *Manager) CreateWorktree(
 	ctx context.Context,
 	projectID, projectDir string,
@@ -449,20 +468,69 @@ func (m *Manager) CreateWorktree(
 		return WorktreeInfo{}, safety.NewInvalidError("Worktree 名称无效")
 	}
 
+	unlockInProc := lockWorktreeDataDir(m.dataDir)
+	defer unlockInProc()
+
+	lock, err := safety.AcquireLock(m.dataDir)
+	if err != nil {
+		return WorktreeInfo{}, err
+	}
+	defer lock.Release()
+
 	managedRoot := ResolveWorktreeRoot(projectID, absMain, globalCfg, projCfg)
 	wtPath := filepath.Join(managedRoot, slug)
 	if _, err := os.Lstat(wtPath); err == nil {
 		return WorktreeInfo{}, safety.NewBlockedError("worktree_exists", "目标 Worktree 目录已存在: "+wtPath)
+	} else if !os.IsNotExist(err) {
+		return WorktreeInfo{}, err
+	}
+
+	existingTrees, err := m.ListWorktrees(ctx, projectID, absMain, globalCfg, projCfg)
+	if err != nil {
+		return WorktreeInfo{}, err
+	}
+	for _, t := range existingTrees {
+		if !t.Prunable && normalizeKey(t.Path) == normalizeKey(wtPath) {
+			return WorktreeInfo{}, safety.NewBlockedError("worktree_exists", "目标 Worktree 目录已登记: "+wtPath)
+		}
+		if !opts.CreateBranch && !t.Prunable && t.Branch == branch {
+			return WorktreeInfo{}, safety.NewBlockedError("worktree_branch_in_use", "分支 "+branch+" 已在其他工作树检出")
+		}
+	}
+
+	if opts.CreateBranch {
+		if _, err := runGitOut(ctx, absMain, 5*time.Second, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+			return WorktreeInfo{}, safety.NewBlockedError("branch_exists", "目标分支已存在: "+branch)
+		}
+	} else {
+		if _, err := runGitOut(ctx, absMain, 5*time.Second, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+			return WorktreeInfo{}, safety.NewInvalidError("目标分支不存在: " + branch)
+		}
 	}
 
 	slots := loadWorktreeSlots(managedRoot)
+	priorSlot, hadPriorSlot := slots[slug]
 	slot := allocateSlot(slots, slug)
 	wtEnv := renderWorktreeEnv(projectID, slug, branch, slot, projCfg)
 
+	addPayload := gitWorktreeAddPayload{
+		MainDir:     absMain,
+		Path:        wtPath,
+		ManagedRoot: managedRoot,
+		Slug:        slug,
+		Branch:      branch,
+		SharedDirs:  append([]string(nil), projCfg.SharedDirs...),
+		ProjectID:   projectID,
+	}
 	var steps []safety.TxStep
 	steps = append(steps, safety.TxStep{
-		Kind:    "git_worktree_add",
-		Target:  wtPath,
+		Kind:               "git_worktree_add",
+		Target:             wtPath,
+		Payload:            addPayload,
+		RollbackOnApplyErr: true,
+		UpdatePayload: func() any {
+			return addPayload
+		},
 		Summary: fmt.Sprintf("创建受管 Worktree %s (分支 %s)", slug, branch),
 		Apply: func(c context.Context) error {
 			if err := os.MkdirAll(managedRoot, 0o755); err != nil {
@@ -480,12 +548,30 @@ func (m *Manager) CreateWorktree(
 			if _, err := runGitOut(c, absMain, 30*time.Second, args...); err != nil {
 				return err
 			}
+			if opts.CreateBranch {
+				addPayload.CreatedBranch = true
+				shaOut, shaErr := runGitOut(c, absMain, 5*time.Second, "rev-parse", "--verify", "refs/heads/"+branch)
+				if shaErr != nil {
+					return shaErr
+				}
+				addPayload.ExpectedHeadSHA = strings.TrimSpace(shaOut)
+			}
 			return saveWorktreeSlots(managedRoot, slots)
 		},
 		Rollback: func(c context.Context) error {
-			_, _ = runGitOut(c, absMain, 15*time.Second, "worktree", "remove", "--force", wtPath)
-			delete(slots, slug)
-			_ = saveWorktreeSlots(managedRoot, slots)
+			if err := removeWorktreeGuarded(c, removeWorktreeOptions{
+				MainDir:                absMain,
+				WorktreePath:           wtPath,
+				ManagedRoot:            managedRoot,
+				Slug:                   slug,
+				SharedDirs:             projCfg.SharedDirs,
+				AllowDirtyCompensation: true,
+				RestoreSlot:            hadPriorSlot,
+				PriorSlot:              priorSlot,
+			}); err != nil {
+				return err
+			}
+			deleteCreatedWorktreeBranchIfAtTip(c, absMain, branch, addPayload.CreatedBranch, addPayload.ExpectedHeadSHA)
 			return nil
 		},
 	})
@@ -535,34 +621,10 @@ func (m *Manager) CreateWorktree(
 			Target:  wtPath,
 			Summary: fmt.Sprintf("挂载 %d 个共享依赖目录", len(projCfg.SharedDirs)),
 			Apply: func(c context.Context) error {
-				for _, relDir := range projCfg.SharedDirs {
-					relDir = strings.TrimSpace(relDir)
-					if relDir == "" {
-						continue
-					}
-					src := filepath.Join(absMain, filepath.FromSlash(relDir))
-					info, err := os.Stat(src)
-					if err != nil || !info.IsDir() {
-						continue
-					}
-					dst := filepath.Join(wtPath, filepath.FromSlash(relDir))
-					if _, err := os.Lstat(dst); err == nil {
-						continue
-					}
-					if err := createDirLink(c, dst, src); err != nil {
-						return err
-					}
-				}
-				return nil
+				return attachWorktreeSharedDirs(c, absMain, wtPath, projCfg.SharedDirs)
 			},
 			Rollback: func(_ context.Context) error {
-				for _, relDir := range projCfg.SharedDirs {
-					dst := filepath.Join(wtPath, filepath.FromSlash(relDir))
-					if isDirLink(dst) {
-						_ = removeDirLink(dst)
-					}
-				}
-				return nil
+				return detachWorktreeSharedDirs(wtPath, projCfg.SharedDirs)
 			},
 		})
 	}
@@ -583,7 +645,7 @@ func (m *Manager) CreateWorktree(
 		})
 	}
 
-	if _, err := safety.RunJournaled(ctx, m.dataDir, "创建受管 Worktree "+slug, telemetry.TraceIDFromContext(ctx), tok, steps); err != nil {
+	if _, err := safety.RunJournaledLocked(ctx, m.dataDir, "创建受管 Worktree "+slug, telemetry.TraceIDFromContext(ctx), steps); err != nil {
 		return WorktreeInfo{}, err
 	}
 
@@ -596,6 +658,7 @@ func (m *Manager) CreateWorktree(
 		}
 	}
 	return WorktreeInfo{
+		ID:         worktreeIDForPath(wtPath),
 		Path:       wtPath,
 		Slug:       slug,
 		Branch:     branch,
@@ -616,7 +679,7 @@ func runWorktreeHook(ctx context.Context, dir, command string, extraEnv map[stri
 		cmd = exec.CommandContext(cctx, "sh", "-lc", command)
 	}
 	cmd.Dir = dir
-	env := os.Environ()
+	env := safety.CleanGitEnv()
 	for k, v := range extraEnv {
 		env = append(env, k+"="+v)
 	}
@@ -656,6 +719,15 @@ func (m *Manager) RemoveWorktree(
 		return safety.NewBlockedError("worktree_main_protected", "不能删除项目主工作区")
 	}
 
+	unlockInProc := lockWorktreeDataDir(m.dataDir)
+	defer unlockInProc()
+
+	lock, err := safety.AcquireLock(m.dataDir)
+	if err != nil {
+		return err
+	}
+	defer lock.Release()
+
 	list, err := m.ListWorktrees(ctx, projectID, absMain, globalCfg, projCfg)
 	if err != nil {
 		return err
@@ -670,64 +742,197 @@ func (m *Manager) RemoveWorktree(
 	if target == nil {
 		return safety.NewInvalidError("未找到指定的 Worktree: " + absWt)
 	}
-	if !force && (target.DirtyCount > 0 || target.UnpushedCount > 0) {
+	if target.Locked {
+		return safety.NewBlockedError("worktree_locked", "Worktree "+target.Slug+" 已被锁定，已拦截删除")
+	}
+
+	_, wtStatErr := os.Lstat(absWt)
+	if wtStatErr == nil {
+		status, err := safety.InspectGitRepo(ctx, absWt)
+		if err != nil {
+			return safety.NewBlockedError("worktree_dirty", fmt.Sprintf("无法检查 Worktree %s 状态，已拦截删除: %v", target.Slug, err))
+		}
+		if status.DirtyCount > 0 || status.UnpushedCount > 0 {
+			return safety.NewBlockedError(
+				"worktree_dirty",
+				fmt.Sprintf("Worktree %s 存在 %d 个未提交改动、%d 个未推送提交，已拦截删除", target.Slug, status.DirtyCount, status.UnpushedCount),
+			)
+		}
+	} else if !os.IsNotExist(wtStatErr) {
+		return wtStatErr
+	}
+	if target.DirtyCount > 0 || target.UnpushedCount > 0 {
 		return safety.NewBlockedError(
 			"worktree_dirty",
 			fmt.Sprintf("Worktree %s 存在 %d 个未提交改动、%d 个未推送提交，已拦截删除", target.Slug, target.DirtyCount, target.UnpushedCount),
 		)
 	}
 
-	managedRoot := ResolveWorktreeRoot(projectID, absMain, globalCfg, projCfg)
-	step := safety.TxStep{
-		Kind:    "git_worktree_remove",
-		Target:  absWt,
-		Summary: "移除 Worktree " + target.Slug,
-		Apply: func(c context.Context) error {
-			// 先执行 pre_remove 钩子
-			for _, hookCmd := range projCfg.PreRemove {
-				if cmdStr := strings.TrimSpace(hookCmd); cmdStr != "" {
-					_ = runWorktreeHook(c, absWt, cmdStr, target.Env)
-				}
-			}
-			// 必须先解除共享目录联接/软链，避免误删主工作区依赖目录
-			for _, relDir := range projCfg.SharedDirs {
-				dst := filepath.Join(absWt, filepath.FromSlash(relDir))
-				if isDirLink(dst) {
-					if err := removeDirLink(dst); err != nil {
+	detached := target.Branch == "" || target.Branch == "(detached)"
+	headSHA := target.Head
+	if wtStatErr == nil {
+		if shaOut, shaErr := runGitOut(ctx, absWt, 5*time.Second, "rev-parse", "--verify", "HEAD"); shaErr == nil {
+			headSHA = strings.TrimSpace(shaOut)
+		}
+		if _, symErr := runGitOut(ctx, absWt, 4*time.Second, "symbolic-ref", "-q", "HEAD"); symErr != nil {
+			detached = true
+		}
+	}
+	branchSHA := headSHA
+	var upstreamRemote, upstreamMerge string
+	if !detached && target.Branch != "" && target.Branch != "(detached)" {
+		if shaOut, shaErr := runGitOut(ctx, absMain, 5*time.Second, "rev-parse", "--verify", "refs/heads/"+target.Branch); shaErr == nil {
+			branchSHA = strings.TrimSpace(shaOut)
+		}
+		if remOut, remErr := runGitOut(ctx, absMain, 4*time.Second, "config", "--get", "branch."+target.Branch+".remote"); remErr == nil {
+			upstreamRemote = strings.TrimSpace(remOut)
+		}
+		if mergeOut, mergeErr := runGitOut(ctx, absMain, 4*time.Second, "config", "--get", "branch."+target.Branch+".merge"); mergeErr == nil {
+			upstreamMerge = strings.TrimSpace(mergeOut)
+		}
+	}
+
+	var snapshotFiles []gitWorktreeSnapshotFile
+	if wtStatErr == nil {
+		patterns := append([]string{}, effectiveCopyFiles(globalCfg, projCfg)...)
+		patterns = append(patterns, effectiveLinkFiles(globalCfg, projCfg)...)
+		snapshotFiles = snapshotWorktreeInheritedFiles(absWt, patterns, projCfg.SharedDirs)
+	}
+
+	managedRoot := ""
+	hadSlot := false
+	oldSlot := 0
+	if target.Managed {
+		managedRoot = ResolveWorktreeRoot(projectID, absMain, globalCfg, projCfg)
+		slots := loadWorktreeSlots(managedRoot)
+		oldSlot, hadSlot = slots[target.Slug]
+	}
+
+	removePayload := gitWorktreeRemovePayload{
+		MainDir:       absMain,
+		Path:          absWt,
+		ManagedRoot:   managedRoot,
+		Slug:          target.Slug,
+		ExpectedSlot:  oldSlot,
+		Branch:        target.Branch,
+		DeleteBranch:  deleteBranch,
+		HeadSHA:       headSHA,
+		Detached:      detached,
+		SharedDirs:    append([]string(nil), projCfg.SharedDirs...),
+		SnapshotFiles: snapshotFiles,
+	}
+
+	steps := []safety.TxStep{
+		{
+			Kind:               "git_worktree_remove",
+			Target:             absWt,
+			Summary:            "移除 Worktree " + target.Slug,
+			Payload:            removePayload,
+			RollbackOnApplyErr: true,
+			UpdatePayload: func() any {
+				return removePayload
+			},
+			Apply: func(c context.Context) error {
+				if _, stErr := os.Lstat(absWt); stErr == nil {
+					status, err := safety.InspectGitRepo(c, absWt)
+					if err != nil {
+						return safety.NewBlockedError("worktree_dirty", fmt.Sprintf("无法检查 Worktree %s 状态，已拦截删除: %v", target.Slug, err))
+					}
+					if status.DirtyCount > 0 || status.UnpushedCount > 0 {
+						return safety.NewBlockedError(
+							"worktree_dirty",
+							fmt.Sprintf("Worktree %s 存在 %d 个未提交改动、%d 个未推送提交，已拦截删除", target.Slug, status.DirtyCount, status.UnpushedCount),
+						)
+					}
+					for _, hookCmd := range projCfg.PreRemove {
+						if cmdStr := strings.TrimSpace(hookCmd); cmdStr != "" {
+							_ = runWorktreeHook(c, absWt, cmdStr, target.Env)
+						}
+					}
+					if err := detachWorktreeSharedDirs(absWt, projCfg.SharedDirs); err != nil {
 						return err
 					}
-				}
-			}
-			args := []string{"worktree", "remove"}
-			if force {
-				args = append(args, "--force")
-			}
-			args = append(args, absWt)
-			if _, err := runGitOut(c, absMain, 20*time.Second, args...); err != nil {
-				// 目录可能已丢失或无法直接 remove，尝试移入回收站后 prune
-				if _, serr := os.Lstat(absWt); serr == nil {
-					if terr := safety.MoveToTrash(absWt, tok); terr != nil {
+					if err := safety.MoveToTrash(absWt, tok); err != nil {
+						_ = attachWorktreeSharedDirs(c, absMain, absWt, projCfg.SharedDirs)
 						return err
 					}
+					removePayload.TrashedWorktree = true
+				} else if !os.IsNotExist(stErr) {
+					return stErr
 				}
-			}
-			_, _ = runGitOut(c, absMain, 10*time.Second, "worktree", "prune")
-			if target.Managed {
-				slots := loadWorktreeSlots(managedRoot)
-				delete(slots, target.Slug)
-				_ = saveWorktreeSlots(managedRoot, slots)
-			}
-			if deleteBranch && target.Branch != "" && target.Branch != "(detached)" {
-				flag := "-d"
-				if force {
-					flag = "-D"
+				_, err := runGitOut(c, absMain, 10*time.Second, "worktree", "prune")
+				return err
+			},
+			Rollback: func(c context.Context) error {
+				if !removePayload.TrashedWorktree {
+					return nil
 				}
-				_, _ = runGitOut(c, absMain, 10*time.Second, "branch", flag, target.Branch)
-			}
-			return nil
+				return restoreRemovedWorktree(c, removePayload)
+			},
 		},
 	}
-	_, err = safety.RunJournaled(ctx, m.dataDir, "删除 Worktree "+target.Slug, telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{step})
+
+	if managedRoot != "" && target.Slug != "" && hadSlot && oldSlot > 0 {
+		slotPayload := worktreeSlotReleasePayload{
+			ManagedRoot: managedRoot,
+			Slug:        target.Slug,
+			Slot:        oldSlot,
+		}
+		steps = append(steps, safety.TxStep{
+			Kind:    "worktree_slot_release",
+			Target:  slotStorePath(managedRoot),
+			Summary: "释放 Worktree 槽位 " + target.Slug,
+			Payload: slotPayload,
+			Apply: func(_ context.Context) error {
+				slots := loadWorktreeSlots(managedRoot)
+				if _, exists := slots[target.Slug]; exists {
+					delete(slots, target.Slug)
+					return saveWorktreeSlots(managedRoot, slots)
+				}
+				return nil
+			},
+			Rollback: func(c context.Context) error {
+				raw, err := json.Marshal(slotPayload)
+				if err != nil {
+					return err
+				}
+				return replayWorktreeSlotRelease(c, raw)
+			},
+		})
+	}
+
+	if deleteBranch && !detached && target.Branch != "" && target.Branch != "(detached)" && branchSHA != "" {
+		flag := "-d"
+		if force {
+			flag = "-D"
+		}
+		branchPayload := gitBranchDeletePayload{
+			Dir:            absMain,
+			Branch:         target.Branch,
+			SHA:            branchSHA,
+			UpstreamRemote: upstreamRemote,
+			UpstreamMerge:  upstreamMerge,
+		}
+		steps = append(steps, safety.TxStep{
+			Kind:    "git_branch_delete",
+			Target:  target.Branch,
+			Summary: "删除 Git 分支 " + target.Branch,
+			Payload: branchPayload,
+			Apply: func(c context.Context) error {
+				_, err := runGitOut(c, absMain, 10*time.Second, "branch", flag, target.Branch)
+				return err
+			},
+			Rollback: func(c context.Context) error {
+				raw, err := json.Marshal(branchPayload)
+				if err != nil {
+					return err
+				}
+				return replayGitBranchDelete(c, raw)
+			},
+		})
+	}
+
+	_, err = safety.RunJournaledLocked(ctx, m.dataDir, "删除 Worktree "+target.Slug, telemetry.TraceIDFromContext(ctx), steps)
 	return err
 }
 
@@ -760,4 +965,543 @@ func (m *Manager) PruneWorktrees(ctx context.Context, projectDir string, tok saf
 	}
 	_, err = runGitOut(ctx, absMain, 10*time.Second, "worktree", "prune")
 	return err
+}
+
+// Worktree 描述 ActionRun / 备份视图所使用的工作树条目。
+type Worktree struct {
+	ID          string `json:"id"`
+	Path        string `json:"path"`
+	Head        string `json:"head,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Main        bool   `json:"main"`
+	Locked      bool   `json:"locked"`
+	Prunable    bool   `json:"prunable"`
+	Dirty       bool   `json:"dirty"`
+	Unpushed    int    `json:"unpushed"`
+	StatusKnown bool   `json:"status_known"`
+}
+
+func ListWorktrees(ctx context.Context, root string, includeStatus bool) ([]Worktree, error) {
+	out, err := runGitOut(ctx, root, 8*time.Second, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return nil, err
+	}
+	trees := []Worktree{}
+	var tree *Worktree
+	for _, row := range strings.Split(out, "\x00") {
+		key, value, _ := strings.Cut(row, " ")
+		if key == "worktree" {
+			trees = append(trees, Worktree{ID: worktreeIDForPath(value), Path: filepath.Clean(value), Main: len(trees) == 0})
+			tree = &trees[len(trees)-1]
+			continue
+		}
+		if tree == nil {
+			continue
+		}
+		switch key {
+		case "HEAD":
+			tree.Head = value
+		case "branch":
+			tree.Branch = strings.TrimPrefix(value, "refs/heads/")
+		case "locked":
+			tree.Locked = true
+		case "prunable":
+			tree.Prunable = true
+		}
+	}
+	if includeStatus {
+		for i := range trees {
+			entry := &trees[i]
+			if entry.Prunable {
+				continue
+			}
+			status, err := safety.InspectGitRepo(ctx, entry.Path)
+			if err == nil {
+				entry.Dirty = status.DirtyCount > 0
+				entry.Unpushed = status.UnpushedCount
+				entry.StatusKnown = true
+			}
+		}
+	}
+	return trees, nil
+}
+
+func ResolveWorktree(ctx context.Context, root, id string) (Worktree, error) {
+	trees, err := ListWorktrees(ctx, root, false)
+	if err != nil {
+		if id == "" {
+			return Worktree{Path: root}, nil
+		}
+		return Worktree{}, fmt.Errorf("读取工作树: %w", err)
+	}
+	for _, tree := range trees {
+		if !tree.Prunable && (tree.ID == id || (id != "" && normalizeKey(tree.Path) == normalizeKey(id)) || (id == "" && normalizeKey(tree.Path) == normalizeKey(root))) {
+			return tree, nil
+		}
+	}
+	return Worktree{}, safety.NewInvalidError("工作树不存在或目录已失效")
+}
+
+type gitWorktreeAddPayload struct {
+	MainDir         string   `json:"main_dir,omitempty"`
+	Path            string   `json:"path,omitempty"`
+	ManagedRoot     string   `json:"managed_root,omitempty"`
+	Slug            string   `json:"slug,omitempty"`
+	Branch          string   `json:"branch,omitempty"`
+	CreatedBranch   bool     `json:"created_branch,omitempty"`
+	ExpectedHeadSHA string   `json:"expected_head_sha,omitempty"`
+	SharedDirs      []string `json:"shared_dirs,omitempty"`
+	ProjectID       string   `json:"project_id,omitempty"`
+}
+
+type gitWorktreeSnapshotFile struct {
+	RelPath    string      `json:"rel_path"`
+	Base64     string      `json:"base64,omitempty"`
+	Mode       os.FileMode `json:"mode,omitempty"`
+	LinkTarget string      `json:"link_target,omitempty"`
+}
+
+type worktreeFileLinkOps struct {
+	lstat    func(string) (os.FileInfo, error)
+	stat     func(string) (os.FileInfo, error)
+	readlink func(string) (string, error)
+	symlink  func(string, string) error
+}
+
+func defaultWorktreeFileLinkOps() worktreeFileLinkOps {
+	return worktreeFileLinkOps{
+		lstat:    os.Lstat,
+		stat:     os.Stat,
+		readlink: os.Readlink,
+		symlink:  os.Symlink,
+	}
+}
+
+type gitWorktreeRemovePayload struct {
+	MainDir         string                    `json:"main_dir"`
+	Path            string                    `json:"path"`
+	ManagedRoot     string                    `json:"managed_root,omitempty"`
+	Slug            string                    `json:"slug,omitempty"`
+	ExpectedSlot    int                       `json:"expected_slot,omitempty"`
+	Branch          string                    `json:"branch,omitempty"`
+	DeleteBranch    bool                      `json:"delete_branch,omitempty"`
+	HeadSHA         string                    `json:"head_sha,omitempty"`
+	Detached        bool                      `json:"detached,omitempty"`
+	SharedDirs      []string                  `json:"shared_dirs,omitempty"`
+	SnapshotFiles   []gitWorktreeSnapshotFile `json:"snapshot_files,omitempty"`
+	TrashedWorktree bool                      `json:"trashed_worktree,omitempty"`
+}
+
+type worktreeSlotReleasePayload struct {
+	ManagedRoot string `json:"managed_root"`
+	Slug        string `json:"slug"`
+	Slot        int    `json:"slot"`
+}
+
+type removeWorktreeOptions struct {
+	MainDir                string
+	WorktreePath           string
+	ManagedRoot            string
+	Slug                   string
+	Branch                 string
+	SharedDirs             []string
+	PreRemove              []string
+	Env                    map[string]string
+	DeleteBranch           bool
+	Force                  bool
+	AllowDirtyCompensation bool
+	RestoreSlot            bool
+	PriorSlot              int
+}
+
+func attachWorktreeSharedDirs(ctx context.Context, mainDir, wtPath string, sharedDirs []string) error {
+	for _, relDir := range sharedDirs {
+		relDir = strings.TrimSpace(relDir)
+		if relDir == "" {
+			continue
+		}
+		src := filepath.Join(mainDir, filepath.FromSlash(relDir))
+		info, err := os.Stat(src)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		dst := filepath.Join(wtPath, filepath.FromSlash(relDir))
+		if _, err := os.Lstat(dst); err == nil {
+			continue
+		}
+		if err := createDirLink(ctx, dst, src); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func detachWorktreeSharedDirs(wtPath string, sharedDirs []string) error {
+	for _, relDir := range sharedDirs {
+		relDir = strings.TrimSpace(relDir)
+		if relDir == "" {
+			continue
+		}
+		dst := filepath.Join(wtPath, filepath.FromSlash(relDir))
+		if isDirLink(dst) {
+			if err := removeDirLink(dst); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func matchSnapshotInheritedFiles(wtDir string, patterns []string, lstat, stat func(string) (os.FileInfo, error)) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, pat := range patterns {
+		pat = strings.TrimSpace(pat)
+		if pat == "" {
+			continue
+		}
+		matches, err := filepath.Glob(filepath.Join(wtDir, filepath.FromSlash(pat)))
+		if err != nil {
+			continue
+		}
+		for _, full := range matches {
+			info, lerr := lstat(full)
+			if lerr != nil {
+				continue
+			}
+			isSym := info.Mode()&os.ModeSymlink != 0
+			if !isSym && info.IsDir() {
+				continue
+			}
+			if isSym {
+				if targetInfo, serr := stat(full); serr == nil && targetInfo.IsDir() {
+					continue
+				}
+			}
+			rel, rerr := filepath.Rel(wtDir, full)
+			if rerr != nil || strings.HasPrefix(rel, "..") {
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if !seen[rel] {
+				seen[rel] = true
+				out = append(out, rel)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func snapshotWorktreeInheritedFiles(wtDir string, patterns, sharedDirs []string) []gitWorktreeSnapshotFile {
+	return snapshotWorktreeInheritedFilesWithOps(wtDir, patterns, sharedDirs, defaultWorktreeFileLinkOps())
+}
+
+func snapshotWorktreeInheritedFilesWithOps(wtDir string, patterns, sharedDirs []string, ops worktreeFileLinkOps) []gitWorktreeSnapshotFile {
+	const maxTotal = 4 * 1024 * 1024
+	const maxFile = 2 * 1024 * 1024
+	rels := matchSnapshotInheritedFiles(wtDir, patterns, ops.lstat, ops.stat)
+	var out []gitWorktreeSnapshotFile
+	var total int64
+	for _, rel := range rels {
+		skip := false
+		for _, sd := range sharedDirs {
+			sd = strings.Trim(strings.TrimSpace(filepath.ToSlash(sd)), "/")
+			if sd != "" && (rel == sd || strings.HasPrefix(rel, sd+"/")) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		full := filepath.Join(wtDir, filepath.FromSlash(rel))
+		info, err := ops.lstat(full)
+		if err != nil {
+			continue
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			if targetInfo, tErr := ops.stat(full); tErr == nil && targetInfo.IsDir() {
+				continue
+			}
+			linkTarget, lErr := ops.readlink(full)
+			if lErr != nil || strings.TrimSpace(linkTarget) == "" {
+				continue
+			}
+			out = append(out, gitWorktreeSnapshotFile{
+				RelPath:    rel,
+				LinkTarget: linkTarget,
+			})
+			continue
+		}
+		if !info.Mode().IsRegular() || info.Size() > maxFile || total+info.Size() > maxTotal {
+			continue
+		}
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			continue
+		}
+		total += int64(len(raw))
+		out = append(out, gitWorktreeSnapshotFile{
+			RelPath: rel,
+			Base64:  base64.StdEncoding.EncodeToString(raw),
+			Mode:    info.Mode().Perm(),
+		})
+	}
+	return out
+}
+
+func deleteCreatedWorktreeBranchIfAtTip(ctx context.Context, mainDir, branch string, createdBranch bool, expectedHeadSHA string) {
+	if !createdBranch || strings.TrimSpace(branch) == "" || strings.TrimSpace(expectedHeadSHA) == "" {
+		return
+	}
+	curOut, err := runGitOut(ctx, mainDir, 5*time.Second, "rev-parse", "--verify", "refs/heads/"+branch)
+	if err != nil {
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(curOut), strings.TrimSpace(expectedHeadSHA)) {
+		_, _ = runGitOut(ctx, mainDir, 10*time.Second, "branch", "-D", branch)
+	}
+}
+
+func isWorktreeLockedInGit(ctx context.Context, mainDir, wtPath string) bool {
+	trees, err := ListWorktrees(ctx, mainDir, false)
+	if err != nil {
+		return false
+	}
+	targetKey := normalizeKey(wtPath)
+	for _, t := range trees {
+		if normalizeKey(t.Path) == targetKey {
+			return t.Locked
+		}
+	}
+	return false
+}
+
+func removeWorktreeGuarded(ctx context.Context, opts removeWorktreeOptions) error {
+	absMain, err := filepath.Abs(opts.MainDir)
+	if err != nil {
+		return safety.NewInvalidError(err.Error())
+	}
+	absWt, err := filepath.Abs(opts.WorktreePath)
+	if err != nil {
+		return safety.NewInvalidError(err.Error())
+	}
+	if normalizeKey(absMain) == normalizeKey(absWt) {
+		return safety.NewBlockedError("worktree_main_protected", "不能删除项目主工作区")
+	}
+	slug := strings.TrimSpace(opts.Slug)
+	if slug == "" {
+		slug = filepath.Base(absWt)
+	}
+
+	if !opts.AllowDirtyCompensation && isWorktreeLockedInGit(ctx, absMain, absWt) {
+		return safety.NewBlockedError("worktree_locked", "Worktree "+slug+" 已被锁定，已拦截删除")
+	}
+
+	_, statErr := os.Lstat(absWt)
+	if statErr == nil {
+		if !opts.AllowDirtyCompensation {
+			status, err := safety.InspectGitRepo(ctx, absWt)
+			if err != nil {
+				return safety.NewBlockedError("worktree_dirty", fmt.Sprintf("无法检查 Worktree %s 状态，已拦截删除: %v", slug, err))
+			}
+			if status.DirtyCount > 0 || status.UnpushedCount > 0 {
+				return safety.NewBlockedError(
+					"worktree_dirty",
+					fmt.Sprintf("Worktree %s 存在 %d 个未提交改动、%d 个未推送提交，已拦截删除", slug, status.DirtyCount, status.UnpushedCount),
+				)
+			}
+		}
+		for _, hookCmd := range opts.PreRemove {
+			if cmdStr := strings.TrimSpace(hookCmd); cmdStr != "" {
+				_ = runWorktreeHook(ctx, absWt, cmdStr, opts.Env)
+			}
+		}
+		if err := detachWorktreeSharedDirs(absWt, opts.SharedDirs); err != nil {
+			return err
+		}
+		if err := safety.MoveToTrash(absWt, safety.ConfirmToken{Confirmed: true}); err != nil {
+			_ = attachWorktreeSharedDirs(ctx, absMain, absWt, opts.SharedDirs)
+			return err
+		}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
+	}
+
+	if _, err := runGitOut(ctx, absMain, 10*time.Second, "worktree", "prune"); err != nil {
+		return err
+	}
+	if opts.ManagedRoot != "" && opts.Slug != "" {
+		slots := loadWorktreeSlots(opts.ManagedRoot)
+		if opts.RestoreSlot && opts.PriorSlot > 0 {
+			slots[opts.Slug] = opts.PriorSlot
+			if err := saveWorktreeSlots(opts.ManagedRoot, slots); err != nil {
+				return err
+			}
+		} else if _, exists := slots[opts.Slug]; exists {
+			delete(slots, opts.Slug)
+			if err := saveWorktreeSlots(opts.ManagedRoot, slots); err != nil {
+				return err
+			}
+		}
+	}
+	if opts.DeleteBranch && opts.Branch != "" && opts.Branch != "(detached)" {
+		flag := "-d"
+		if opts.Force {
+			flag = "-D"
+		}
+		if _, err := runGitOut(ctx, absMain, 10*time.Second, "branch", flag, opts.Branch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func restoreRemovedWorktree(ctx context.Context, p gitWorktreeRemovePayload) error {
+	return restoreRemovedWorktreeWithOps(ctx, p, defaultWorktreeFileLinkOps())
+}
+
+func restoreRemovedWorktreeWithOps(ctx context.Context, p gitWorktreeRemovePayload, ops worktreeFileLinkOps) error {
+	if p.MainDir == "" || p.Path == "" {
+		return nil
+	}
+	if _, err := os.Lstat(p.Path); err == nil {
+		return safety.NewBlockedError("worktree_exists", "目标 Worktree 目录已存在，无法回滚恢复: "+p.Path)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if p.ManagedRoot != "" && p.Slug != "" && p.ExpectedSlot > 0 {
+		slots := loadWorktreeSlots(p.ManagedRoot)
+		if curSlot := slots[p.Slug]; curSlot != p.ExpectedSlot {
+			return safety.NewBlockedError("worktree_slot_conflict", fmt.Sprintf("工作树 %s 预期槽位 %d 尚未恢复 (当前=%d)，已暂停重建目录", p.Slug, p.ExpectedSlot, curSlot))
+		}
+	}
+
+	useBranch := false
+	if !p.Detached && p.Branch != "" && p.Branch != "(detached)" {
+		branchSHAOut, err := runGitOut(ctx, p.MainDir, 5*time.Second, "rev-parse", "--verify", "--quiet", "refs/heads/"+p.Branch)
+		if err != nil {
+			return safety.NewBlockedError("worktree_branch_missing", fmt.Sprintf("分支 %s 尚未恢复，已暂停重建 Worktree 目录", p.Branch))
+		}
+		if p.DeleteBranch && p.HeadSHA != "" && !strings.EqualFold(strings.TrimSpace(branchSHAOut), p.HeadSHA) {
+			return safety.NewBlockedError("worktree_branch_conflict", fmt.Sprintf("分支 %s 指向已变化 (%s != %s)，已拦截重建 Worktree 目录", p.Branch, strings.TrimSpace(branchSHAOut), p.HeadSHA))
+		}
+		useBranch = true
+	}
+
+	if err := os.MkdirAll(filepath.Dir(p.Path), 0o755); err != nil {
+		return err
+	}
+
+	if useBranch {
+		if _, wErr := runGitOut(ctx, p.MainDir, 30*time.Second, "worktree", "add", p.Path, p.Branch); wErr != nil {
+			return wErr
+		}
+	} else {
+		if p.HeadSHA == "" {
+			return safety.NewInvalidError("缺少可恢复的工作树提交哈希")
+		}
+		if _, wErr := runGitOut(ctx, p.MainDir, 30*time.Second, "worktree", "add", "--detach", p.Path, p.HeadSHA); wErr != nil {
+			return wErr
+		}
+	}
+
+	for _, sf := range p.SnapshotFiles {
+		cleanRel, rErr := sanitizeRelGitPath(sf.RelPath)
+		if rErr != nil {
+			return rErr
+		}
+		full := filepath.Join(p.Path, filepath.FromSlash(cleanRel))
+		if sf.LinkTarget != "" {
+			if _, lErr := ops.lstat(full); lErr == nil {
+				continue
+			} else if !os.IsNotExist(lErr) {
+				return lErr
+			}
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				return err
+			}
+			if err := ops.symlink(sf.LinkTarget, full); err != nil {
+				return err
+			}
+			continue
+		}
+		data, err := base64.StdEncoding.DecodeString(sf.Base64)
+		if err != nil {
+			return err
+		}
+		mode := sf.Mode
+		if mode == 0 {
+			mode = 0o644
+		}
+		if err := safety.WriteFileAtomic(full, data, mode); err != nil {
+			return err
+		}
+	}
+	return attachWorktreeSharedDirs(ctx, p.MainDir, p.Path, p.SharedDirs)
+}
+
+func replayWorktreeSlotRelease(_ context.Context, raw json.RawMessage) error {
+	var p worktreeSlotReleasePayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	if p.ManagedRoot == "" || p.Slug == "" || p.Slot <= 0 {
+		return nil
+	}
+	slots := loadWorktreeSlots(p.ManagedRoot)
+	for slug, slot := range slots {
+		if slug != p.Slug && slot == p.Slot {
+			return safety.NewBlockedError("worktree_slot_conflict", fmt.Sprintf("槽位 %d 已被工作树 %s 占用，无法回滚", p.Slot, slug))
+		}
+	}
+	if cur, exists := slots[p.Slug]; exists && cur != p.Slot {
+		return safety.NewBlockedError("worktree_slot_conflict", fmt.Sprintf("工作树 %s 槽位已变更为 %d，无法回滚", p.Slug, cur))
+	}
+	slots[p.Slug] = p.Slot
+	return saveWorktreeSlots(p.ManagedRoot, slots)
+}
+
+func init() {
+	safety.RegisterReplayer("worktree_inherit_files", func(context.Context, json.RawMessage) error {
+		return nil
+	})
+	safety.RegisterReplayer("worktree_shared_dirs", func(context.Context, json.RawMessage) error {
+		return nil
+	})
+	safety.RegisterReplayer("worktree_post_create", func(context.Context, json.RawMessage) error {
+		return nil
+	})
+	safety.RegisterReplayer("git_worktree_add", func(ctx context.Context, raw json.RawMessage) error {
+		var p gitWorktreeAddPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		if p.MainDir == "" || p.Path == "" {
+			return nil
+		}
+		if err := removeWorktreeGuarded(ctx, removeWorktreeOptions{
+			MainDir:      p.MainDir,
+			WorktreePath: p.Path,
+			ManagedRoot:  p.ManagedRoot,
+			Slug:         p.Slug,
+			SharedDirs:   p.SharedDirs,
+		}); err != nil {
+			return err
+		}
+		deleteCreatedWorktreeBranchIfAtTip(ctx, p.MainDir, p.Branch, p.CreatedBranch, p.ExpectedHeadSHA)
+		return nil
+	})
+	safety.RegisterReplayer("git_worktree_remove", func(ctx context.Context, raw json.RawMessage) error {
+		var p gitWorktreeRemovePayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err
+		}
+		if !p.TrashedWorktree {
+			return nil
+		}
+		return restoreRemovedWorktree(ctx, p)
+	})
+	safety.RegisterReplayer("worktree_slot_release", replayWorktreeSlotRelease)
 }

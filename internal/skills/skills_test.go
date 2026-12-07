@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"berth/internal/config"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
 )
@@ -74,7 +75,11 @@ func newTestManager(t *testing.T) (*Manager, *fakePathMutator, string) {
 	}
 	t.Cleanup(func() { _ = tel.Shutdown(context.Background()) })
 	pm := &fakePathMutator{entries: []string{`C:\Windows\System32`}}
-	return NewManager(dataDir, homeDir, binDir, tel, pm), pm, binDir
+	rules, err := config.NewStore(dataDir, tel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewManager(dataDir, homeDir, binDir, tel, pm, rules), pm, binDir
 }
 
 func injectAll(t *testing.T, m *Manager) SkillStatus {

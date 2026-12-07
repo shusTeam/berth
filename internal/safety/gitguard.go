@@ -24,20 +24,45 @@ type GitRepoStatus struct {
 	LastCommitAt     string   `json:"last_commit_at,omitempty"`
 }
 
+var blockedGitEnvKeys = map[string]bool{
+	"GIT_DIR":                          true,
+	"GIT_WORK_TREE":                    true,
+	"GIT_INDEX_FILE":                   true,
+	"GIT_OBJECT_DIRECTORY":             true,
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true,
+	"GIT_COMMON_DIR":                   true,
+	"GIT_NAMESPACE":                    true,
+	"GIT_SUPER_PREFIX":                 true,
+	"GIT_PREFIX":                       true,
+	"GIT_CEILING_DIRECTORIES":          true,
+	"GIT_DISCOVERY_ACROSS_FILESYSTEM":  true,
+	"GIT_ASKPASS":                      true,
+	"SSH_ASKPASS":                      true,
+	"GIT_SSH":                          true,
+	"GIT_SSH_COMMAND":                  true,
+	"GCM_INTERACTIVE":                  true,
+	"GIT_CONFIG_COUNT":                 true,
+	"GIT_CONFIG_PARAMETERS":            true,
+	"GIT_TERMINAL_PROMPT":              true,
+	"LC_ALL":                           true,
+}
+
 func CleanGitEnv() []string {
 	raw := os.Environ()
-	out := make([]string, 0, len(raw)+6)
+	out := make([]string, 0, len(raw)+8)
 	for _, kv := range raw {
-		if strings.HasPrefix(kv, "GIT_CONFIG_COUNT=") ||
-			strings.HasPrefix(kv, "GIT_CONFIG_KEY_") ||
-			strings.HasPrefix(kv, "GIT_CONFIG_VALUE_") ||
-			strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT=") {
+		key, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(key)
+		if blockedGitEnvKeys[upper] ||
+			strings.HasPrefix(upper, "GIT_CONFIG_KEY_") ||
+			strings.HasPrefix(upper, "GIT_CONFIG_VALUE_") {
 			continue
 		}
 		out = append(out, kv)
 	}
 	out = append(out,
 		"GIT_TERMINAL_PROMPT=0",
+		"LC_ALL=C",
 		"GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=core.fsmonitor",
 		"GIT_CONFIG_VALUE_0=false",

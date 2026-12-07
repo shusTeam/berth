@@ -66,17 +66,6 @@ func buildSSHRPC(args []string) (string, any, error) {
 	rest := args[1:]
 
 	switch act {
-	case "inspect":
-		fs := newFlagSet("ssh inspect")
-		probe := fs.Bool("probe", false, "")
-		if err := parsePermissive(fs, rest); err != nil || fs.NArg() < 1 {
-			return "", nil, safety.NewInvalidError("用法: berth ssh inspect <主机ID或名称> [--probe]")
-		}
-		return "ssh.inspect", map[string]any{
-			"id":    fs.Arg(0),
-			"probe": *probe,
-		}, nil
-
 	case "probe":
 		fs := newFlagSet("ssh probe")
 		all := fs.Bool("all", false, "")
@@ -293,7 +282,7 @@ func buildSSHRPC(args []string) (string, any, error) {
 			return "", nil, err
 		}
 		if fs.NArg() < 1 {
-			return "", nil, safety.NewInvalidError("用法: berth ssh exec <主机ID> [--stateful] [--async] [--request-approval --reason \"...\"] [--confirmed] -- <远程命令>")
+			return "", nil, safety.NewInvalidError("用法: berth ssh exec <主机ID> [--stateful] [--async] [--request-approval --reason \"...\"] --confirmed -- <远程命令>")
 		}
 		hostID := fs.Arg(0)
 		remoteCmd := strings.TrimSpace(*cmdFlag)
@@ -707,16 +696,20 @@ func buildSSHRPC(args []string) (string, any, error) {
 		limit := fs.Int("limit", 40, "")
 		killPID := fs.Int("kill", 0, "")
 		sig := fs.String("signal", "TERM", "")
+		startID := fs.String("start-id", "", "")
+		comm := fs.String("comm", "", "")
 		confirmed := fs.Bool("confirmed", false, "")
 		if err := parsePermissive(fs, rest); err != nil || fs.NArg() < 1 {
-			return "", nil, safety.NewInvalidError("用法: berth ssh procs <主机ID> [--sort cpu|mem] [--kill <PID> --signal TERM|KILL --confirmed]")
+			return "", nil, safety.NewInvalidError("用法: berth ssh procs <主机ID> [--sort cpu|mem] [--kill <PID> --signal TERM|KILL --start-id <ID> --comm <进程名> --confirmed]")
 		}
 		if *killPID > 0 {
 			return "ssh.procs.kill", map[string]any{
-				"id":      fs.Arg(0),
-				"pid":     *killPID,
-				"signal":  *sig,
-				"confirm": safety.ConfirmToken{Confirmed: *confirmed},
+				"id":                fs.Arg(0),
+				"pid":               *killPID,
+				"signal":            *sig,
+				"expected_start_id": *startID,
+				"expected_comm":     *comm,
+				"confirm":           safety.ConfirmToken{Confirmed: *confirmed},
 			}, nil
 		}
 		return "ssh.procs.list", map[string]any{"id": fs.Arg(0), "sort_by": *sortBy, "limit": *limit}, nil
@@ -728,9 +721,11 @@ func buildSSHRPC(args []string) (string, any, error) {
 		delNum := fs.Int("delete-num", 0, "")
 		proto := fs.String("proto", "tcp", "")
 		fromIP := fs.String("from", "", "")
+		expAction := fs.String("expected-action", "", "")
+		expRawRule := fs.String("expected-raw-rule", "", "")
 		confirmed := fs.Bool("confirmed", false, "")
 		if err := parsePermissive(fs, rest); err != nil || fs.NArg() < 1 {
-			return "", nil, safety.NewInvalidError("用法: berth ssh firewall <主机ID> [--allow 443 | --deny 8080 | --delete-num 3] [--proto tcp|udp] --confirmed")
+			return "", nil, safety.NewInvalidError("用法: berth ssh firewall <主机ID> [--allow 443 | --deny 8080 | --delete-num 3 --expected-action ALLOW --expected-raw-rule <规则文本>] [--proto tcp|udp] --confirmed")
 		}
 		hostID := fs.Arg(0)
 		if *allowPort != "" {
@@ -740,7 +735,15 @@ func buildSSHRPC(args []string) (string, any, error) {
 			return "ssh.firewall.apply", map[string]any{"id": hostID, "op": "deny", "port_spec": *denyPort, "proto": *proto, "source_ip": *fromIP, "confirm": safety.ConfirmToken{Confirmed: *confirmed}}, nil
 		}
 		if *delNum > 0 {
-			return "ssh.firewall.apply", map[string]any{"id": hostID, "op": "delete", "rule_num": *delNum, "confirm": safety.ConfirmToken{Confirmed: *confirmed}}, nil
+			return "ssh.firewall.apply", map[string]any{
+				"id":                hostID,
+				"op":                "delete",
+				"rule_num":          *delNum,
+				"source_ip":         *fromIP,
+				"expected_action":   *expAction,
+				"expected_raw_rule": *expRawRule,
+				"confirm":           safety.ConfirmToken{Confirmed: *confirmed},
+			}, nil
 		}
 		return "ssh.firewall.inspect", map[string]any{"id": hostID}, nil
 
@@ -831,13 +834,7 @@ func buildSSHRPC(args []string) (string, any, error) {
 		}
 
 	case "migrate":
-		if len(rest) < 1 {
-			return "", nil, safety.NewInvalidError("用法: berth ssh migrate <inspect <源主机ID> | run --from <源主机> --to <目标主机> [--mode full|site|stack] [--rewrite-caddy] --confirmed>")
-		}
-		if rest[0] == "inspect" && len(rest) >= 2 {
-			return "ssh.migrate.inspect", map[string]any{"source_host_id": rest[1]}, nil
-		}
-		if rest[0] == "run" {
+		if len(rest) > 0 && rest[0] == "run" {
 			fs := newFlagSet("ssh migrate run")
 			src := fs.String("from", "", "")
 			dst := fs.String("to", "", "")
@@ -875,6 +872,6 @@ func buildSSHRPC(args []string) (string, any, error) {
 		return "", nil, safety.NewInvalidError("未知 migrate 子命令")
 
 	default:
-		return "", nil, safety.NewInvalidError("未知 ssh 子命令（可选 list、inspect、probe、ops、discover、import、save、group-rename、terminals、panel、assets、stacks、sites、procs、firewall、cron、tuning、search、backup、migrate、note、rm、unlink、test、trust、deploy-key、exec、unit、recipe、ls、cat、write、cp、mkdir、mv、chmod、push-run、harden、tunnel、keys、known-hosts、pool、session）")
+		return "", nil, safety.NewInvalidError("未知 ssh 子命令（可选 list、probe、ops、discover、import、save、group-rename、terminals、panel、assets、stacks、sites、procs、firewall、cron、tuning、search、backup、migrate、note、rm、unlink、test、trust、deploy-key、exec、unit、recipe、ls、cat、write、cp、mkdir、mv、chmod、push-run、harden、tunnel、keys、known-hosts、pool、session）")
 	}
 }

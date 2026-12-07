@@ -465,7 +465,9 @@ func (m *Manager) Audit(ctx context.Context, fresh bool) (PlacementAudit, error)
 
 	combinedPath := userEnv[pathVarName()] + string(os.PathListSeparator) + machEnv[pathVarName()]
 	if runtime.GOOS != "windows" && combinedPath == string(os.PathListSeparator) {
-		combinedPath = os.Getenv("PATH")
+		if _, isSys := m.env.(*SystemEnvStore); isSys {
+			combinedPath = os.Getenv("PATH")
+		}
 	}
 	for _, dupItem := range scanDuplicateTools(combinedPath) {
 		dupItem.Decision = decisions[dupItem.ID]
@@ -901,8 +903,9 @@ func (m *Manager) CleanUserPath(ctx context.Context, tok safety.ConfirmToken) (m
 }
 
 func analyzePathHygiene(userPath, machinePath string) (cleaned string, removedDuplicates []string, missingAdvisory []string) {
+	sep := string(os.PathListSeparator)
 	machSet := map[string]bool{}
-	for _, entry := range strings.Split(machinePath, ";") {
+	for _, entry := range strings.Split(machinePath, sep) {
 		raw := strings.TrimSpace(entry)
 		if raw == "" || unexpandedVarRe.MatchString(raw) {
 			continue
@@ -912,7 +915,7 @@ func analyzePathHygiene(userPath, machinePath string) (cleaned string, removedDu
 
 	seen := map[string]bool{}
 	var kept []string
-	for _, entry := range strings.Split(userPath, ";") {
+	for _, entry := range strings.Split(userPath, sep) {
 		raw := strings.TrimSpace(entry)
 		if raw == "" {
 			continue
@@ -939,7 +942,7 @@ func analyzePathHygiene(userPath, machinePath string) (cleaned string, removedDu
 			missingAdvisory = append(missingAdvisory, raw)
 		}
 	}
-	return strings.Join(kept, ";"), nonNilSlice(removedDuplicates), nonNilSlice(missingAdvisory)
+	return strings.Join(kept, sep), nonNilSlice(removedDuplicates), nonNilSlice(missingAdvisory)
 }
 
 type dirSnapshot struct {
@@ -1611,6 +1614,9 @@ func (d *SystemMediaDetector) diskGauges(ctx context.Context, minFreeGB float64,
 	var out []DiskGauge
 	seen := map[string]bool{}
 	for _, p := range parts {
+		if shouldSkipPartition(p.Mountpoint, p.Fstype, p.Opts) {
+			continue
+		}
 		if seen[p.Mountpoint] {
 			continue
 		}
@@ -1626,7 +1632,7 @@ func (d *SystemMediaDetector) diskGauges(ctx context.Context, minFreeGB float64,
 		freeGB := float64(u.Free) / (1024 * 1024 * 1024)
 		totalGB := float64(u.Total) / (1024 * 1024 * 1024)
 		usedGB := float64(u.Used) / (1024 * 1024 * 1024)
-		low := media == "ssd" && minFreeGB > 0 && freeGB < minFreeGB
+		low := media == "ssd" && effectiveMinFreeGB(minFreeGB, totalGB) > 0 && freeGB < effectiveMinFreeGB(minFreeGB, totalGB)
 		out = append(out, DiskGauge{
 			Mount:      p.Mountpoint,
 			Media:      media,
@@ -1714,6 +1720,13 @@ func (m *Manager) scanFirstLevelLinks() []PlacementItem {
 		"recent": true, "sendto": true, "start menu": true, "templates": true,
 		"history": true, "temporary internet files": true, "「开始」菜单": true,
 	}
+	tccProtected := map[string]bool{
+		"desktop": true, "documents": true, "downloads": true,
+		"pictures": true, "movies": true, "music": true,
+		".trash": true, "containers": true, "group containers": true,
+		"addressbook": true, "calendars": true, "reminders": true,
+		"mail": true, "messages": true, "safari": true,
+	}
 	var out []PlacementItem
 	for _, r := range roots {
 		entries, err := os.ReadDir(r)
@@ -1722,6 +1735,12 @@ func (m *Manager) scanFirstLevelLinks() []PlacementItem {
 		}
 		for _, e := range entries {
 			if runtime.GOOS == "windows" && winCompatSkip[strings.ToLower(e.Name())] {
+				continue
+			}
+			if runtime.GOOS == "darwin" && tccProtected[strings.ToLower(e.Name())] {
+				continue
+			}
+			if e.Type()&os.ModeSymlink == 0 {
 				continue
 			}
 			full := filepath.Join(r, e.Name())
@@ -1934,27 +1953,63 @@ func removeJunctionOrSymlink(linkPath string) error {
 }
 
 func defaultToolFallback(id, home string) string {
-	local := os.Getenv("LOCALAPPDATA")
-	if local == "" {
-		local = filepath.Join(home, "AppData", "Local")
+	if runtime.GOOS == "windows" {
+		local := os.Getenv("LOCALAPPDATA")
+		if local == "" {
+			local = filepath.Join(home, "AppData", "Local")
+		}
+		switch id {
+		case "temp":
+			return filepath.Join(local, "Temp")
+		case "go-build":
+			return filepath.Join(local, "go-build")
+		case "go-mod":
+			return filepath.Join(home, "go", "pkg", "mod")
+		case "npm":
+			return filepath.Join(local, "npm-cache")
+		default:
+			return filepath.Join(local, id)
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		switch id {
+		case "temp":
+			return os.TempDir()
+		case "go-build":
+			return filepath.Join(home, "Library", "Caches", "go-build")
+		case "go-mod":
+			return filepath.Join(home, "go", "pkg", "mod")
+		case "npm":
+			return filepath.Join(home, ".npm")
+		case "uv":
+			return filepath.Join(home, ".cache", "uv")
+		case "pip":
+			return filepath.Join(home, "Library", "Caches", "pip")
+		case "pnpm":
+			return filepath.Join(home, "Library", "pnpm", "store")
+		case "yarn":
+			return filepath.Join(home, "Library", "Caches", "Yarn")
+		case "bun":
+			return filepath.Join(home, ".bun", "install", "cache")
+		case "nuget":
+			return filepath.Join(home, ".nuget", "packages")
+		case "gradle":
+			return filepath.Join(home, ".gradle")
+		case "cargo":
+			return filepath.Join(home, ".cargo")
+		default:
+			return filepath.Join(home, "Library", "Caches", id)
+		}
 	}
 	switch id {
 	case "temp":
-		return filepath.Join(local, "Temp")
-	case "go-build":
-		if runtime.GOOS == "windows" {
-			return filepath.Join(local, "go-build")
-		}
-		return filepath.Join(home, "Library", "Caches", "go-build")
+		return os.TempDir()
 	case "go-mod":
 		return filepath.Join(home, "go", "pkg", "mod")
 	case "npm":
-		if runtime.GOOS == "windows" {
-			return filepath.Join(local, "npm-cache")
-		}
 		return filepath.Join(home, ".npm")
 	default:
-		return filepath.Join(local, id)
+		return filepath.Join(home, ".cache", id)
 	}
 }
 
@@ -2032,7 +2087,7 @@ func RefreshDiskFree(ctx context.Context, gauges []DiskGauge) []DiskGauge {
 		out[i].FreeGB = round1(freeGB)
 		out[i].UsedGB = round1(float64(u.Used) / (1024 * 1024 * 1024))
 		out[i].UsedPct = round1(u.UsedPercent)
-		out[i].LowSpace = out[i].Media == "ssd" && out[i].MinFreeGB > 0 && freeGB < out[i].MinFreeGB
+		out[i].LowSpace = out[i].Media == "ssd" && effectiveMinFreeGB(out[i].MinFreeGB, out[i].TotalGB) > 0 && freeGB < effectiveMinFreeGB(out[i].MinFreeGB, out[i].TotalGB)
 	}
 	return out
 }
@@ -2050,18 +2105,36 @@ func LiveFreeGB(path string) (float64, bool) {
 }
 
 func freeGBForPath(path string, gauges []DiskGauge) float64 {
-	vol := strings.ToUpper(volumeRootOf(path))
-	bestLen := -1
-	bestFree := 0.0
-	for _, g := range gauges {
-		m := strings.ToUpper(g.Mount)
-		if strings.HasPrefix(vol, m) && len(m) > bestLen {
-			bestLen = len(m)
-			bestFree = g.FreeGB
+	if runtime.GOOS == "windows" {
+		vol := strings.ToUpper(volumeRootOf(path))
+		bestLen := -1
+		bestFree := 0.0
+		for _, g := range gauges {
+			m := strings.ToUpper(g.Mount)
+			if strings.HasPrefix(vol, m) && len(m) > bestLen {
+				bestLen = len(m)
+				bestFree = g.FreeGB
+			}
 		}
-	}
-	if bestLen >= 0 {
-		return bestFree
+		if bestLen >= 0 {
+			return bestFree
+		}
+	} else {
+		clean := filepath.Clean(path)
+		bestLen := -1
+		bestFree := 0.0
+		for _, g := range gauges {
+			m := filepath.Clean(g.Mount)
+			if m == "/" || clean == m || strings.HasPrefix(clean, m+"/") {
+				if len(m) > bestLen {
+					bestLen = len(m)
+					bestFree = g.FreeGB
+				}
+			}
+		}
+		if bestLen >= 0 {
+			return bestFree
+		}
 	}
 	if u, err := disk.Usage(existingAncestor(path)); err == nil {
 		return float64(u.Free) / (1024 * 1024 * 1024)
@@ -2075,8 +2148,60 @@ func volumeRootOf(path string) string {
 		if v != "" {
 			return strings.ToUpper(v) + `\`
 		}
+		return "/"
+	}
+	clean := filepath.Clean(path)
+	if runtime.GOOS == "darwin" && strings.HasPrefix(clean, "/Volumes/") {
+		rest := strings.TrimPrefix(clean, "/Volumes/")
+		if idx := strings.IndexByte(rest, '/'); idx > 0 {
+			return "/Volumes/" + rest[:idx]
+		}
+		if rest != "" {
+			return "/Volumes/" + rest
+		}
 	}
 	return "/"
+}
+
+func effectiveMinFreeGB(minFree, totalGB float64) float64 {
+	if minFree <= 0 {
+		return 0
+	}
+	if totalGB > 0 && minFree > totalGB*0.35 {
+		capped := totalGB * 0.20
+		if capped < 20 {
+			capped = 20
+		}
+		if capped < minFree {
+			return capped
+		}
+	}
+	return minFree
+}
+
+func shouldSkipPartition(mountpoint, fstype string, opts []string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	m := filepath.Clean(mountpoint)
+	if strings.HasPrefix(m, "/System/Volumes/") ||
+		m == "/dev" ||
+		strings.HasPrefix(m, "/private/var/vm") ||
+		strings.HasPrefix(m, "/Library/Developer/CoreSimulator/") {
+		return true
+	}
+	switch strings.ToLower(fstype) {
+	case "devfs", "autofs", "nullfs":
+		return true
+	}
+	if strings.HasPrefix(m, "/Volumes/") {
+		for _, o := range opts {
+			if o == "ro" || strings.EqualFold(o, "rdonly") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func existingAncestor(path string) string {

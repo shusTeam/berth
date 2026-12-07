@@ -26,7 +26,7 @@ describe("frontend i18n catalogs & store", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
-    applyLocalePref("system", { persist: false });
+    applyLocalePref("zh-CN", { persist: false });
   });
 
   it("maintains full key parity, non-empty values, and matching placeholders between zh-CN and en-US", () => {
@@ -46,12 +46,16 @@ describe("frontend i18n catalogs & store", () => {
     }
   });
 
-  it("defaults 'system' to zh-CN in test environment and switches cleanly between zh-CN and en-US", () => {
+  it("resolves 'system' from navigator language and switches cleanly between zh-CN and en-US", () => {
     expect(normalizeLocalePref("zh")).toBe("zh-CN");
     expect(normalizeLocalePref("en")).toBe("en-US");
     expect(normalizeLocalePref("unknown")).toBe("system");
 
+    vi.stubGlobal("navigator", { language: "zh-CN", languages: ["zh-CN"] });
     expect(resolveEffectiveLocale("system")).toBe("zh-CN");
+    vi.stubGlobal("navigator", { language: "en-US", languages: ["en-US"] });
+    expect(resolveEffectiveLocale("system")).toBe("en-US");
+
     expect(getEffectiveLocale()).toBe("zh-CN");
     expect(t("updater.window.title")).toBe("Berth 软件更新");
 

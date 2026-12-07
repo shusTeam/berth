@@ -7,10 +7,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"berth/internal/config"
 	"berth/internal/ipc"
+	"berth/internal/projects"
 	"berth/internal/safety"
 	bsync "berth/internal/sync"
 )
@@ -42,9 +45,9 @@ func TestFleetRunningCountFollowsSupervisorAfterIPCStartStop(t *testing.T) {
 
 	projDir := filepath.Join(t.TempDir(), "fleet-running-demo")
 	_ = os.MkdirAll(projDir, 0o755)
-	sleepCmd := "Start-Sleep -Seconds 30"
+	sleepCmd := "Start-Sleep -Seconds 180"
 	if runtime.GOOS != "windows" {
-		sleepCmd = "sleep 30"
+		sleepCmd = "sleep 180"
 	}
 	projTOML := `schema = 1
 id = "fleet-running-demo"
@@ -146,6 +149,90 @@ func TestManagedRunningKeyTransitionMarksRuntimeAndFleetStale(t *testing.T) {
 	sc.noteManagedRunningKey("demo/dev/123")
 	if !sc.rtAt.IsZero() || !sc.fleetAt.IsZero() {
 		t.Fatalf("running key transition did not stale runtime/fleet: rtAt=%v fleetAt=%v", sc.rtAt, sc.fleetAt)
+	}
+	sc.staleMu.Lock()
+	if sc.staleTimer != nil {
+		sc.staleTimer.Stop()
+	}
+	sc.staleMu.Unlock()
+}
+
+// 扫描期间若发生 Invalidate("fleet")，旧扫描结果绝不能写回缓存，也不能把过期的旧快照返回给调用方。
+func TestRefreshFleetNeverReturnsStaleSnapshotAfterInvalidation(t *testing.T) {
+	ctx := context.Background()
+	staleStarted := make(chan struct{})
+	releaseStale := make(chan struct{})
+	var calls atomic.Int32
+
+	sc := &SamplingCoordinator{
+		inflight: map[string]*inflightCall{},
+		issues:   map[HealthSource]HealthIssue{},
+		stopCh:   make(chan struct{}),
+		fleetComputeFn: func(_ context.Context) ([]projects.ProjectSummary, []config.AgentCommandSpec, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				close(staleStarted)
+				<-releaseStale
+				return []projects.ProjectSummary{{
+					ID: "demo", Name: "Stale Name",
+				}}, nil, nil
+			}
+			return []projects.ProjectSummary{{
+				ID: "demo", Name: "Fresh Name v2",
+			}}, nil, nil
+		},
+	}
+
+	type fleetOut struct {
+		p   []projects.ProjectSummary
+		err error
+	}
+	done := make(chan fleetOut, 1)
+	go func() {
+		p, _, err := sc.refreshFleet(ctx, false)
+		done <- fleetOut{p: p, err: err}
+	}()
+
+	<-staleStarted
+	// 在慢扫描进行中保存服务导致 fleet 缓存失效。
+	sc.Invalidate("fleet")
+	close(releaseStale)
+
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("refreshFleet after invalidation failed: %v", res.err)
+	}
+	if len(res.p) != 1 || res.p[0].Name != "Fresh Name v2" {
+		t.Fatalf("expected caller to receive fresh v2 snapshot instead of pre-invalidation stale data, got %+v", res.p)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected stale scan discarded and refreshed once under new generation, got calls=%d", calls.Load())
+	}
+	sc.mu.RLock()
+	cached := sc.fleetProj
+	sc.mu.RUnlock()
+	if len(cached) != 1 || cached[0].Name != "Fresh Name v2" {
+		t.Fatalf("expected coordinator cache updated with Fresh Name v2, got %+v", cached)
+	}
+	sc.staleMu.Lock()
+	if sc.staleTimer != nil {
+		sc.staleTimer.Stop()
+	}
+	sc.staleMu.Unlock()
+}
+
+// Invalidate("fleet") 必须使正在进行的旧 fleet 刷新无法污染新代数缓存，且新读取不会合流到旧代。
+func TestFleetInvalidateSeparatesInflightCoalescing(t *testing.T) {
+	sc := &SamplingCoordinator{}
+	sc.inflight = map[string]*inflightCall{}
+	genBefore := sc.fleetGen
+	sc.Invalidate("fleet")
+	if sc.fleetGen != genBefore+1 {
+		t.Fatalf("Invalidate(\"fleet\") did not bump fleetGen: got %d, want %d", sc.fleetGen, genBefore+1)
+	}
+	sc.MarkStale("fleet")
+	if sc.fleetGen != genBefore+2 {
+		t.Fatalf("MarkStale(\"fleet\") did not bump fleetGen: got %d, want %d", sc.fleetGen, genBefore+2)
 	}
 	sc.staleMu.Lock()
 	if sc.staleTimer != nil {

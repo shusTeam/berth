@@ -28,13 +28,16 @@ func installProcessGuard() {
 	safety.SetProcessKillGuard(sandboxProcessGuard)
 }
 
-func registerFixtureProcess(pid int32) {
+func registerFixtureProcess(pid int32) error {
 	if pid <= 0 {
-		return
+		return fmt.Errorf("无效夹具 PID: %d", pid)
 	}
 	ct, err := processCreateTimeMS(pid)
 	if err != nil {
-		ct = 0
+		return fmt.Errorf("无法读取夹具进程 PID %d 的创建时间: %w", pid, err)
+	}
+	if ct <= 0 {
+		return fmt.Errorf("夹具进程 PID %d 的创建时间无效: %d", pid, ct)
 	}
 	fixturePIDs.Lock()
 	if fixturePIDs.items == nil {
@@ -42,6 +45,14 @@ func registerFixtureProcess(pid int32) {
 	}
 	fixturePIDs.items[pid] = ct
 	fixturePIDs.Unlock()
+	return nil
+}
+
+func absDiffMS(a, b int64) int64 {
+	if a >= b {
+		return a - b
+	}
+	return b - a
 }
 
 func sandboxProcessGuard(pid int32) error {
@@ -80,15 +91,14 @@ func computeWhitelistedPIDs() map[int32]bool {
 	fixturePIDs.RUnlock()
 	validFixture := map[int32]bool{}
 	for pid, expectCT := range registered {
+		if expectCT <= 0 {
+			continue
+		}
 		if _, alive := ppids[pid]; !alive {
 			continue
 		}
-		if expectCT <= 0 {
-			validFixture[pid] = true
-			continue
-		}
 		ct, err := processCreateTimeMS(pid)
-		if err == nil && ct == expectCT {
+		if err == nil && ct > 0 && absDiffMS(ct, expectCT) <= 1000 {
 			validFixture[pid] = true
 		}
 	}
@@ -162,20 +172,29 @@ func isRegisteredFixturePID(pid int32) bool {
 	fixturePIDs.RLock()
 	expected, ok := fixturePIDs.items[pid]
 	fixturePIDs.RUnlock()
-	if !ok {
+	if !ok || expected <= 0 {
 		return false
 	}
-	if expected <= 0 {
-		return true
-	}
 	ct, err := processCreateTimeMS(pid)
-	return err == nil && ct == expected
+	return err == nil && ct > 0 && absDiffMS(ct, expected) <= 1000
 }
 
 func hasRegisteredFixtureAncestor(pid int32) bool {
 	return walkAncestors(pid, func(parent int32) bool {
 		return isRegisteredFixturePID(parent)
 	})
+}
+
+// IsLockFixture restricts unlock to registered fixture identities.
+func IsLockFixture(pid int32) bool {
+	fixturePIDs.RLock()
+	expected := fixturePIDs.items[pid]
+	fixturePIDs.RUnlock()
+	if expected <= 0 {
+		return false
+	}
+	ct, err := processCreateTimeMS(pid)
+	return err == nil && ct == expected
 }
 
 func hasAncestor(pid, ancestor int32) bool {

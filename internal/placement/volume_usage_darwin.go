@@ -33,7 +33,11 @@ func allocatedVolumeUsage(ctx context.Context, root UsageRoot, excluded []string
 	for _, ex := range excluded {
 		excludedSet[filepath.Clean(ex)] = true
 	}
-	usage := VolumeUsage{Mount: string(mount), Category: root.Category, Status: "complete"}
+	mountStr := string(mount)
+	if mountStr == "/System/Volumes/Data" {
+		mountStr = "/"
+	}
+	usage := VolumeUsage{Mount: mountStr, Category: root.Category, Status: "complete"}
 	entries := 0
 	_ = filepath.WalkDir(root.Path, func(cur string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {

@@ -14,15 +14,25 @@ func TestEvaluateTreatsUnreadableValuesAsUnknown(t *testing.T) {
 	if s.Levels["cpu"] != LevelOK || s.Levels["memory"] != LevelWarn || s.Overall != LevelWarn {
 		t.Fatalf("levels: %+v overall %s", s.Levels, s.Overall)
 	}
-	for _, metric := range []string{"gpu", "sensors", "ssd", "services", "wild"} {
+	for _, metric := range []string{"gpu", "sensors", "ssd", "battery", "services", "wild"} {
 		if s.Levels[metric] != LevelUnknown {
 			t.Fatalf("%s must be unknown, got %s", metric, s.Levels[metric])
 		}
 	}
-	s = Snapshot{CPUPercent: 97, DevKnown: true, FailedServices: 1, SSDFreeGB: ptr(150), MinFreeGB: 200, Sensors: Sensors{GPUTempC: ptr(70), CPUTempC: ptr(91)}}
+	s = Snapshot{CPUPercent: 97, DevKnown: true, FailedServices: 1, SSDFreeGB: ptr(150), MinFreeGB: 200, BatteryPercent: ptr(9), BatteryCharging: false, Sensors: Sensors{GPUTempC: ptr(70), CPUTempC: ptr(91)}}
 	Evaluate(&s, DefaultThresholds())
-	if s.Levels["cpu"] != LevelDanger || s.Levels["services"] != LevelDanger || s.Levels["ssd"] != LevelWarn || s.Levels["sensors"] != LevelDanger || s.Overall != LevelDanger {
+	if s.Levels["cpu"] != LevelDanger || s.Levels["services"] != LevelDanger || s.Levels["ssd"] != LevelWarn || s.Levels["sensors"] != LevelDanger || s.Levels["battery"] != LevelDanger || s.Overall != LevelDanger {
 		t.Fatalf("levels: %+v overall %s", s.Levels, s.Overall)
+	}
+	sBatWarn := Snapshot{BatteryPercent: ptr(20), BatteryCharging: false}
+	Evaluate(&sBatWarn, DefaultThresholds())
+	if sBatWarn.Levels["battery"] != LevelWarn {
+		t.Fatalf("expected discharging 20%% battery warn, got %s", sBatWarn.Levels["battery"])
+	}
+	sBatCharging := Snapshot{BatteryPercent: ptr(5), BatteryCharging: true}
+	Evaluate(&sBatCharging, DefaultThresholds())
+	if sBatCharging.Levels["battery"] != LevelOK {
+		t.Fatalf("expected charging battery to stay ok, got %s", sBatCharging.Levels["battery"])
 	}
 }
 
@@ -97,7 +107,7 @@ func TestMetricsWithoutSourceOrContentAreHidden(t *testing.T) {
 		}
 	}
 	full := Snapshot{CPUPercent: 3, MemPercent: 40, DevKnown: true, RunningServices: 1, WildProcesses: 2, ActiveTaskCount: 1, PendingApprovals: 1,
-		SSDFreeGB: ptr(50), Sensors: Sensors{GPUPercent: ptr(5), CPUTempC: ptr(50), FanRPM: ptr(900)}}
+		SSDFreeGB: ptr(50), BatteryPercent: ptr(82), Sensors: Sensors{GPUPercent: ptr(5), CPUTempC: ptr(50), FanRPM: ptr(900)}}
 	cells := 0
 	for _, col := range layout.BuildGrid(full, false) {
 		for _, cell := range []*Segment{col.Top, col.Bottom} {
@@ -106,15 +116,26 @@ func TestMetricsWithoutSourceOrContentAreHidden(t *testing.T) {
 			}
 		}
 	}
-	if cells != 13 {
-		t.Fatalf("with every source present all 12 metrics (13 cells) must show, got %d", cells)
+	if cells != 14 {
+		t.Fatalf("with every source present all 13 metrics (14 cells) must show, got %d", cells)
 	}
 }
 
-func TestDefaultEnabledIsLean(t *testing.T) {
+func TestDefaultEnabledAndNormalizeBarOrder(t *testing.T) {
 	want := []string{"cpu", "memory", "network", "gpu", "sensors"}
 	if !reflect.DeepEqual(DefaultEnabled, want) {
 		t.Fatalf("default enabled set: %v", DefaultEnabled)
+	}
+	wantDarwin := []string{"cpu", "gpu", "memory", "ssd", "sensors", "fan", "network"}
+	if !reflect.DeepEqual(DefaultEnabledForPlatform("darwin"), wantDarwin) {
+		t.Fatalf("darwin default enabled set: %v", DefaultEnabledForPlatform("darwin"))
+	}
+	norm := NormalizeBarOrder([]string{"network", "cpu", "network", "bogus", "battery"})
+	if !reflect.DeepEqual(norm[:3], []string{"network", "cpu", "battery"}) {
+		t.Fatalf("normalized bar order prefix: %v", norm)
+	}
+	if len(norm) != len(Metrics) {
+		t.Fatalf("normalized bar order len %d != %d", len(norm), len(Metrics))
 	}
 }
 

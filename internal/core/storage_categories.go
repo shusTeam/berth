@@ -19,11 +19,11 @@ func localStorageRoots(home string) []placement.UsageRoot {
 			roots = append(roots, placement.UsageRoot{Path: filepath.Join(base, child), Category: category})
 		}
 	}
-	if home != "" {
-		roots = append(roots, placement.UsageRoot{Path: home, Category: "personal"})
-	}
 	switch runtime.GOOS {
 	case "windows":
+		if home != "" {
+			roots = append(roots, placement.UsageRoot{Path: home, Category: "personal"})
+		}
 		add(os.Getenv("ProgramFiles"), "applications", "")
 		add(os.Getenv("ProgramFiles(x86)"), "applications", "")
 		add(os.Getenv("ProgramData"), "system", "")
@@ -50,10 +50,13 @@ func localStorageRoots(home string) []placement.UsageRoot {
 			add(volRoot, "tool-data", "devtools", "Tools")
 		}
 	case "darwin":
+		// Avoid traversing $HOME, ~/.Trash, /System, or /Library on macOS so we never
+		// trigger TCC prompts for Desktop/Documents/Downloads/Photos/Contacts/Containers.
 		add("/", "applications", "Applications")
-		add("/", "system", "System", "Library")
-		add(home, "applications", "Applications")
-		add(home, "trash", ".Trash")
+	default:
+		if home != "" {
+			roots = append(roots, placement.UsageRoot{Path: home, Category: "personal"})
+		}
 	}
 	return roots
 }

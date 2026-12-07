@@ -27,6 +27,8 @@ const (
 type Events struct {
 	Click       func(image.Point)
 	DoubleClick func()
+	// BeforeMenuOpen fires just before the right-click panel opens.
+	BeforeMenuOpen func()
 	// MenuRender draws the panel for the hovered entry and returns one hit
 	// rectangle per target; MenuSelect reports whether the panel stays open.
 	MenuRender func(hover int, env Env) (*image.RGBA, []image.Rectangle)
@@ -74,6 +76,12 @@ type Strip struct {
 	panel         *panel      // window thread only
 	taskbarOrigin image.Point // window thread only
 	shown         bool        // window thread only
+	timerOn       bool        // window thread only
+	darkKnown     bool        // window thread only
+	darkCached    bool        // window thread only
+	presentedImg  *image.RGBA // window thread only
+	presentedX    int         // window thread only
+	presentedY    int         // window thread only
 	lastActiveImg *image.RGBA // window thread only
 	animFromImg   *image.RGBA // window thread only
 	animToImg     *image.RGBA // window thread only
@@ -284,9 +292,28 @@ func (s *Strip) createWindow() windows.HWND {
 	stripsMu.Lock()
 	strips[hwnd] = s
 	stripsMu.Unlock()
-	pSetTimer.Call(created, 1, 2000, 0)
 	s.redraw()
 	return hwnd
+}
+
+func (s *Strip) syncTimer(active bool) {
+	if s.hwnd == 0 || s.timerOn == active {
+		return
+	}
+	if active {
+		pSetTimer.Call(uintptr(s.hwnd), 1, 2000, 0)
+	} else {
+		pKillTimer.Call(uintptr(s.hwnd), 1)
+	}
+	s.timerOn = active
+}
+
+func (s *Strip) cachedDark() bool {
+	if !s.darkKnown {
+		s.darkCached = taskbarDark()
+		s.darkKnown = true
+	}
+	return s.darkCached
 }
 
 func (s *Strip) runWindow(hwnd windows.HWND) {
@@ -314,6 +341,8 @@ func (s *Strip) runWindow(hwnd windows.HWND) {
 	s.hwnd = 0
 	s.pressed, s.tracking = false, false
 	s.mu.Unlock()
+	s.timerOn = false
+	s.presentedImg = nil
 }
 
 func findWindow(parent windows.HWND, class string) windows.HWND {
@@ -357,7 +386,7 @@ func taskbarDark() bool {
 // attach makes the taskbar the owner, which keeps the strip above it and
 // lets it follow the taskbar behind full screen windows. Runs on the window thread.
 func (s *Strip) attach(img *image.RGBA, leftSide bool) Env {
-	env := Env{Scale: dpiScale(s.hwnd), Dark: taskbarDark(), Attached: true}
+	env := Env{Scale: dpiScale(s.hwnd), Dark: s.cachedDark(), Attached: true}
 	if s.mode == Taskbar {
 		taskbar := findWindow(0, "Shell_TrayWnd")
 		bounds, ok := windowRect(taskbar)
@@ -652,15 +681,27 @@ func (s *Strip) redraw() {
 	s.mu.Lock()
 	visible, leftSide := s.visible, s.leftSide
 	s.mu.Unlock()
-	img, baseImg := s.activeImage()
-	env := s.attach(img, leftSide)
-	if img == nil || !visible || !env.Attached || fullScreenBusy(s.mode) {
+	if !visible {
+		s.syncTimer(false)
 		s.stopAnim()
 		s.shown = false
 		s.lastActiveImg = nil
+		s.presentedImg = nil
 		pShowWindow.Call(uintptr(s.hwnd), swHide)
 		return
 	}
+	img, baseImg := s.activeImage()
+	env := s.attach(img, leftSide)
+	if img == nil || !env.Attached || fullScreenBusy(s.mode) {
+		s.syncTimer(env.Attached && img != nil)
+		s.stopAnim()
+		s.shown = false
+		s.lastActiveImg = nil
+		s.presentedImg = nil
+		pShowWindow.Call(uintptr(s.hwnd), swHide)
+		return
+	}
+	s.syncTimer(true)
 	width, height := img.Bounds().Dx(), img.Bounds().Dy()
 	baseW, baseH := width, height
 	if baseImg != nil {
@@ -713,9 +754,14 @@ func (s *Strip) redraw() {
 		}
 		s.animTargetX, s.animTargetY = x, y
 		s.renderAnimFrame()
+		s.presentedImg = nil
+		return
+	}
+	if s.shown && s.presentedImg == img && s.presentedX == x && s.presentedY == y {
 		return
 	}
 	present(s.hwnd, img, x, y, 255, true)
+	s.presentedImg, s.presentedX, s.presentedY = img, x, y
 }
 
 // present pushes a premultiplied image to a layered window without activating it.
@@ -844,6 +890,18 @@ func (s *Strip) Close() {
 	s.post(wmAppClose)
 }
 
+// ClosePanel dismisses the right-click menu panel if currently open.
+func (s *Strip) ClosePanel() {
+	s.post(wmAppPanelDismiss)
+}
+
+// HWND returns the underlying native window handle (for hit-exclusion in popups).
+func (s *Strip) HWND() windows.HWND {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hwnd
+}
+
 func (s *Strip) snap() {
 	bounds, ok := windowRect(s.hwnd)
 	if !ok {
@@ -880,6 +938,9 @@ func wndProc(hwnd windows.HWND, message uint32, wParam, lParam uintptr) uintptr 
 	case wmAppRedraw, wmAppPlace:
 		s.redraw()
 		return 0
+	case wmAppPanelDismiss:
+		s.closePanel()
+		return 0
 	case wmAppClose:
 		pDestroyWindow.Call(uintptr(hwnd))
 		return 0
@@ -894,6 +955,10 @@ func wndProc(hwnd windows.HWND, message uint32, wParam, lParam uintptr) uintptr 
 		s.redraw()
 		return 0
 	case wmSettingChange, wmDpiChanged:
+		if message == wmSettingChange {
+			s.darkKnown = false
+		}
+		s.presentedImg = nil
 		s.redraw()
 		return 0
 	case wmLButtonDown:

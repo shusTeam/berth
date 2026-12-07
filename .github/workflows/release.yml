@@ -31,20 +31,18 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          cache-dependency-path: pnpm-lock.yaml
       - name: Install frontend dependencies
-        run: pnpm --dir frontend install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Frontend lint, tests & build
         run: |
-          pnpm --dir frontend lint
-          pnpm --dir frontend test
-          pnpm --dir frontend build
+          pnpm lint
+          pnpm test
+          pnpm build
 
   build-windows:
     if: github.repository == 'shusTeam/berth'
@@ -56,13 +54,11 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          cache-dependency-path: pnpm-lock.yaml
       - name: Resolve version
         shell: pwsh
         run: |
@@ -81,9 +77,9 @@ jobs:
         env:
           BERTH_UPDATER_PUBLIC_KEY: ${{ secrets.BERTH_UPDATER_PUBLIC_KEY }}
         run: |
-          pnpm --dir frontend install --frozen-lockfile
+          pnpm install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --dir frontend build
+          pnpm build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go run ./scripts/sync_assets.go
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -111,13 +107,11 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+          cache-dependency-path: pnpm-lock.yaml
       - name: Resolve version
         run: |
           RAW="${{ github.event.inputs.version }}"
@@ -135,8 +129,8 @@ jobs:
           APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
           APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
         run: |
-          pnpm --dir frontend install --frozen-lockfile
-          pnpm --dir frontend build
+          pnpm install --frozen-lockfile
+          pnpm build
           go run ./scripts/sync_assets.go
           BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./internal/buildinfo ./internal/cli ./internal/config ./internal/desktop ./internal/i18n ./internal/safety ./internal/sync ./internal/updaterext ./internal/sshbroker
           BERTH_DATA_DIR="$RUNNER_TEMP/berth-test-data" go test ./internal/core -run TestReleaseBuildDoesNotReferenceSandboxPackage

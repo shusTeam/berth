@@ -35,8 +35,6 @@ func projectExtensionRPC(sub string, args []string) (string, any, error) {
 	runID := fs.String("run", "", "")
 	kind := fs.String("kind", "", "")
 	file := fs.String("file", "", "")
-	directory := fs.String("dir", "", "")
-	ref := fs.String("ref", "", "")
 	cursor := fs.Int64("cursor", 0, "")
 	limit := fs.Int("limit", 100, "")
 	confirmed := fs.Bool("confirmed", false, "")
@@ -60,8 +58,6 @@ func projectExtensionRPC(sub string, args []string) (string, any, error) {
 			return "", nil, err
 		}
 		return "project.attribution.preview", map[string]string{"project_id": *project, "toml": string(raw)}, nil
-	case "project-config worktree-add", "project-config worktree-archive":
-		return "project.worktree." + strings.TrimPrefix(verb, "worktree-"), map[string]any{"project_id": *project, "worktree_id": *worktree, "directory": *directory, "ref": *ref, "confirm": confirm}, nil
 	case "project-config import", "project-config check":
 		raw, err := os.ReadFile(*file)
 		if err != nil {
@@ -74,8 +70,8 @@ func projectExtensionRPC(sub string, args []string) (string, any, error) {
 		return "project.extension.list", map[string]string{"project_id": *project}, nil
 	case "action runs", "action get", "action logs":
 		return "project.action." + verb, map[string]any{"project_id": *project, "run_id": *runID, "cursor": *cursor, "limit": *limit}, nil
-	case "project-config worktrees", "project-config backups":
-		return "project." + verb, map[string]string{"project_id": *project, "worktree_id": *worktree, "run_id": *runID}, nil
+	case "project-config backups":
+		return "project.backups", map[string]string{"project_id": *project, "worktree_id": *worktree, "run_id": *runID}, nil
 	}
 	return "", nil, safety.NewInvalidError("未知动作或项目配置子命令")
 }

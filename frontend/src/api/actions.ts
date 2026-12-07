@@ -51,6 +51,7 @@ export type ProjectExtensionKind = "action" | "attribution" | "backups";
 export type TaskProcessCategory = "project" | "unregistered" | "docker" | "devtool" | "app" | "system";
 export type TaskProcess = {
   pid: number;
+  ppid?: number;
   created: number;
   name: string;
   cpu?: number;
@@ -61,5 +62,7 @@ export type TaskProcess = {
   category?: TaskProcessCategory;
   ports?: number[];
   cmd_hint?: string;
+  exe_path?: string;
+  cwd?: string;
 };
 export type TaskManagerSnapshot = import("./types").MonitorView & { processes: TaskProcess[] };

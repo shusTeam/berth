@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"hash/fnv"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"berth/internal/actionrun"
+	"berth/internal/extplugin"
 	"berth/internal/sshbroker"
 	"berth/internal/supervisor"
 	bsync "berth/internal/sync"
+	"berth/internal/telemetry"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -26,6 +31,11 @@ type lazyWindows struct {
 	lastFocusHide time.Time
 	lastAnchor    *application.Rect
 	lastBelow     bool
+	doomedMain    map[*application.WebviewWindow]struct{}
+	unloadTimer   *time.Timer
+	unloadSeq     uint64
+	unloadDelay   time.Duration
+	unloadHook    func() bool // optional test hook for unit tests
 }
 
 const (
@@ -34,7 +44,167 @@ const (
 	popoverMaxHeight      = 561
 	popoverFocusDebounce  = 280 * time.Millisecond
 	popoverResizeDeadband = 3
+	defaultMainUnloadWait = 90 * time.Second
 )
+
+func resolveMainUnloadDelay(override time.Duration) time.Duration {
+	if override > 0 {
+		return override
+	}
+	if raw := strings.TrimSpace(os.Getenv("BERTH_MAIN_UNLOAD_DELAY_MS")); raw != "" {
+		if ms, err := strconv.Atoi(raw); err == nil {
+			if ms < 0 {
+				return 0
+			}
+			if ms > 0 {
+				return time.Duration(ms) * time.Millisecond
+			}
+		}
+	}
+	return defaultMainUnloadWait
+}
+
+func (s *Service) markMainWindowDoomed(win *application.WebviewWindow) {
+	if win == nil {
+		return
+	}
+	s.lazy.mu.Lock()
+	if s.lazy.doomedMain == nil {
+		s.lazy.doomedMain = map[*application.WebviewWindow]struct{}{}
+	}
+	s.lazy.doomedMain[win] = struct{}{}
+	s.lazy.mu.Unlock()
+}
+
+func (s *Service) consumeMainWindowDoomed(win *application.WebviewWindow) bool {
+	if win == nil {
+		return false
+	}
+	s.lazy.mu.Lock()
+	defer s.lazy.mu.Unlock()
+	if s.lazy.doomedMain == nil {
+		return false
+	}
+	_, ok := s.lazy.doomedMain[win]
+	if ok {
+		delete(s.lazy.doomedMain, win)
+	}
+	return ok
+}
+
+func (s *Service) cancelMainUnload() {
+	s.lazy.mu.Lock()
+	s.lazy.unloadSeq++
+	if s.lazy.unloadTimer != nil {
+		s.lazy.unloadTimer.Stop()
+		s.lazy.unloadTimer = nil
+	}
+	s.lazy.mu.Unlock()
+}
+
+func (s *Service) scheduleMainUnload() {
+	if s.IsQuitting() {
+		return
+	}
+	delay := resolveMainUnloadDelay(s.lazy.unloadDelay)
+	if delay <= 0 {
+		return
+	}
+	s.lazy.mu.Lock()
+	s.lazy.unloadSeq++
+	seq := s.lazy.unloadSeq
+	if s.lazy.unloadTimer != nil {
+		s.lazy.unloadTimer.Stop()
+	}
+	s.lazy.unloadTimer = time.AfterFunc(delay, func() {
+		s.unloadMainWindowIfIdle(seq)
+	})
+	s.lazy.mu.Unlock()
+}
+
+func (s *Service) canUnloadMainWindow() bool {
+	if s.IsQuitting() {
+		return false
+	}
+	if s.engine != nil && s.engine.Sampler != nil && s.engine.Sampler.Demand().WindowVisible {
+		return false
+	}
+	if activeToolWindowCount() > 0 {
+		return false
+	}
+	return true
+}
+
+func (s *Service) unloadMainWindowIfIdle(seq uint64) {
+	if !s.canUnloadMainWindow() {
+		return
+	}
+	s.lazy.mu.Lock()
+	if seq != s.lazy.unloadSeq {
+		s.lazy.mu.Unlock()
+		return
+	}
+	s.lazy.unloadTimer = nil
+	hook := s.lazy.unloadHook
+	s.lazy.mu.Unlock()
+
+	if hook != nil {
+		_ = hook()
+		return
+	}
+
+	s.mu.RLock()
+	win := s.window
+	app := s.app
+	s.mu.RUnlock()
+	if win == nil || app == nil {
+		return
+	}
+
+	application.InvokeSync(func() {
+		if !s.canUnloadMainWindow() {
+			return
+		}
+		s.mu.RLock()
+		cur := s.window
+		s.mu.RUnlock()
+		if cur == nil || cur != win {
+			return
+		}
+		s.lazy.mu.Lock()
+		if seq != s.lazy.unloadSeq {
+			s.lazy.mu.Unlock()
+			return
+		}
+		if s.lazy.doomedMain == nil {
+			s.lazy.doomedMain = map[*application.WebviewWindow]struct{}{}
+		}
+		s.lazy.doomedMain[win] = struct{}{}
+		s.lazy.mu.Unlock()
+		s.cleanupClosedMainWindow(win)
+		win.Close()
+	})
+}
+
+func (s *Service) cleanupClosedMainWindow(win *application.WebviewWindow) {
+	s.mu.Lock()
+	matched := s.window == win
+	if matched {
+		s.window = nil
+	}
+	s.mu.Unlock()
+	if !matched {
+		return
+	}
+
+	s.lazy.mu.Lock()
+	s.lazy.pushed = map[string]uint64{}
+	s.lazy.mu.Unlock()
+
+	clearLogWatchesByOwner("main")
+	s.SetTaskManagerVisible("main", false)
+	s.resetShellAccordionState()
+}
 
 func (s *Service) AttachWails(app *application.App, newMain, newCard func() *application.WebviewWindow) {
 	s.mu.Lock()
@@ -60,6 +230,11 @@ func (s *Service) AttachWails(app *application.App, newMain, newCard func() *app
 			s.emitAlways("workspace:invalidated", scopes)
 		}
 	})
+	if s.engine.ExtPlugins != nil {
+		s.engine.ExtPlugins.SetOnSidecarEvent(func(ev extplugin.SidecarEvent) {
+			s.emitAlways("extplugin:sidecar:event", ev)
+		})
+	}
 	go s.pushLoop()
 }
 
@@ -73,10 +248,29 @@ func (s *Service) mainWindow() *application.WebviewWindow {
 		return win
 	}
 	win = s.lazy.newMain()
+	created := win
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if !s.IsQuitting() {
-			e.Cancel()
-			go s.closeMainWindow("system")
+		if s.IsQuitting() || s.consumeMainWindowDoomed(created) {
+			s.cleanupClosedMainWindow(created)
+			return
+		}
+		e.Cancel()
+		go s.closeMainWindow("system")
+	})
+	win.OnWindowEvent(events.Common.WindowMinimise, func(*application.WindowEvent) {
+		dem := s.engine.Sampler.Demand()
+		if dem.WindowVisible {
+			dem.WindowVisible = false
+			s.engine.Sampler.SetDemand(dem)
+			s.applyStrips(s.appearance())
+		}
+	})
+	win.OnWindowEvent(events.Common.WindowUnMinimise, func(*application.WindowEvent) {
+		dem := s.engine.Sampler.Demand()
+		if !dem.WindowVisible {
+			dem.WindowVisible = true
+			s.engine.Sampler.SetDemand(dem)
+			s.applyStrips(s.appearance())
 		}
 	})
 	s.mu.Lock()
@@ -84,7 +278,6 @@ func (s *Service) mainWindow() *application.WebviewWindow {
 	s.mu.Unlock()
 	s.SetUpWindowAppearance(win)
 	attachFramelessResizeSync(win)
-	s.attachWindowDWM(win)
 	return win
 }
 
@@ -111,22 +304,22 @@ func (s *Service) cardWindow() *application.WebviewWindow {
 			s.popover = nil
 		}
 		s.mu.Unlock()
-		dem := s.engine.Sampler.Demand()
-		if dem.PopoverVisible {
-			dem.PopoverVisible = false
-			s.engine.Sampler.SetDemand(dem)
-		}
+		s.setPopoverVisible(false)
 	})
 	s.mu.Lock()
 	s.popover = card
 	s.mu.Unlock()
-	s.attachWindowDWM(card)
+	s.attachWindowAppearance(card)
 	return card
 }
 
 // HidePopover hides the popover card and stops its on-demand sampling while keeping
 // the WebView warm for instant zero-flash reopening.
 func (s *Service) HidePopover() {
+	if s.hasNativeCard() {
+		s.hideNativeCard()
+		return
+	}
 	s.hidePopover(false)
 }
 
@@ -134,15 +327,10 @@ func (s *Service) hidePopover(fromFocusLoss bool) {
 	s.mu.RLock()
 	card := s.popover
 	s.mu.RUnlock()
-	dem := s.engine.Sampler.Demand()
-	wasOpen := dem.PopoverVisible
 	if card != nil {
 		card.Hide()
 	}
-	if dem.PopoverVisible {
-		dem.PopoverVisible = false
-		s.engine.Sampler.SetDemand(dem)
-	}
+	wasOpen := s.setPopoverVisible(false)
 	if fromFocusLoss && wasOpen {
 		s.lazy.mu.Lock()
 		s.lazy.lastFocusHide = time.Now()
@@ -213,7 +401,6 @@ func (s *Service) ResizePopover(contentHeight int) {
 		if curW == popoverWidth && diff < popoverResizeDeadband {
 			return
 		}
-		cur.SetSize(popoverWidth, targetH)
 
 		s.lazy.mu.Lock()
 		var anchorCopy *application.Rect
@@ -225,7 +412,9 @@ func (s *Service) ResizePopover(contentHeight int) {
 		s.lazy.mu.Unlock()
 
 		if x, y, ok := s.computePopoverPosition(anchorCopy, below, popoverWidth, targetH); ok {
-			cur.SetPosition(x, y)
+			setWindowFrameImmediate(cur, x, y, popoverWidth, targetH)
+		} else {
+			cur.SetSize(popoverWidth, targetH)
 		}
 	})
 }
@@ -238,9 +427,14 @@ func (s *Service) ToggleCard(anchor *application.Rect) { s.toggleCard(anchor, fa
 func (s *Service) ToggleCardBelow(anchor application.Rect) { s.toggleCard(&anchor, true, "") }
 
 func (s *Service) toggleCard(anchor *application.Rect, below bool, metric string) {
+	if s.hasNativeCard() {
+		s.toggleNativeCard(anchor, below, metric)
+		return
+	}
 	s.mu.RLock()
-	open := s.popover != nil && s.engine.Sampler.Demand().PopoverVisible
+	hasPopover := s.popover != nil
 	s.mu.RUnlock()
+	open := hasPopover && s.isPopoverVisible()
 	if open {
 		if metric != "" {
 			s.emitAlways("tray:focus", metric)
@@ -280,9 +474,8 @@ func (s *Service) toggleCard(anchor *application.Rect, below bool, metric string
 	if x, y, ok := s.computePopoverPosition(anchor, below, pw, ph); ok {
 		card.SetPosition(x, y)
 	}
-	dem := s.engine.Sampler.Demand()
-	dem.PopoverVisible = true
-	s.engine.Sampler.SetDemand(dem)
+	s.setPopoverVisible(true)
+	s.wakePushLoop()
 	card.Show()
 	card.Focus()
 	s.emitAlways("tray:focus", metric)
@@ -291,9 +484,10 @@ func (s *Service) toggleCard(anchor *application.Rect, below bool, metric string
 }
 
 func (s *Service) emit(name string, payload any) {
+	hasTools := s.hasActiveToolWindows()
 	s.mu.RLock()
 	app := s.app
-	listening := s.window != nil || s.popover != nil
+	listening := s.window != nil || s.popover != nil || hasTools
 	s.mu.RUnlock()
 	if app == nil || !listening {
 		return
@@ -315,7 +509,7 @@ func (s *Service) emit(name string, payload any) {
 
 func (s *Service) emitMonitor() {
 	dem := s.engine.Sampler.Demand()
-	if !dem.WindowVisible && !dem.PopoverVisible {
+	if !dem.WindowVisible && !dem.PopoverVisible && !s.hasActiveToolWindows() {
 		return
 	}
 	top := 0
@@ -325,20 +519,76 @@ func (s *Service) emitMonitor() {
 	s.emit("monitor:changed", s.engine.MonitorView(context.Background(), top))
 }
 
+func (s *Service) hasPushWork() bool {
+	if s.engine != nil && s.engine.Sampler != nil {
+		dem := s.engine.Sampler.Demand()
+		if dem.WindowVisible || dem.PopoverVisible {
+			return true
+		}
+	}
+	s.mu.RLock()
+	hasTasks := len(s.taskManagerOwners) != 0
+	s.mu.RUnlock()
+	if hasTasks {
+		return true
+	}
+	regMu.Lock()
+	hasLogs := len(logWatches) != 0
+	regMu.Unlock()
+	return hasLogs
+}
+
 // pushLoop replaces the timers the web views used to run: a fast 750ms TCP
 // listener pulse lights up newly opened ports sub-second, while full runtime
 // attribution runs immediately on port transitions and at steady cadence.
+// When no window, card, task manager, or log tailer is observing, it parks idle
+// with zero periodic wakeups until woken by wakePushLoop.
 func (s *Service) pushLoop() {
-	ticker := time.NewTicker(750 * time.Millisecond)
-	defer ticker.Stop()
+	var ticker *time.Ticker
+	stopTicker := func() {
+		if ticker != nil {
+			ticker.Stop()
+			ticker = nil
+		}
+	}
+	defer stopTicker()
+
 	var lastPortSig uint64
 	var hasPortSig bool
+	var lastContainerInvalidatedAt time.Time
+	var pendingContainerInvalidate bool
 	tick := 0
-	for range ticker.C {
+
+	for {
+		if s.IsQuitting() {
+			return
+		}
+		if !s.hasPushWork() {
+			stopTicker()
+			if s.pushWake == nil {
+				time.Sleep(750 * time.Millisecond)
+				continue
+			}
+			<-s.pushWake
+			continue
+		}
+		if ticker == nil {
+			ticker = time.NewTicker(750 * time.Millisecond)
+		}
+		select {
+		case <-s.pushWake:
+			if s.IsQuitting() {
+				return
+			}
+		case <-ticker.C:
+		}
 		if s.IsQuitting() {
 			return
 		}
 		tick++
+		if tick%3 == 0 {
+			s.checkPowerRenderTier()
+		}
 		dem := s.engine.Sampler.Demand()
 		s.mu.RLock()
 		taskManagerVisible := len(s.taskManagerOwners) != 0
@@ -349,16 +599,23 @@ func (s *Service) pushLoop() {
 			}
 		}
 		if dem.PopoverVisible && tick%3 == 0 {
-			s.emitMonitor()
-			s.emit("card:changed", s.engine.Sampler.TraySnapshot(context.Background()))
+			if s.hasNativeCard() {
+				s.refreshNativeCard()
+			} else {
+				s.emitMonitor()
+				s.emit("card:changed", s.engine.Sampler.TraySnapshot(telemetry.WithSilentPoll(context.Background())))
+			}
 		}
-		if !dem.WindowVisible {
+		hasTools := s.hasActiveToolWindows()
+		if !dem.WindowVisible && !hasTools {
 			s.pushWatchedLogs()
 			continue
 		}
 
-		pausedRuntime := dem.ProcessPaused && dem.ActiveWorkspace == "machine"
-		liveWorkspace := dem.ActiveWorkspace == "overview" || dem.ActiveWorkspace == "projects" || dem.ActiveWorkspace == "machine"
+		hasMachine := dem.HasWorkspace("machine")
+		hasOverviewOrProjects := dem.HasWorkspace("overview") || dem.HasWorkspace("projects")
+		pausedRuntime := dem.ProcessPaused && hasMachine && !hasOverviewOrProjects
+		liveWorkspace := hasOverviewOrProjects || hasMachine
 
 		portChanged := false
 		if liveWorkspace && !pausedRuntime {
@@ -378,12 +635,20 @@ func (s *Service) pushLoop() {
 			}
 		}
 
-		if !portChanged && tick%3 != 0 {
+		if portChanged {
+			pendingContainerInvalidate = true
+		}
+		cooldownFlush := pendingContainerInvalidate && time.Since(lastContainerInvalidatedAt) >= 5*time.Second
+		if !portChanged && !cooldownFlush && tick%3 != 0 {
 			continue
 		}
 
-		if portChanged {
+		if cooldownFlush {
 			s.engine.Supervisor.InvalidateContainerCache()
+			lastContainerInvalidatedAt = time.Now()
+			pendingContainerInvalidate = false
+			s.engine.Sampler.Invalidate("runtime")
+		} else if portChanged {
 			s.engine.Sampler.Invalidate("runtime")
 		}
 
@@ -394,10 +659,10 @@ func (s *Service) pushLoop() {
 		}
 		if liveWorkspace {
 			s.emit("services:changed", s.GetServiceStates())
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			if snap, err := s.engine.Sampler.GetRuntime(ctx, portChanged); err == nil {
+			ctx, cancel := context.WithTimeout(telemetry.WithSilentPoll(context.Background()), 6*time.Second)
+			if snap, err := s.engine.Sampler.GetRuntime(ctx, portChanged || cooldownFlush); err == nil {
 				s.emit("runtime:changed", snap)
-				if portChanged {
+				if portChanged || cooldownFlush {
 					s.emit("header:changed", s.headerSummary())
 				}
 			}

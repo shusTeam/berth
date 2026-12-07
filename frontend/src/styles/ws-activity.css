@@ -1,0 +1,86 @@
+/* 活动工作区与独立活动窗口：通栏表格、日志终端、审批与 Journal 检查器。 */
+
+.act-stage { height: 100%; min-height: 0; }
+.act-primary-cell { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+.act-primary-cell strong, .act-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-ellipsis { display: inline-block; min-width: 0; max-width: 100%; vertical-align: middle; }
+.act-progress-cell { display: grid; grid-template-columns: minmax(0, 1fr) minmax(var(--drive-icon-w), 0.32fr); align-items: center; gap: var(--space-2); width: 100%; }
+.act-status-cell { display: inline-flex; align-items: center; justify-content: flex-end; gap: var(--space-2); white-space: nowrap; }
+.act-guard { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-2) var(--space-3); border-bottom: var(--stroke-1) solid var(--color-border); background: var(--mat-chrome); }
+.act-more-row { display: flex; justify-content: center; padding: var(--space-3); border-top: var(--stroke-1) solid var(--color-border); background: var(--color-panel); }
+
+.act-run-detail { display: flex; flex-direction: column; gap: var(--space-3); min-height: 0; height: 100%; min-width: 0; }
+.act-detail-toolbar,
+.act-actions-row,
+.act-approval-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; flex-wrap: wrap; }
+.act-toolbar-spacer { flex: 1; }
+
+.act-error-box { display: grid; gap: var(--space-2); border: var(--stroke-1) solid var(--color-border); border-radius: var(--radius-md); background: var(--color-panel); padding: var(--space-3); min-width: 0; }
+.act-log-terminal,
+.act-output { flex: 1; min-height: calc(var(--drive-col-w) + var(--ctrl-lg) + var(--ctrl-xs)); max-height: 100%; overflow: auto; margin: 0; border: var(--stroke-1) solid var(--color-border); border-radius: var(--radius-md); background: var(--mat-sunken); color: var(--color-text); font-family: var(--font-mono); font-size: var(--font-caption); line-height: 1.55; padding: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.act-step-list { display: grid; gap: var(--space-1); min-width: 0; }
+.act-step-row { display: grid; grid-template-columns: var(--ctrl-xs) minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; min-height: var(--ctrl-h); border-radius: var(--radius-sm); padding: 0 var(--space-2); background: var(--mat-sunken); }
+.act-step-row[data-status="failed"] { color: var(--color-danger); }
+.act-step-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-step-duration { color: var(--color-muted); font-size: var(--font-caption); }
+
+.activity-window { height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: var(--color-canvas); color: var(--color-text); }
+.activity-window-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); }
+.activity-split-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: calc(var(--drive-col-w) + var(--drive-col-w) + var(--space-1)) minmax(0, 1fr); border: var(--stroke-1) solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; background: var(--color-panel); }
+.activity-split-list { min-height: 0; overflow: auto; border-right: var(--stroke-1) solid var(--color-border); background: var(--mat-chrome); padding: var(--space-2); }
+.activity-split-group { color: var(--color-muted); font-size: var(--font-caption); padding: var(--space-2) var(--space-2) var(--space-1); user-select: none; }
+.activity-split-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-3); }
+.act-window-tag, .act-approval-meta { color: var(--color-muted); font-size: var(--font-caption); }
+.act-follow-label { color: var(--color-muted); font-size: var(--font-caption); }
+.act-approval-detail { display: grid; gap: var(--space-3); min-width: 0; }
+
+@container workspace (max-width: 699px) {
+  .act-progress-cell { grid-template-columns: minmax(0, 1fr); }
+  .activity-split-shell { grid-template-columns: calc(var(--drive-col-w) + var(--ctrl-lg) + var(--ctrl-xs)) minmax(0, 1fr); }
+}
+
+/* 自 app.css 迁入的仍引用旧规则；后续随对应工作区/公共组件重写继续收敛。 */
+
+.activity-split-group {
+  font-size: var(--font-body);
+  color: var(--color-muted);
+  padding: var(--space-2) 0 var(--space-1);
+  white-space: nowrap;
+}
+
+.activity-split-shell {
+  display: grid;
+  grid-template-columns: var(--activity-left-w) minmax(0, 1fr);
+  min-height: var(--plugin-frame-h);
+  border-radius: var(--radius-md);
+  border: var(--stroke-1) solid var(--color-border);
+  background: var(--color-panel);
+  overflow: hidden;
+}
+
+.activity-split-list {
+  border-inline-end: var(--stroke-1) solid var(--color-border);
+  padding: var(--space-2);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.activity-split-detail {
+  padding: var(--space-4);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+@container workspace (max-width: 761px) {
+  .activity-split-list {
+      border-inline-end: 0;
+      border-bottom: var(--stroke-1) solid var(--color-border);
+      max-height: var(--chart-h-sm);
+    }
+}

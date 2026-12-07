@@ -7,12 +7,36 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
 	kernel32DLL      = syscall.NewLazyDLL("kernel32.dll")
 	procGenCtrlEvent = kernel32DLL.NewProc("GenerateConsoleCtrlEvent")
+	procIsCritical   = kernel32DLL.NewProc("IsProcessCritical")
 )
+
+func IsCriticalProcess(pid int32) (bool, error) {
+	if pid <= 4 || pid == int32(os.Getpid()) {
+		return true, nil
+	}
+	if err := procIsCritical.Find(); err != nil {
+		return false, err
+	}
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false, err
+	}
+	defer windows.CloseHandle(h)
+	var critical uint32
+	ok, _, err := procIsCritical.Call(uintptr(h), uintptr(unsafe.Pointer(&critical)))
+	if ok == 0 {
+		return false, err
+	}
+	return critical != 0, nil
+}
 
 func sendGracefulStopSingle(pid int32) error {
 	if err := checkProcessKillGuard(pid); err != nil {

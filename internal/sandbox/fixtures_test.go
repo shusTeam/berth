@@ -33,7 +33,7 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			os.Exit(2)
 		}
-		pid, err := startFixtureProcess(exe, os.TempDir(), port)
+		pid, err := startFixtureProcess(exe, os.TempDir(), port, "")
 		if err != nil {
 			os.Exit(1)
 		}
@@ -111,7 +111,7 @@ func TestEnsureWildFixtureKeepsLiveRegisteredPID(t *testing.T) {
 	p := testSandboxPaths(t)
 	port := freeTestPort(t, 32101)
 	exe, _ := os.Executable()
-	pid, err := startVerifiedFixture(exe, p.HomeDir, port)
+	pid, err := startVerifiedFixture(exe, p.HomeDir, port, "")
 	if err != nil {
 		t.Fatalf("startVerifiedFixture: %v", err)
 	}
@@ -142,9 +142,13 @@ func TestEnsureWildFixtureKeepsLiveRegisteredPID(t *testing.T) {
 func TestEnsureWildFixtureReplacesDeadPIDWithVerifiedListener(t *testing.T) {
 	useTestBinaryAsFixtureCLI(t)
 	p := testSandboxPaths(t)
+	t.Setenv("BERTH_DATA_DIR", p.DataDir)
+	if err := ensureFastScanFixture(p.DataDir); err != nil {
+		t.Fatal(err)
+	}
 	port := freeTestPort(t, 34101)
 	// 用一个真实存在过但已退出的 PID，模拟 fixtures.json 中的陈旧登记
-	probe, err := startVerifiedFixture(mustExe(t), p.HomeDir, freeTestPort(t, 35101))
+	probe, err := startVerifiedFixture(mustExe(t), p.HomeDir, freeTestPort(t, 35101), "")
 	if err != nil {
 		t.Fatal(err)
 	}

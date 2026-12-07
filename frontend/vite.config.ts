@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
@@ -7,12 +7,11 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 800,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          echarts: ["echarts/core", "echarts/charts", "echarts/components", "echarts/renderers"],
-        },
-      },
-    },
+  },
+  test: {
+    exclude: ["e2e/**", "node_modules/**", "dist/**"],
+    globalSetup: ["./src/test/globalSetup.ts"],
+    setupFiles: ["./src/test/setup.ts"],
+    testTimeout: 15000,
   },
 });

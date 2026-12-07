@@ -896,11 +896,9 @@ func (m *Manager) WriteRemoteFile(ctx context.Context, idOrName, remotePath stri
 		retErr = err
 		return RemoteTransferResult{}, err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, fmt.Sprintf("写入远程主机 %s 文件 %s", h.Name, remotePath)); err != nil {
-			retErr = err
-			return RemoteTransferResult{}, err
-		}
+	if err := m.requireHostConfirm(h, tok, fmt.Sprintf("写入远程主机 %s 文件 %s", h.Name, remotePath)); err != nil {
+		retErr = err
+		return RemoteTransferResult{}, err
 	}
 
 	start := time.Now()
@@ -987,11 +985,9 @@ func (m *Manager) UploadFile(ctx context.Context, idOrName, localPath, remotePat
 		retErr = err
 		return RemoteTransferResult{}, err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, fmt.Sprintf("上传本地文件至远程主机 %s (%s)", h.Name, remotePath)); err != nil {
-			retErr = err
-			return RemoteTransferResult{}, err
-		}
+	if err := m.requireHostConfirm(h, tok, fmt.Sprintf("上传本地文件至远程主机 %s (%s)", h.Name, remotePath)); err != nil {
+		retErr = err
+		return RemoteTransferResult{}, err
 	}
 
 	stLocal, err := os.Stat(cleanLocal)
@@ -1103,12 +1099,12 @@ func (m *Manager) DownloadFile(ctx context.Context, idOrName, remotePath, localP
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "下载远程主机文件至本地"); err != nil {
+	h, err := m.findHost(idOrName)
+	if err != nil {
 		retErr = err
 		return RemoteTransferResult{}, err
 	}
-	h, err := m.findHost(idOrName)
-	if err != nil {
+	if err := m.requireHostConfirm(h, tok, "下载远程主机文件至本地"); err != nil {
 		retErr = err
 		return RemoteTransferResult{}, err
 	}
@@ -1190,7 +1186,7 @@ func (m *Manager) DownloadFile(ctx context.Context, idOrName, remotePath, localP
 	if backupPayload.Existed {
 		backupPayload.BeforeBase64 = base64.StdEncoding.EncodeToString(prevLocal)
 	}
-	_, jErr := safety.RunJournaled(ctx, m.dataDir, "下载远程文件 "+path.Base(resolvedRemote), telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{
+	_, jErr := safety.RunJournaled(ctx, m.dataDir, "下载远程文件 "+path.Base(resolvedRemote), telemetry.TraceIDFromContext(ctx), safety.ConfirmToken{Confirmed: true}, []safety.TxStep{{
 		Kind:    "ssh_sftp_download",
 		Target:  absLocal,
 		Summary: "保存远端下载文件 " + absLocal,
@@ -1331,11 +1327,9 @@ func (m *Manager) MkdirRemote(ctx context.Context, idOrName, remotePath string, 
 		retErr = err
 		return "", err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, fmt.Sprintf("在远程主机 %s 创建目录 %s", h.Name, remotePath)); err != nil {
-			retErr = err
-			return "", err
-		}
+	if err := m.requireHostConfirm(h, tok, fmt.Sprintf("在远程主机 %s 创建目录 %s", h.Name, remotePath)); err != nil {
+		retErr = err
+		return "", err
 	}
 	var created string
 	err = m.withSFTP(ctx, h, func(s *sftpSession) error {
@@ -1380,11 +1374,9 @@ func (m *Manager) RenameRemote(ctx context.Context, idOrName, oldPath, newPath s
 		retErr = err
 		return "", err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, fmt.Sprintf("在远程主机 %s 重命名 %s -> %s", h.Name, oldPath, newPath)); err != nil {
-			retErr = err
-			return "", err
-		}
+	if err := m.requireHostConfirm(h, tok, fmt.Sprintf("在远程主机 %s 重命名 %s -> %s", h.Name, oldPath, newPath)); err != nil {
+		retErr = err
+		return "", err
 	}
 	var dst string
 	err = m.withSFTP(ctx, h, func(s *sftpSession) error {
@@ -1422,12 +1414,12 @@ func (m *Manager) RemoveRemote(ctx context.Context, idOrName, remotePath string,
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "删除远程主机文件或目录"); err != nil {
+	h, err := m.findHost(idOrName)
+	if err != nil {
 		retErr = err
 		return err
 	}
-	h, err := m.findHost(idOrName)
-	if err != nil {
+	if err := m.requireHostConfirm(h, tok, "删除远程主机文件或目录"); err != nil {
 		retErr = err
 		return err
 	}
@@ -1484,11 +1476,9 @@ func (m *Manager) ChmodRemote(ctx context.Context, idOrName, remotePath, modeOct
 		retErr = err
 		return err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, fmt.Sprintf("修改远程主机 %s 文件权限 %s -> %04o", h.Name, remotePath, perm)); err != nil {
-			retErr = err
-			return err
-		}
+	if err := m.requireHostConfirm(h, tok, fmt.Sprintf("修改远程主机 %s 文件权限 %s -> %04o", h.Name, remotePath, perm)); err != nil {
+		retErr = err
+		return err
 	}
 	var resolved string
 	err = m.withSFTP(ctx, h, func(s *sftpSession) error {

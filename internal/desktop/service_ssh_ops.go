@@ -7,10 +7,13 @@ import (
 	"berth/internal/actionrun"
 	"berth/internal/safety"
 	"berth/internal/sshbroker"
+	"berth/internal/telemetry"
 )
 
-func (s *Service) RenameSSHGroup(oldGroup, newGroup string, confirmed bool) (int, error) {
-	n, err := s.engine.SSH.RenameGroup(context.Background(), oldGroup, newGroup, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RenameSSHGroup(oldGroup, newGroup string, confirmed bool) (n int, err error) {
+	ctx, span := s.startFlow(context.Background(), "重命名远程主机分组")
+	defer func() { telemetry.EndSpan(span, err) }()
+	n, err = s.engine.SSH.RenameGroup(ctx, oldGroup, newGroup, safety.ConfirmToken{Confirmed: confirmed})
 	if err == nil {
 		s.engine.Sampler.Invalidate("ssh")
 	}
@@ -144,16 +147,16 @@ func (s *Service) CreateSSHReverseProxySite(hostID string, spec sshbroker.Revers
 	return s.engine.SSH.CreateReverseProxySite(ctx, hostID, spec, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) ListSSHRemoteProcesses(hostID, sortBy string) ([]sshbroker.RemoteProcessItem, error) {
+func (s *Service) ListSSHRemoteProcesses(hostID, sortBy string, limit int) ([]sshbroker.RemoteProcessItem, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	return s.engine.SSH.ListRemoteProcesses(ctx, hostID, sortBy)
+	return s.engine.SSH.ListRemoteProcesses(ctx, hostID, sortBy, limit)
 }
 
-func (s *Service) KillSSHRemoteProcess(hostID string, pid int, signal string, confirmed bool) (sshbroker.ExecResult, error) {
+func (s *Service) KillSSHRemoteProcess(hostID string, pid int, signal string, expectedStartID string, expectedComm string, confirmed bool) (sshbroker.ExecResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return s.engine.SSH.KillRemoteProcess(ctx, hostID, pid, signal, safety.ConfirmToken{Confirmed: confirmed})
+	return s.engine.SSH.KillRemoteProcess(ctx, hostID, pid, signal, expectedStartID, expectedComm, safety.ConfirmToken{Confirmed: confirmed})
 }
 
 func (s *Service) InspectSSHRemoteFirewall(hostID string) (sshbroker.RemoteFirewallOverview, error) {
@@ -162,14 +165,18 @@ func (s *Service) InspectSSHRemoteFirewall(hostID string) (sshbroker.RemoteFirew
 	return s.engine.SSH.InspectRemoteFirewall(ctx, hostID)
 }
 
-func (s *Service) ApplySSHFirewallRule(hostID, op, portSpec, proto string, ruleNum int, confirmed bool) (sshbroker.RemoteFirewallOverview, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+func (s *Service) ApplySSHFirewallRule(hostID, op, portSpec, proto, sourceIP string, ruleNum int, expectedAction string, expectedRawRule string, confirmed bool) (ov sshbroker.RemoteFirewallOverview, err error) {
+	ctx, span := s.startFlow(context.Background(), "修改远程主机防火墙规则")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	return s.engine.SSH.ApplyFirewallRule(ctx, hostID, op, portSpec, proto, ruleNum, safety.ConfirmToken{Confirmed: confirmed})
+	return s.engine.SSH.ApplyFirewallRule(ctx, hostID, op, portSpec, proto, sourceIP, ruleNum, expectedAction, expectedRawRule, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) ApplySSHSystemTuning(hostID, action, value string, confirmed bool) (sshbroker.ExecResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+func (s *Service) ApplySSHSystemTuning(hostID, action, value string, confirmed bool) (res sshbroker.ExecResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "执行远程主机系统维护调优")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	return s.engine.SSH.ApplySystemTuning(ctx, hostID, action, value, safety.ConfirmToken{Confirmed: confirmed})
 }
@@ -196,18 +203,22 @@ func (s *Service) ListSSHBackupPolicies() ([]sshbroker.BackupPolicy, error) {
 	return s.engine.SSH.ListBackupPolicies()
 }
 
-func (s *Service) SaveSSHBackupPolicy(policy sshbroker.BackupPolicy, confirmed bool) (sshbroker.BackupPolicy, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func (s *Service) SaveSSHBackupPolicy(policy sshbroker.BackupPolicy, confirmed bool) (saved sshbroker.BackupPolicy, err error) {
+	ctx, span := s.startFlow(context.Background(), "保存远程备份策略")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	saved, err := s.engine.SSH.SaveBackupPolicy(ctx, policy, safety.ConfirmToken{Confirmed: confirmed})
+	saved, err = s.engine.SSH.SaveBackupPolicy(ctx, policy, safety.ConfirmToken{Confirmed: confirmed})
 	if err == nil {
 		s.engine.Sampler.Invalidate("ssh")
 	}
 	return saved, err
 }
 
-func (s *Service) DeleteSSHBackupPolicy(policyID string, confirmed bool) error {
-	err := s.engine.SSH.DeleteBackupPolicy(context.Background(), policyID, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) DeleteSSHBackupPolicy(policyID string, confirmed bool) (err error) {
+	ctx, span := s.startFlow(context.Background(), "删除远程备份策略")
+	defer func() { telemetry.EndSpan(span, err) }()
+	err = s.engine.SSH.DeleteBackupPolicy(ctx, policyID, safety.ConfirmToken{Confirmed: confirmed})
 	if err == nil {
 		s.engine.Sampler.Invalidate("ssh")
 	}
@@ -220,12 +231,16 @@ func (s *Service) ListSSHBackupSnapshots(policyID string) ([]sshbroker.BackupSna
 	return s.engine.SSH.ListBackupSnapshots(ctx, policyID)
 }
 
-func (s *Service) RunSSHBackupNow(policyID string, confirmed bool) (actionrun.Run, error) {
-	return s.engine.StartSSHBackupRun(context.Background(), policyID, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RunSSHBackupNow(policyID string, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "立即执行远程备份")
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.StartSSHBackupRun(ctx, policyID, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) RestoreSSHBackupSnapshot(policyID, snapshotID, targetHostID string, confirmed bool) (actionrun.Run, error) {
-	return s.engine.StartSSHBackupRestore(context.Background(), policyID, snapshotID, targetHostID, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RestoreSSHBackupSnapshot(policyID, snapshotID, targetHostID string, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "从远程备份快照恢复")
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.StartSSHBackupRestore(ctx, policyID, snapshotID, targetHostID, safety.ConfirmToken{Confirmed: confirmed})
 }
 
 func (s *Service) InspectSSHMigrationCandidate(sourceHostID string) (sshbroker.MigrationCandidate, error) {
@@ -234,14 +249,18 @@ func (s *Service) InspectSSHMigrationCandidate(sourceHostID string) (sshbroker.M
 	return s.engine.SSH.InspectMigrationCandidate(ctx, sourceHostID)
 }
 
-func (s *Service) RunSSHHostMigration(spec sshbroker.MigrationSpec, confirmed bool) (actionrun.Run, error) {
-	return s.engine.StartSSHMigration(context.Background(), spec, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RunSSHHostMigration(spec sshbroker.MigrationSpec, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "执行远程主机平滑迁移")
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.StartSSHMigration(ctx, spec, safety.ConfirmToken{Confirmed: confirmed})
 }
 
 func (s *Service) GenerateProjectReleaseTemplate(projectID, templateKind string, hostIDs []string) string {
 	return actionrun.GenerateReleaseTemplate(templateKind, hostIDs, projectID)
 }
 
-func (s *Service) RollbackProjectRemoteRelease(projectID, hostID, prevPath, rollbackCmd string, confirmed bool) (actionrun.Run, error) {
-	return s.engine.RollbackProjectRemoteRelease(context.Background(), projectID, hostID, prevPath, rollbackCmd, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) RollbackProjectRemoteRelease(projectID, hostID, prevPath, rollbackCmd string, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "回滚项目远程发布")
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.RollbackProjectRemoteRelease(ctx, projectID, hostID, prevPath, rollbackCmd, safety.ConfirmToken{Confirmed: confirmed})
 }

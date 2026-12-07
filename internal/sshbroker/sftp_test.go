@@ -478,8 +478,11 @@ func TestSFTPListReadWriteUploadDownloadAndRollback(t *testing.T) {
 		t.Fatalf("unexpected ReadRemoteFile: %+v err=%v", rf, err)
 	}
 
-	// 3. WriteRemoteFile with backup (.berth-bak) — dev host requires no confirm token!
-	wr, err := mgr.WriteRemoteFile(ctx, hv.ID, "/etc/nginx/nginx.conf", []byte("worker_processes 4;\n"), true, safety.ConfirmToken{})
+	// 3. WriteRemoteFile with backup (.berth-bak) — even dev host must reject unconfirmed writes unless session-approved
+	if _, unconfErr := mgr.WriteRemoteFile(ctx, hv.ID, "/etc/nginx/nginx.conf", []byte("worker_processes 4;\n"), true, safety.ConfirmToken{}); unconfErr == nil {
+		t.Fatalf("expected unconfirmed WriteRemoteFile on dev host to be rejected")
+	}
+	wr, err := mgr.WriteRemoteFile(ctx, hv.ID, "/etc/nginx/nginx.conf", []byte("worker_processes 4;\n"), true, tok)
 	if err != nil {
 		t.Fatalf("WriteRemoteFile failed: %v", err)
 	}
@@ -496,7 +499,10 @@ func TestSFTPListReadWriteUploadDownloadAndRollback(t *testing.T) {
 	if err := os.WriteFile(localSrc, []byte("v2.0.0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	upRes, err := mgr.UploadFile(ctx, hv.ID, localSrc, "/root", true, safety.ConfirmToken{})
+	if _, unconfErr := mgr.UploadFile(ctx, hv.ID, localSrc, "/root", true, safety.ConfirmToken{}); unconfErr == nil {
+		t.Fatalf("expected unconfirmed UploadFile on dev host to be rejected")
+	}
+	upRes, err := mgr.UploadFile(ctx, hv.ID, localSrc, "/root", true, tok)
 	if err != nil || upRes.RemotePath != "/root/release.txt" {
 		t.Fatalf("UploadFile failed: %+v err=%v", upRes, err)
 	}
@@ -523,16 +529,25 @@ func TestSFTPListReadWriteUploadDownloadAndRollback(t *testing.T) {
 		t.Fatalf("expected newly downloaded file removed after journal rollback, stat err=%v", err)
 	}
 
-	// 6. MkdirRemote, RenameRemote, ChmodRemote, RemoveRemote (requires ConfirmToken)
-	createdDir, err := mgr.MkdirRemote(ctx, hv.ID, "/root/releases", safety.ConfirmToken{})
+	// 6. MkdirRemote, RenameRemote, ChmodRemote, RemoveRemote (all require ConfirmToken or session approval)
+	if _, unconfErr := mgr.MkdirRemote(ctx, hv.ID, "/root/releases", safety.ConfirmToken{}); unconfErr == nil {
+		t.Fatalf("expected unconfirmed MkdirRemote on dev host to be rejected")
+	}
+	createdDir, err := mgr.MkdirRemote(ctx, hv.ID, "/root/releases", tok)
 	if err != nil || createdDir != "/root/releases" {
 		t.Fatalf("MkdirRemote failed: created=%q err=%v", createdDir, err)
 	}
-	renamedPath, err := mgr.RenameRemote(ctx, hv.ID, "/root/hello.txt", "greeting.txt", safety.ConfirmToken{})
+	if _, unconfErr := mgr.RenameRemote(ctx, hv.ID, "/root/hello.txt", "greeting.txt", safety.ConfirmToken{}); unconfErr == nil {
+		t.Fatalf("expected unconfirmed RenameRemote on dev host to be rejected")
+	}
+	renamedPath, err := mgr.RenameRemote(ctx, hv.ID, "/root/hello.txt", "greeting.txt", tok)
 	if err != nil || renamedPath != "/root/greeting.txt" {
 		t.Fatalf("RenameRemote failed: dst=%q err=%v", renamedPath, err)
 	}
-	if err := mgr.ChmodRemote(ctx, hv.ID, "/root/greeting.txt", "0755", safety.ConfirmToken{}); err != nil {
+	if unconfErr := mgr.ChmodRemote(ctx, hv.ID, "/root/greeting.txt", "0755", safety.ConfirmToken{}); unconfErr == nil {
+		t.Fatalf("expected unconfirmed ChmodRemote on dev host to be rejected")
+	}
+	if err := mgr.ChmodRemote(ctx, hv.ID, "/root/greeting.txt", "0755", tok); err != nil {
 		t.Fatalf("ChmodRemote failed: %v", err)
 	}
 	memSrv.mu.Lock()

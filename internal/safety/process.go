@@ -99,6 +99,64 @@ func VerifyProcessIdentity(ctx context.Context, expected ProcessIdentity) error 
 	return nil
 }
 
+// ProcessIdentityMatches requires both creation time and executable evidence.
+func ProcessIdentityMatches(ctx context.Context, expected ProcessIdentity) bool {
+	if expected.CreateTime <= 0 || !filepath.IsAbs(expected.Exe) {
+		return false
+	}
+	expectedExe := normalizeExePath(expected.Exe)
+	if expectedExe == "" {
+		return false
+	}
+	actual, err := CaptureProcessIdentity(ctx, expected.PID)
+	return err == nil && actual.CreateTime == expected.CreateTime && actual.Exe == expectedExe
+}
+
+// StopVerifiedProcessGracefully asks a process to exit and waits briefly.
+// This operation never escalates to a forced stop.
+func StopVerifiedProcessGracefully(ctx context.Context, id ProcessIdentity, tok ConfirmToken, signal func(ProcessIdentity) error) error {
+	if err := RequireConfirmed(tok, "停止文件锁持有进程"); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkProcessKillGuard(id.PID); err != nil {
+		return err
+	}
+	critical, err := IsCriticalProcess(id.PID)
+	if err != nil {
+		return err
+	}
+	if critical {
+		return NewBlockedError("blocked_critical", "操作系统将该进程标记为关键进程")
+	}
+	if !ProcessIdentityMatches(ctx, id) {
+		return NewBlockedError("identity_unverified", "进程创建时间或可执行文件无法核验")
+	}
+	if signal == nil {
+		signal = func(id ProcessIdentity) error { return sendGracefulStopSingle(id.PID) }
+	}
+	stopErr := signal(id)
+	wait, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if err := VerifyProcessIdentity(ctx, id); err != nil {
+			if errors.Is(err, ErrProcessExited) {
+				return nil
+			}
+			return err
+		}
+		select {
+		case <-wait.Done():
+			return errors.Join(wait.Err(), stopErr)
+		case <-ticker.C:
+		}
+	}
+}
+
 func StopVerifiedProcess(ctx context.Context, id ProcessIdentity, graceSeconds int, tok ConfirmToken) error {
 	if err := RequireConfirmed(tok, fmt.Sprintf("停止进程 %s(%d)", id.Name, id.PID)); err != nil {
 		return err

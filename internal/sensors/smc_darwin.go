@@ -17,11 +17,14 @@ typedef struct {
 	smc_version version;
 	smc_limits limits;
 	smc_info info;
-	unsigned short padding;
 	unsigned char result, status, command;
 	unsigned int data32;
 	unsigned char bytes[32];
 } smc_key_data;
+
+_Static_assert(sizeof(smc_key_data) == 80, "AppleSMC SMCKeyData_t must be 80 bytes");
+
+static size_t smc_struct_size(void) { return sizeof(smc_key_data); }
 
 static io_connect_t smc_connection = 0;
 
@@ -46,12 +49,12 @@ static int smc_read(unsigned int key, unsigned char *bytes, unsigned int *type) 
 	memset(&output, 0, sizeof(output));
 	input.key = key;
 	input.command = 9;
-	if (!smc_call(&input, &output) || output.info.dataSize == 0) return 0;
+	if (!smc_call(&input, &output) || output.result != 0 || output.info.dataSize == 0) return 0;
 	int size = (int)output.info.dataSize;
 	*type = output.info.dataType;
 	input.info.dataSize = output.info.dataSize;
 	input.command = 5;
-	if (!smc_call(&input, &output)) return 0;
+	if (!smc_call(&input, &output) || output.result != 0) return 0;
 	memcpy(bytes, output.bytes, 32);
 	return size > 32 ? 32 : size;
 }
@@ -63,7 +66,7 @@ static unsigned int smc_key_at(unsigned int index) {
 	memset(&output, 0, sizeof(output));
 	input.command = 8;
 	input.data32 = index;
-	if (!smc_call(&input, &output)) return 0;
+	if (!smc_call(&input, &output) || output.result != 0) return 0;
 	return output.key;
 }
 */
@@ -143,9 +146,9 @@ func (s *SMC) discover() {
 			continue
 		}
 		switch name[:2] {
-		case "Tg":
+		case "Tg", "TG":
 			s.gpuKeys = append(s.gpuKeys, key)
-		case "Te", "TC":
+		case "Te", "TC", "Tp", "Tf":
 			s.cpuKeys = append(s.cpuKeys, key)
 		}
 	}
@@ -185,16 +188,16 @@ func (s *SMC) sample() {
 	s.mu.Unlock()
 }
 
-// StartSMC samples on its own slow timer; Read never blocks.
+// StartSMC runs one synchronous initial sample then refreshes on its own slow timer; Read never blocks.
 func StartSMC(ctx context.Context, every time.Duration) *SMC {
 	if every < 5*time.Second {
 		every = 5 * time.Second
 	}
 	s := &SMC{}
+	s.sample()
 	go func() {
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
-		s.sample()
 		for {
 			select {
 			case <-ctx.Done():
@@ -205,6 +208,10 @@ func StartSMC(ctx context.Context, every time.Duration) *SMC {
 		}
 	}()
 	return s
+}
+
+func smcStructSize() int {
+	return int(C.smc_struct_size())
 }
 
 func (s *SMC) Read() monitor.Sensors {

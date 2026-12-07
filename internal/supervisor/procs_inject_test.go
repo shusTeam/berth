@@ -45,6 +45,9 @@ func TestScanPortlessWorkloadsUsesInjectedProcessLister(t *testing.T) {
 	if err := safety.WriteFileAtomic(filepath.Join(dataDir, "managed", "projects", "proj-demo.toml"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := cfg.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 
 	called := false
 	lister := func(ctx context.Context) ([]*process.Process, error) {

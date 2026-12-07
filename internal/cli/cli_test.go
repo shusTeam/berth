@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"berth/internal/safety"
 )
 
 // 回归：CLI 输出契约本来就是单份 JSON Envelope；--json 作为全局习惯性开关应在所有子命令一致接受。
@@ -20,6 +22,7 @@ func TestJSONFlagAcceptedConsistently(t *testing.T) {
 		{"gate check", "gate", []string{"check", "C:/proj", "--json"}, "gate.check"},
 		{"project list", "project", []string{"list", "--json"}, "projects.fleet"},
 		{"placement audit", "placement", []string{"audit", "--json"}, "placement.audit"},
+		{"monitor history", "monitor", []string{"history", "--window", "24h", "--json"}, "monitor.history"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,16 +77,6 @@ func TestSSHCLISubcommandRoutingAndWindowsDriveSafeCopy(t *testing.T) {
 		method string
 		check  func(t *testing.T, params map[string]any)
 	}{
-		{
-			name:   "inspect with probe",
-			args:   []string{"inspect", "prod-web", "--probe"},
-			method: "ssh.inspect",
-			check: func(t *testing.T, p map[string]any) {
-				if p["id"] != "prod-web" || p["probe"] != true {
-					t.Fatalf("unexpected inspect params: %#v", p)
-				}
-			},
-		},
 		{
 			name:   "exec request approval on prod",
 			args:   []string{"exec", "prod-web", "--request-approval", "--reason", "check nginx", "--", "nginx", "-t"},
@@ -192,5 +185,54 @@ func TestSSHCLISubcommandRoutingAndWindowsDriveSafeCopy(t *testing.T) {
 			}
 			tc.check(t, p)
 		})
+	}
+}
+
+func TestMonitorHistoryCLIBuildsWindowAndKeys(t *testing.T) {
+	method, raw, err := buildRPCRequest("monitor", []string{"history", "--window", "1h", "--series", "local, host:*"})
+	if err != nil || method != "monitor.history" {
+		t.Fatalf("method=%s err=%v", method, err)
+	}
+	params := raw.(map[string]any)
+	keys := params["keys"].([]string)
+	if params["window"] != "1h" || len(keys) != 2 || keys[0] != "local" || keys[1] != "host:*" {
+		t.Fatalf("params = %#v", params)
+	}
+	_, raw, _ = buildRPCRequest("monitor", []string{"history"})
+	params = raw.(map[string]any)
+	if params["window"] != "10m" || len(params["keys"].([]string)) != 0 {
+		t.Fatalf("defaults = %#v", params)
+	}
+}
+
+func TestWorktreeCarbonCLIMapsToRPCWithoutHostMutation(t *testing.T) {
+	tests := []struct {
+		command []string
+		method  string
+	}{
+		{[]string{"lease", "list", "demo"}, "worktree.leases"},
+		{[]string{"lease", "cleanup", "demo", "--path", "C:/repo/wt", "--pid", "4242", "--create-time", "1700000000", "--exe", "C:/agent.exe", "--confirmed"}, "worktree.lease.cleanup"},
+		{[]string{"worktree", "reap", "inspect", "demo", "--paths", "C:/repo/wt"}, "worktree.reap.inspect"},
+		{[]string{"worktree", "reap", "plan", "demo"}, "worktree.reap.plan"},
+		{[]string{"worktree", "reap", "execute", "demo", "--plan-id", "abcdef0123456789", "--plan-digest", "digest", "--confirmed"}, "worktree.reap.execute"},
+		{[]string{"worktree", "spotlight", "status", "demo"}, "worktree.spotlight.status"},
+		{[]string{"worktree", "spotlight", "start", "demo"}, "worktree.spotlight.start"},
+		{[]string{"worktree", "spotlight", "switch", "demo", "--port", "5173"}, "worktree.spotlight.switch"},
+		{[]string{"worktree", "spotlight", "stop", "demo"}, "worktree.spotlight.stop"},
+	}
+	for _, tc := range tests {
+		method, _, err := buildRPCRequest(tc.command[0], tc.command[1:])
+		if err != nil || method != tc.method {
+			t.Errorf("%v -> %s, %v, want %s", tc.command, method, err, tc.method)
+		}
+	}
+	method, raw, err := buildRPCRequest("lease", []string{"cleanup", "demo", "--path", "C:/repo/wt", "--pid", "4242", "--create-time", "1700000000", "--exe", "C:/agent.exe"})
+	if err != nil || method != "worktree.lease.cleanup" {
+		t.Fatalf("cleanup mapping: method=%s err=%v", method, err)
+	}
+	params := raw.(map[string]any)
+	proc, _ := params["process"].(safety.ProcessIdentity)
+	if params["target"] != "demo" || params["path"] != "C:/repo/wt" || proc.PID != 4242 || proc.CreateTime != 1700000000 || proc.Exe != "C:/agent.exe" || params["confirm"].(safety.ConfirmToken).Confirmed {
+		t.Fatalf("cleanup should map identity but remain unconfirmed: %#v", params)
 	}
 }

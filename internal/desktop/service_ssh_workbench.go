@@ -139,48 +139,64 @@ func (s *Service) OpenSSHMonitorWindow() error {
 	)
 }
 
-func (s *Service) MkdirSSHRemote(hostID, remotePath string, confirmed bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *Service) MkdirSSHRemote(hostID, remotePath string, confirmed bool) (created string, err error) {
+	ctx, span := s.startFlow(context.Background(), "创建远程 SFTP 目录")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.engine.SSH.MkdirRemote(ctx, hostID, remotePath, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) RenameSSHRemote(hostID, oldPath, newPath string, confirmed bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *Service) RenameSSHRemote(hostID, oldPath, newPath string, confirmed bool) (dst string, err error) {
+	ctx, span := s.startFlow(context.Background(), "重命名远程 SFTP 路径")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.engine.SSH.RenameRemote(ctx, hostID, oldPath, newPath, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) RemoveSSHRemote(hostID, remotePath string, confirmed bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *Service) RemoveSSHRemote(hostID, remotePath string, confirmed bool) (err error) {
+	ctx, span := s.startFlow(context.Background(), "删除远程 SFTP 路径")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.engine.SSH.RemoveRemote(ctx, hostID, remotePath, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) ChmodSSHRemote(hostID, remotePath, modeOctal string, confirmed bool) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (s *Service) ChmodSSHRemote(hostID, remotePath, modeOctal string, confirmed bool) (err error) {
+	ctx, span := s.startFlow(context.Background(), "修改远程 SFTP 权限")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	return s.engine.SSH.ChmodRemote(ctx, hostID, remotePath, modeOctal, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) UploadSSHFileDirect(hostID, localPath, remotePath string, backup, confirmed bool) (sshbroker.RemoteTransferResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func (s *Service) UploadSSHFileDirect(hostID, localPath, remotePath string, backup, confirmed bool) (res sshbroker.RemoteTransferResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "SFTP 直传文件")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	return s.engine.SSH.UploadFile(ctx, hostID, localPath, remotePath, backup, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) DownloadSSHFileDirect(hostID, remotePath, localPath string, confirmed bool) (sshbroker.RemoteTransferResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+func (s *Service) DownloadSSHFileDirect(hostID, remotePath, localPath string, confirmed bool) (res sshbroker.RemoteTransferResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "SFTP 下载文件")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	return s.engine.SSH.DownloadFile(ctx, hostID, remotePath, localPath, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) PushAndRunSSHScript(hostID, localPath, remoteDest, postCommand string, confirmed bool) (actionrun.Run, error) {
-	return s.engine.PushAndRunRemoteScript(context.Background(), hostID, localPath, remoteDest, postCommand, safety.ConfirmToken{Confirmed: confirmed})
+func (s *Service) PushAndRunSSHScript(hostID, localPath, remoteDest, postCommand string, confirmed bool) (run actionrun.Run, err error) {
+	ctx, span := s.startFlow(context.Background(), "推送并在远程主机执行脚本")
+	defer func() { telemetry.EndSpan(span, err) }()
+	return s.engine.PushAndRunRemoteScript(ctx, hostID, localPath, remoteDest, postCommand, safety.ConfirmToken{Confirmed: confirmed})
 }
 
-func (s *Service) ExecSSHStateful(hostID, command string, confirmed bool) (sshbroker.StatefulExecResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func (s *Service) ExecSSHStateful(hostID, command string, confirmed bool) (res sshbroker.StatefulExecResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "在有状态远程终端执行命令")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	return s.engine.SSH.ExecStateful(ctx, hostID, command, safety.ConfirmToken{Confirmed: confirmed})
 }
@@ -191,30 +207,36 @@ func (s *Service) SuggestSSHHighPort(hostID string) (int, error) {
 	return s.engine.SSH.SuggestUnusedHighPort(ctx, hostID)
 }
 
-func (s *Service) ApplySSHHardening(opts sshbroker.SSHHardeningOptions, confirmed bool) (sshbroker.SSHHardeningResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+func (s *Service) ApplySSHHardening(opts sshbroker.SSHHardeningOptions, confirmed bool) (res sshbroker.SSHHardeningResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "应用 SSH 安全加固")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	res, err := s.engine.SSH.ApplySSHHardening(ctx, opts, safety.ConfirmToken{Confirmed: confirmed})
+	res, err = s.engine.SSH.ApplySSHHardening(ctx, opts, safety.ConfirmToken{Confirmed: confirmed})
 	if err == nil {
 		s.engine.Sampler.Invalidate("ssh")
 	}
 	return res, err
 }
 
-func (s *Service) FinalizeSSHHardening(hostID string, newPort int, disablePassword bool, confirmed bool) (sshbroker.SSHHardeningResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+func (s *Service) FinalizeSSHHardening(hostID string, newPort int, disablePassword bool, confirmed bool) (res sshbroker.SSHHardeningResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "确认切换 SSH 加固端口")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
-	res, err := s.engine.SSH.FinalizeSSHHardening(ctx, hostID, newPort, disablePassword, safety.ConfirmToken{Confirmed: confirmed})
+	res, err = s.engine.SSH.FinalizeSSHHardening(ctx, hostID, newPort, disablePassword, safety.ConfirmToken{Confirmed: confirmed})
 	if err == nil {
 		s.engine.Sampler.Invalidate("ssh")
 	}
 	return res, err
 }
 
-func (s *Service) RevertSSHHardening(hostID string, confirmed bool) (sshbroker.SSHHardeningResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func (s *Service) RevertSSHHardening(hostID string, confirmed bool) (res sshbroker.SSHHardeningResult, err error) {
+	ctx, span := s.startFlow(context.Background(), "回退 SSH 安全加固配置")
+	defer func() { telemetry.EndSpan(span, err) }()
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	res, err := s.engine.SSH.RevertSSHHardening(ctx, hostID, safety.ConfirmToken{Confirmed: confirmed})
+	res, err = s.engine.SSH.RevertSSHHardening(ctx, hostID, safety.ConfirmToken{Confirmed: confirmed})
 	if err == nil {
 		s.engine.Sampler.Invalidate("ssh")
 	}
@@ -288,8 +310,10 @@ func discoverLocalRoots() []string {
 	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		addRoot(home)
-		addRoot(filepath.Join(home, "Downloads"))
-		addRoot(filepath.Join(home, "Desktop"))
+		if runtime.GOOS != "darwin" {
+			addRoot(filepath.Join(home, "Downloads"))
+			addRoot(filepath.Join(home, "Desktop"))
+		}
 	}
 	if runtime.GOOS == "windows" {
 		for c := 'C'; c <= 'Z'; c++ {

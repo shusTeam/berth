@@ -4,11 +4,9 @@ package desktop
 
 import (
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -16,7 +14,13 @@ const (
 	dwmwaUseImmersiveDarkModeLegacy = 19
 	dwmwaUseImmersiveDarkMode       = 20
 	dwmwaWindowCornerPreference     = 33
+	dwmwaSystemBackdropType         = 38
 	dwmwcpRound                     = 2
+	dwmsbtAuto                      = 0
+	dwmsbtNone                      = 1
+	dwmsbtMainWindow                = 2
+	dwmsbtTransientWindow           = 3
+	dwmsbtTabbedWindow              = 4
 )
 
 var (
@@ -41,69 +45,61 @@ func systemPrefersDark() bool {
 	return val == 0
 }
 
-func applyWindowDWM(win *application.WebviewWindow, dark bool) bool {
+func windowDWMHandle(win *application.WebviewWindow) uintptr {
 	if win == nil {
-		return false
+		return 0
 	}
-	handle := win.NativeWindow()
-	if handle == nil {
-		return false
+	hwnd := uintptr(win.NativeWindow())
+	if hwnd == 0 || procDwmSetWindowAttribute.Find() != nil {
+		return 0
 	}
-	hwnd := uintptr(handle)
-	if hwnd == 0 {
-		return false
-	}
-	if err := procDwmSetWindowAttribute.Find(); err != nil {
-		return false
-	}
-	var darkVal uint32
-	if dark {
-		darkVal = 1
-	}
-	hr, _, _ := procDwmSetWindowAttribute.Call(
-		hwnd,
-		uintptr(dwmwaUseImmersiveDarkMode),
-		uintptr(unsafe.Pointer(&darkVal)),
-		unsafe.Sizeof(darkVal),
-	)
-	if hr != 0 {
-		_, _, _ = procDwmSetWindowAttribute.Call(
-			hwnd,
-			uintptr(dwmwaUseImmersiveDarkModeLegacy),
-			uintptr(unsafe.Pointer(&darkVal)),
-			unsafe.Sizeof(darkVal),
-		)
-	}
-	corner := uint32(dwmwcpRound)
-	_, _, _ = procDwmSetWindowAttribute.Call(
-		hwnd,
-		uintptr(dwmwaWindowCornerPreference),
-		uintptr(unsafe.Pointer(&corner)),
-		unsafe.Sizeof(corner),
-	)
-	return true
+	return hwnd
 }
 
-func (s *Service) attachWindowDWM(win *application.WebviewWindow) {
-	if win == nil {
-		return
+func applyDWMFrame(hwnd uintptr, dark bool) {
+	var darkMode uint32
+	if dark {
+		darkMode = 1
 	}
-	applied := applyWindowDWM(win, s.InitialDarkTheme())
-	win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
-		applyWindowDWM(win, s.InitialDarkTheme())
-	})
-	if applied {
-		return
+	if !setDWMAttribute(hwnd, dwmwaUseImmersiveDarkMode, darkMode) {
+		setDWMAttribute(hwnd, dwmwaUseImmersiveDarkModeLegacy, darkMode)
 	}
-	go func() {
-		for range 6 {
-			time.Sleep(50 * time.Millisecond)
-			if s.IsQuitting() {
-				return
-			}
-			if applyWindowDWM(win, s.InitialDarkTheme()) {
-				return
-			}
+	setDWMAttribute(hwnd, dwmwaWindowCornerPreference, dwmwcpRound)
+}
+
+func setDWMAttribute(hwnd, attribute uintptr, value uint32) bool {
+	status, _, _ := procDwmSetWindowAttribute.Call(hwnd, attribute, uintptr(unsafe.Pointer(&value)), unsafe.Sizeof(value))
+	return status == 0
+}
+
+func planWindowsBackdrop(renderTier string) uint32 {
+	if renderTier == "low" {
+		return dwmsbtNone
+	}
+	return dwmsbtMainWindow
+}
+
+// ApplyWindowAppearance applies the effective theme and render tier to a live window.
+func ApplyWindowAppearance(win *application.WebviewWindow, dark bool, renderTier string) bool {
+	if windowDWMHandle(win) == 0 {
+		return false
+	}
+	return application.InvokeSyncWithResult(func() bool {
+		hwnd := windowDWMHandle(win)
+		if hwnd == 0 {
+			return false
 		}
-	}()
+		applyDWMFrame(hwnd, dark)
+		backdrop := planWindowsBackdrop(renderTier)
+		applied := setDWMAttribute(hwnd, dwmwaSystemBackdropType, backdrop)
+		if !applied && backdrop == dwmsbtMainWindow {
+			applied = setDWMAttribute(hwnd, dwmwaSystemBackdropType, dwmsbtTransientWindow)
+		}
+		background := windowBackgroundForTheme(dark)
+		if applied && backdrop != dwmsbtNone {
+			background = application.RGBA{}
+		}
+		win.SetBackgroundColour(background)
+		return true
+	})
 }

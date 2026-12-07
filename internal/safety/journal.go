@@ -32,6 +32,7 @@ type JournalEntry struct {
 	StartedAt   time.Time    `json:"started_at"`
 	FinishedAt  *time.Time   `json:"finished_at,omitempty"`
 	Status      string       `json:"status"`
+	Undoable    bool         `json:"undoable"`
 	Steps       []StepRecord `json:"steps"`
 }
 
@@ -40,6 +41,7 @@ type TxStep struct {
 	Target             string
 	Summary            string
 	Payload            any
+	UpdatePayload      func() any
 	RollbackOnApplyErr bool
 	Apply              func(ctx context.Context) error
 	Rollback           func(ctx context.Context) error
@@ -56,6 +58,60 @@ func RegisterReplayer(kind string, fn RollbackReplayer) {
 	replayerMu.Lock()
 	defer replayerMu.Unlock()
 	replayers[kind] = fn
+}
+
+func HasReplayer(kind string) bool {
+	replayerMu.RLock()
+	defer replayerMu.RUnlock()
+	_, ok := replayers[kind]
+	return ok
+}
+
+func RegisteredReplayerKinds() []string {
+	replayerMu.RLock()
+	defer replayerMu.RUnlock()
+	kinds := make([]string, 0, len(replayers))
+	for kind := range replayers {
+		kinds = append(kinds, kind)
+	}
+	sort.Strings(kinds)
+	return kinds
+}
+
+func stepNeedsRollback(st StepRecord) bool {
+	if st.Status == "committed" && st.RollbackStatus != "rolled_back" && st.RollbackStatus != "noop" {
+		return true
+	}
+	return st.Status == "failed" && st.RollbackStatus == "rollback_failed"
+}
+
+func CanRollbackEntry(je JournalEntry) bool {
+	if (je.Status != "committed" && je.Status != "rollback_failed") || len(je.Steps) == 0 {
+		return false
+	}
+	replayerMu.RLock()
+	defer replayerMu.RUnlock()
+	pending := 0
+	for _, st := range je.Steps {
+		if stepNeedsRollback(st) {
+			pending++
+			if _, ok := replayers[st.Kind]; !ok {
+				return false
+			}
+		}
+	}
+	return pending > 0
+}
+
+func CanRollbackJournal(dataDir, opID string) bool {
+	if strings.TrimSpace(opID) == "" {
+		return false
+	}
+	var je JournalEntry
+	if err := ReadJSON(journalPath(dataDir, opID), &je); err != nil {
+		return false
+	}
+	return CanRollbackEntry(je)
 }
 
 func journalDir(dataDir string) string {
@@ -140,6 +196,13 @@ func RunJournaledLocked(ctx context.Context, dataDir, operation, traceID string,
 			startRB := idx - 1
 			if st.RollbackOnApplyErr {
 				startRB = idx
+				if st.UpdatePayload != nil {
+					if updated := st.UpdatePayload(); updated != nil {
+						if b, mErr := json.Marshal(updated); mErr == nil {
+							entry.Steps[idx].Payload = b
+						}
+					}
+				}
 			}
 			rbErr := rollbackInMemory(ctx, entry, steps, startRB)
 			if rbErr != nil {
@@ -148,6 +211,28 @@ func RunJournaledLocked(ctx context.Context, dataDir, operation, traceID string,
 			}
 			finishJournal(path, entry, "rolled_back")
 			return entry, fmt.Errorf("步骤 [%s] 执行失败，已自动逆序回滚全部变更: %w", st.Summary, applyErr)
+		}
+
+		if st.UpdatePayload != nil {
+			updated := st.UpdatePayload()
+			if updated != nil {
+				b, mErr := json.Marshal(updated)
+				if mErr != nil {
+					entry.Steps[idx].Status = "failed"
+					entry.Steps[idx].Error = fmt.Sprintf("序列化更新后的 journal 载荷失败: %v", mErr)
+					entry.Steps[idx].UpdatedAt = time.Now().UTC()
+					rbErr := rollbackInMemory(ctx, entry, steps, idx)
+					if rbErr != nil {
+						finishJournal(path, entry, "rollback_failed")
+						return entry, fmt.Errorf("步骤 [%s] 更新 journal 载荷失败 (%v)；逆序回滚部分失败: %v", st.Summary, mErr, rbErr)
+					}
+					finishJournal(path, entry, "rolled_back")
+					return entry, fmt.Errorf("步骤 [%s] 更新 journal 载荷失败，已自动逆序回滚全部变更: %w", st.Summary, mErr)
+				}
+				entry.Steps[idx].Payload = b
+			} else {
+				entry.Steps[idx].Payload = nil
+			}
 		}
 
 		entry.Steps[idx].Status = "committed"
@@ -164,13 +249,20 @@ func RunJournaledLocked(ctx context.Context, dataDir, operation, traceID string,
 }
 
 func rollbackInMemory(ctx context.Context, entry *JournalEntry, steps []TxStep, fromIdx int) error {
+	rbBase := context.Background()
+	if ctx != nil {
+		rbBase = context.WithoutCancel(ctx)
+	}
+	rbCtx, cancel := context.WithTimeout(rbBase, 30*time.Second)
+	defer cancel()
+
 	var errs []string
 	for j := fromIdx; j >= 0; j-- {
 		if steps[j].Rollback == nil {
 			entry.Steps[j].RollbackStatus = "noop"
 			continue
 		}
-		if err := steps[j].Rollback(ctx); err != nil {
+		if err := steps[j].Rollback(rbCtx); err != nil {
 			entry.Steps[j].RollbackStatus = "rollback_failed"
 			entry.Steps[j].RollbackError = err.Error()
 			errs = append(errs, fmt.Sprintf("%s: %v", steps[j].Summary, err))
@@ -189,6 +281,7 @@ func finishJournal(path string, entry *JournalEntry, status string) {
 	fin := time.Now().UTC()
 	entry.FinishedAt = &fin
 	entry.Status = status
+	entry.Undoable = CanRollbackEntry(*entry)
 	_ = WriteJSONAtomic(path, entry)
 }
 
@@ -210,6 +303,7 @@ func ListJournals(dataDir string, limit int) ([]JournalEntry, error) {
 		if err := ReadJSON(filepath.Join(dir, de.Name()), &je); err != nil {
 			return nil, fmt.Errorf("journal 记录损坏 (%s): %w", de.Name(), err)
 		}
+		je.Undoable = CanRollbackEntry(je)
 		out = append(out, je)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -238,7 +332,7 @@ func RollbackJournal(ctx context.Context, dataDir, opID string, tok ConfirmToken
 			return nil, err
 		}
 		for i := range all {
-			if all[i].Status == "committed" {
+			if CanRollbackEntry(all[i]) {
 				target = &all[i]
 				break
 			}
@@ -251,36 +345,46 @@ func RollbackJournal(ctx context.Context, dataDir, opID string, tok ConfirmToken
 		if err := ReadJSON(journalPath(dataDir, opID), &je); err != nil {
 			return nil, NewInvalidError(fmt.Sprintf("未找到操作记录 %s", opID))
 		}
+		je.Undoable = CanRollbackEntry(je)
 		target = &je
 	}
 
 	if target.Status == "rolled_back" {
 		return nil, NewInvalidError(fmt.Sprintf("操作 %s 已经回滚过了", target.OperationID))
 	}
+	if target.Status != "committed" && target.Status != "rollback_failed" {
+		return nil, NewBlockedError("journal_not_undoable", fmt.Sprintf("操作 %s 当前状态为 %s，不支持回滚", target.OperationID, target.Status))
+	}
 
 	replayerMu.RLock()
 	defer replayerMu.RUnlock()
 
+	for i := range target.Steps {
+		step := &target.Steps[i]
+		if stepNeedsRollback(*step) {
+			if _, ok := replayers[step.Kind]; !ok {
+				return nil, NewBlockedError("journal_not_undoable", fmt.Sprintf("步骤 [%s] (%s) 未注册回滚处理器，已拒绝回滚", step.Summary, step.Kind))
+			}
+		}
+	}
+
 	var rbErrs []string
 	for j := len(target.Steps) - 1; j >= 0; j-- {
 		step := &target.Steps[j]
-		if step.Status != "committed" {
+		if !stepNeedsRollback(*step) {
 			continue
 		}
-		fn, ok := replayers[step.Kind]
-		if !ok {
-			step.RollbackStatus = "rollback_failed"
-			step.RollbackError = "未注册该步骤类型的回滚处理器: " + step.Kind
-			rbErrs = append(rbErrs, step.RollbackError)
-			continue
-		}
+		fn := replayers[step.Kind]
 		if err := fn(ctx, step.Payload); err != nil {
 			step.RollbackStatus = "rollback_failed"
 			step.RollbackError = err.Error()
+			step.UpdatedAt = time.Now().UTC()
 			rbErrs = append(rbErrs, fmt.Sprintf("%s: %v", step.Summary, err))
-		} else {
-			step.RollbackStatus = "rolled_back"
+			// 按依赖逆序回滚时某步阻断/失败（如槽位或前置依赖冲突），立即中止继续执行更早的步骤，保留可重试状态。
+			break
 		}
+		step.RollbackStatus = "rolled_back"
+		step.RollbackError = ""
 		step.UpdatedAt = time.Now().UTC()
 	}
 

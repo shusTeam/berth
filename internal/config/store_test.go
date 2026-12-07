@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"berth/internal/monitor"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
 )
@@ -349,5 +350,66 @@ func TestNewStoreDegradesOnBadUserTOMLAndConcurrentReload(t *testing.T) {
 	_, diags = store.Snapshot()
 	if len(diags) != 0 {
 		t.Fatalf("expected 0 diagnostics after removing bad file and reloading, got %+v", diags)
+	}
+}
+
+func TestSaveMonitorThresholdsValidationAndReload(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	tel, err := telemetry.NewManager(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Shutdown(ctx)
+
+	store, err := NewStore(dataDir, tel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	valid := monitor.DefaultThresholds()
+	valid.CPUWarnPct = 72
+	valid.CPUDangerPct = 90
+	valid.BatteryWarnPct = 25
+	valid.BatteryDangerPct = 12
+
+	if _, err := store.SaveMonitorThresholds(ctx, valid, safety.ConfirmToken{Confirmed: false}); err == nil {
+		t.Fatal("expected unconfirmed threshold save to fail")
+	}
+
+	badCPU := valid
+	badCPU.CPUWarnPct = 95
+	badCPU.CPUDangerPct = 85
+	if _, err := store.SaveMonitorThresholds(ctx, badCPU, safety.ConfirmToken{Confirmed: true}); err == nil {
+		t.Fatal("expected cpu warn > danger to be rejected")
+	}
+
+	badBat := valid
+	badBat.BatteryDangerPct = 30
+	badBat.BatteryWarnPct = 20
+	if _, err := store.SaveMonitorThresholds(ctx, badBat, safety.ConfirmToken{Confirmed: true}); err == nil {
+		t.Fatal("expected battery danger > warn to be rejected")
+	}
+
+	saved, err := store.SaveMonitorThresholds(ctx, valid, safety.ConfirmToken{Confirmed: true})
+	if err != nil {
+		t.Fatalf("SaveMonitorThresholds failed: %v", err)
+	}
+	if saved.CPUWarnPct != 72 || saved.BatteryDangerPct != 12 {
+		t.Fatalf("unexpected merged thresholds: %+v", saved)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dataDir, "managed", "monitor.toml"))
+	if err != nil || !strings.Contains(string(raw), "schema = 1") || !strings.Contains(string(raw), "[monitor]") {
+		t.Fatalf("unexpected monitor.toml contents: err=%v raw=%q", err, string(raw))
+	}
+
+	snap, diags := store.Snapshot()
+	if len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics after SaveMonitorThresholds: %+v", diags)
+	}
+	if snap.Monitor.CPUWarnPct != 72 || snap.Monitor.BatteryWarnPct != 25 {
+		t.Fatalf("reloaded snapshot monitor thresholds mismatch: %+v", snap.Monitor)
 	}
 }

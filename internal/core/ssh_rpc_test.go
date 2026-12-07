@@ -56,3 +56,44 @@ func TestDispatchRPCNewSSHMethodsAreRegistered(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchRPCGitHubWorktreeAndActivityClassification(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	t.Setenv("BERTH_DATA_DIR", dataDir)
+
+	eng, err := NewEngine(EngineOptions{DataDir: dataDir, HomeDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer eng.Close()
+
+	for _, m := range []string{
+		"github.readme",
+		"worktree.list",
+		"worktree.create",
+		"worktree.remove",
+		"worktree.detach",
+		"worktree.prune",
+	} {
+		_, dErr := eng.dispatchRPC(ctx, m, json.RawMessage(`{}`))
+		if dErr != nil && strings.Contains(dErr.Error(), "未知 IPC 方法") {
+			t.Fatalf("method %s was NOT registered in dispatchRPC!", m)
+		}
+	}
+
+	if got := activityCategory("config.import_rules", nil); got != "config" {
+		t.Fatalf("expected config category for config.import_rules, got %q", got)
+	}
+	if got := activityTitle("config.import_rules"); got != "导入环境规则" {
+		t.Fatalf("expected Chinese title for config.import_rules, got %q", got)
+	}
+	if got := activityCategory("worktree.list", nil); got != "" {
+		t.Fatalf("read-only worktree.list must not create an activity category, got %q", got)
+	}
+	for _, m := range []string{"worktree.create", "worktree.remove", "worktree.detach", "worktree.prune", "github.repo.mutate"} {
+		if got := activityCategory(m, nil); got != "git" {
+			t.Fatalf("expected git category for %s, got %q", m, got)
+		}
+	}
+}

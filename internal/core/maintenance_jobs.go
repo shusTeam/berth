@@ -119,7 +119,12 @@ func (e *Engine) StartRecycle(ctx context.Context, items []RecycleItem, tok safe
 				result["completed"] = i + 1
 				ctl.Step(i, "succeeded", (i+1)*100/len(targets))
 			}
-			return result, "", false, nil
+			primaryJournal := ""
+			if len(journals) > 0 {
+				primaryJournal = journals[len(journals)-1]
+			}
+			undoable := primaryJournal != "" && safety.CanRollbackJournal(e.DataDir, primaryJournal)
+			return result, primaryJournal, undoable, nil
 		})
 }
 
@@ -155,7 +160,7 @@ func (e *Engine) recycleItem(ctx context.Context, item RecycleItem, tok safety.C
 		id, _ := result["operation_id"].(string)
 		return id, err
 	case "backup":
-		return "", e.Placement.TrashRelocationBackup(ctx, item.Target, tok)
+		return e.Placement.TrashRelocationBackup(ctx, item.Target, tok)
 	default:
 		kind := strings.TrimPrefix(item.Kind, "docker-")
 		plan, err := e.Docker.PlanCleanup(ctx, "", kind, []string{item.Target}, 168, tok.DisposableOK)

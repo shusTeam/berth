@@ -165,8 +165,8 @@ func (m *Manager) ExecStateful(ctx context.Context, idOrName, command string, to
 		retErr = err
 		return StatefulExecResult{}, err
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, fmt.Sprintf("在生产主机 %s 执行有状态命令", h.Name)); err != nil {
+	if !m.HasActiveApprovalFor(h.ID) {
+		if err := safety.RequireConfirmed(tok, fmt.Sprintf("在远程主机 %s 执行有状态命令", h.Name)); err != nil {
 			retErr = err
 			return StatefulExecResult{}, err
 		}

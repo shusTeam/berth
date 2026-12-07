@@ -1,30 +1,62 @@
-import { Component, StrictMode, type ErrorInfo, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
-import { App } from "./App";
-import { t, useI18n } from "./i18n";
-import { BerthStoreProvider } from "./state/BerthStore";
-import { TrayPopoverApp } from "./TrayPopoverApp";
-import { AgentActivityWindow } from "./workspaces/AgentActivity";
-import { HostWindowApp } from "./workspaces/HostWindowApp";
-import { ProjectGitPanel } from "./workspaces/ProjectGitPanel";
-import { ProjectWindowApp } from "./workspaces/ProjectWindowApp";
-import { MachineWorkspace } from "./workspaces/RuntimeWorkspace";
-import { SSHBackupMigrationView } from "./workspaces/SSHBackupMigrationView";
-import { SSHDualSftpView } from "./workspaces/SSHDualSftpView";
-import { SSHMonitorView } from "./workspaces/SSHMonitorView";
-import { SSHVaultKeychainPanel, SSHVaultTunnelsPanel } from "./workspaces/SSHVaultExtrasPanel";
-import { SSHWorkbenchView } from "./workspaces/SSHWorkbenchView";
-import { SpaceWorkspace } from "./workspaces/StorageWorkspace";
-import { TaskManager } from "./workspaces/TaskManager";
-import { UpdaterWindowApp } from "./workspaces/UpdaterWindowApp";
-import { GitCommitViewer } from "./ui/GitCommitViewer";
-import { PluginSandboxHost } from "./ui/PluginSandboxHost";
-import { ProjectDatabasePanel } from "./ui/ProjectDatabasePanel";
-import { ServiceLogInspector } from "./ui/ServiceLogInspector";
-import { CompactWindowBar, FeedbackBanner } from "./ui/primitives";
-import { WindowThemeSync } from "./ui/WindowThemeSync";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/components.css";
+import "./styles/ws-overview-machine.css";
+import "./styles/ws-projects.css";
+import "./styles/ws-hosts.css";
+import "./styles/ws-space.css";
+import "./styles/ws-env-settings-plugins.css";
+import "./styles/ws-activity.css";
+import { Component, StrictMode, Suspense, lazy, type ErrorInfo, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { App } from "./App";
+import { BerthStoreProvider } from "./state/BerthStoreProvider";
+import { TrayPopoverApp } from "./TrayPopoverApp";
+import { AgentActivityWindow } from "./workspaces/activity/AgentActivityWindow";
+import { HostWindowApp } from "./workspaces/hosts/HostWindowApp";
+import { ProjectGitPanel } from "./workspaces/projects/git/ProjectGitPanel";
+import { ProjectWindowApp } from "./workspaces/projects/window/ProjectWindowApp";
+import { MachineWorkspace, TaskManager } from "./workspaces/machine";
+import { SSHBackupMigrationView } from "./workspaces/hosts/backup/SSHBackupMigrationView";
+import { SSHDualSftpView } from "./workspaces/hosts/sftp/SSHDualSftpView";
+import { SSHMonitorView } from "./workspaces/hosts/monitor/SSHMonitorView";
+import { SSHVaultKeychainPanel, SSHVaultTunnelsPanel } from "./workspaces/hosts/vault/SSHVaultExtrasPanel";
+import { SSHWorkbenchView } from "./workspaces/hosts/workbench/SSHWorkbenchView";
+import { SpaceWorkspace } from "./workspaces/space/SpaceWorkspace";
+import { UpdaterWindowApp } from "./workspaces/settings/UpdaterWindowApp";
+import { GitCommitViewer } from "./workspaces/projects/git/GitCommitViewer";
+import { PluginSandboxHost } from "./features/plugins/PluginSandboxHost";
+import { ProjectDatabasePanel } from "./workspaces/projects/database/ProjectDatabasePanel";
+import { ServiceLogInspector } from "./features/logs/ServiceLogInspector";
+import { CompactWindowBar, WindowThemeSync } from "./ui/shell";
+import { FeedbackBanner } from "./ui/overlays";
+import { useI18n } from "./i18n";
+
+// 关闭 WebView 默认右键菜单（ADR 0048）：输入框、终端与显式放行区除外。
+// React 在 #root 上先处理冒泡，组件自己的 onContextMenu（如行右键菜单）照常工作。
+document.addEventListener("contextmenu", (event) => {
+  const target = event.target;
+  if (
+    target instanceof Element &&
+    target.closest('input, textarea, [contenteditable="true"], .xterm, .allow-native-menu')
+  ) {
+    return;
+  }
+  event.preventDefault();
+});
+
+function ErrorFallbackBanner({ message, onReload }: { message: string; onReload: () => void }) {
+  const { t } = useI18n();
+  return (
+    <main className="workspace-main">
+      <FeedbackBanner
+        error={{ kind: "business", message: t("common.win.boundaryError", { message }) }}
+        dismissLabel={t("common.win.reloadView")}
+        onDismiss={onReload}
+      />
+    </main>
+  );
+}
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { message: string }> {
   state = { message: "" };
@@ -39,24 +71,30 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { message: str
 
   render() {
     if (this.state.message) {
-      return (
-        <main className="workspace-main">
-          <FeedbackBanner
-            error={{ kind: "business", message: t("common.win.boundaryError", { message: this.state.message }) }}
-            dismissLabel={t("common.win.reloadView")}
-            onDismiss={() => this.setState({ message: "" })}
-          />
-        </main>
-      );
+      return <ErrorFallbackBanner message={this.state.message} onReload={() => this.setState({ message: "" })} />;
     }
     return this.props.children;
   }
 }
 
-export function MainWindowRouter({ query }: { query: URLSearchParams }) {
-  const { t: translate } = useI18n();
-  const view = query.get("view");
+const GalleryLazy = import.meta.env.DEV
+  ? lazy(() => import("./gallery/Gallery").then((mod) => ({ default: mod.Gallery })))
+  : null;
 
+const query = new URLSearchParams(window.location.search);
+const view = query.get("view");
+const galleryRequested = import.meta.env.DEV && query.has("gallery") && GalleryLazy !== null;
+
+export function MainWindowRouter() {
+  const { t } = useI18n();
+
+  if (galleryRequested && GalleryLazy) {
+    return (
+      <Suspense fallback={<div className="gallery-loading">{t("common.v2.win.loadingGallery")}</div>}>
+        <GalleryLazy />
+      </Suspense>
+    );
+  }
   if (view === "updater") {
     return (
       <WindowThemeSync>
@@ -64,7 +102,6 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "tray") {
     return (
       <WindowThemeSync>
@@ -72,7 +109,6 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "activity") {
     return (
       <WindowThemeSync>
@@ -82,14 +118,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "task-manager") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window task-manager-window">
             <CompactWindowBar
-              title={translate("common.win.taskManager")}
+              title={t("common.win.taskManager")}
               dockBackTarget={{ workspace: "machine", tab: "resources" }}
             />
             <div className="task-manager-window-body"><TaskManager /></div>
@@ -98,14 +133,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "service-log") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.serviceLog", { name: query.get("name") ?? "" })}
+              title={t("common.win.serviceLog", { name: query.get("name") ?? "" })}
               dockBackTarget={{
                 workspace: "projects",
                 entity_type: "project",
@@ -133,7 +167,6 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "host") {
     return (
       <WindowThemeSync>
@@ -147,14 +180,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "ssh-terminal" || view === "ssh-workbench") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.sshWorkbench", { name: query.get("name") || query.get("host") || "" })}
+              title={t("common.win.sshWorkbench", { name: query.get("name") || query.get("host") || "" })}
               dockBackTarget={{
                 workspace: "hosts",
                 entity_type: query.get("host") ? "host" : "",
@@ -174,14 +206,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "ssh-sftp") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.sshSftp", { name: query.get("name") || query.get("host") || "" })}
+              title={t("common.win.sshSftp", { name: query.get("name") || query.get("host") || "" })}
               dockBackTarget={{
                 workspace: "hosts",
                 entity_type: query.get("host") ? "host" : "",
@@ -197,14 +228,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "ssh-monitor") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.sshMonitor")}
+              title={t("common.win.sshMonitor")}
               dockBackTarget={{ workspace: "hosts", tab: "monitor" }}
             />
             <div className="activity-window-body">
@@ -215,14 +245,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "ssh-backup") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.sshBackup")}
+              title={t("common.win.sshBackup")}
               dockBackTarget={{
                 workspace: "hosts",
                 entity_type: query.get("host") ? "host" : "",
@@ -240,14 +269,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "ssh-network") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.sshNetwork")}
+              title={t("common.win.sshNetwork")}
               dockBackTarget={{
                 workspace: "hosts",
                 entity_type: query.get("host") ? "host" : "",
@@ -266,14 +294,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "space") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.space")}
+              title={t("common.win.space")}
               dockBackTarget={{
                 workspace: "space",
                 tab: query.get("tab") === "recycle" ? "recycle" : "volumes",
@@ -292,14 +319,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "ports") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.ports")}
+              title={t("common.win.ports")}
               dockBackTarget={{ workspace: "machine", tab: "ports" }}
             />
             <div className="activity-window-body">
@@ -312,14 +338,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "docker") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.docker")}
+              title={t("common.win.docker")}
               dockBackTarget={{ workspace: "machine", tab: "docker" }}
             />
             <div className="activity-window-body">
@@ -332,14 +357,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "git-diff") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.gitDiff", { name: query.get("title") || (query.get("hash") ?? "").slice(0, 7) })}
+              title={t("common.win.gitDiff", { name: query.get("title") || (query.get("hash") ?? "").slice(0, 7) })}
               dockBackTarget={{ workspace: "projects", tab: "git" }}
             />
             <div className="activity-window-body">
@@ -350,7 +374,6 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "project") {
     return (
       <WindowThemeSync>
@@ -364,14 +387,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "git-workbench") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.gitWorkbench", { name: query.get("title") || query.get("id") || "" })}
+              title={t("common.win.gitWorkbench", { name: query.get("title") || query.get("id") || "" })}
               dockBackTarget={{
                 workspace: "projects",
                 entity_type: query.get("id") ? "project" : "",
@@ -395,14 +417,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "project-db") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={translate("common.win.projectDb", { name: query.get("title") || query.get("id") || "" })}
+              title={t("common.win.projectDb", { name: query.get("title") || query.get("id") || "" })}
               dockBackTarget={{
                 workspace: "projects",
                 entity_type: query.get("id") ? "project" : "",
@@ -423,14 +444,13 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   if (view === "plugin-page") {
     return (
       <WindowThemeSync>
         <BerthStoreProvider>
           <main className="activity-window">
             <CompactWindowBar
-              title={query.get("title") || translate("common.win.plugin", { id: query.get("id") ?? "" })}
+              title={query.get("title") || t("common.win.plugin", { id: query.get("id") ?? "" })}
               dockBackTarget={{
                 workspace: "plugins",
                 entity_type: query.get("id") ? "tool" : "",
@@ -447,7 +467,6 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
       </WindowThemeSync>
     );
   }
-
   return (
     <WindowThemeSync isPrimary>
       <BerthStoreProvider>
@@ -457,13 +476,12 @@ export function MainWindowRouter({ query }: { query: URLSearchParams }) {
   );
 }
 
-const query = new URLSearchParams(window.location.search);
 const rootEl = document.getElementById("root");
 if (rootEl) {
   createRoot(rootEl).render(
     <StrictMode>
       <AppErrorBoundary>
-        <MainWindowRouter query={query} />
+        <MainWindowRouter />
       </AppErrorBoundary>
     </StrictMode>,
   );

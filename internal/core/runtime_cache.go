@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,11 +18,11 @@ import (
 	"berth/internal/projects"
 	"berth/internal/safety"
 	"berth/internal/supervisor"
+	"berth/internal/telemetry"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/mem"
-	gopsnet "github.com/shirou/gopsutil/v4/net"
 )
 
 type HealthSource string
@@ -57,6 +58,7 @@ type StatusLayoutConfig struct {
 	Enabled             bool       `json:"enabled"`
 	ShowWhileWindowOpen bool       `json:"show_while_window_open"`
 	ShowLogo            bool       `json:"show_logo"`
+	BarOrder            []string   `json:"bar_order,omitempty"`
 	Rows                [][]string `json:"rows"`
 	EnabledMetrics      []string   `json:"enabled_metrics"`
 	FloatRows           [][]string `json:"float_rows"`
@@ -86,11 +88,25 @@ type TrayPopoverSnapshot struct {
 }
 
 type SamplingDemand struct {
-	StatusBarVisible bool   `json:"status_bar_visible"`
-	WindowVisible    bool   `json:"window_visible"`
-	PopoverVisible   bool   `json:"popover_visible"`
-	ActiveWorkspace  string `json:"active_workspace"`
-	ProcessPaused    bool   `json:"process_paused"`
+	StatusBarVisible bool     `json:"status_bar_visible"`
+	WindowVisible    bool     `json:"window_visible"`
+	PopoverVisible   bool     `json:"popover_visible"`
+	ActiveWorkspace  string   `json:"active_workspace"`
+	ActiveWorkspaces []string `json:"active_workspaces,omitempty"`
+	ProcessPaused    bool     `json:"process_paused"`
+}
+
+// HasWorkspace reports whether ws is active in any visible window.
+func (d SamplingDemand) HasWorkspace(ws string) bool {
+	if d.ActiveWorkspace == ws {
+		return true
+	}
+	for _, item := range d.ActiveWorkspaces {
+		if item == ws {
+			return true
+		}
+	}
+	return false
 }
 
 type inflightCall struct {
@@ -121,9 +137,12 @@ type SamplingCoordinator struct {
 	fleetServiceKeyKnown bool
 	storageSnap          *StorageWorkspaceView
 	storageAt            time.Time
+	auditFallback        *placement.PlacementAudit
+	auditFallbackLoaded  bool
 	fleetProj            []projects.ProjectSummary
 	fleetAgents          []config.AgentCommandSpec
 	fleetAt              time.Time
+	fleetGen             uint64
 	syncSnap             *SyncWorkspaceView
 	syncAt               time.Time
 	memSnap              *placement.MemorySample
@@ -132,18 +151,22 @@ type SamplingCoordinator struct {
 	dockerSnap *docker.Inventory
 	dockerAt   time.Time
 
-	trends       []VitalTrendPoint
-	lastNetBytes uint64
-	lastNetSent  uint64
-	lastDiskRead uint64
-	lastDiskWrit uint64
-	mon          monitorState
-	lastVitalTs  time.Time
+	// vital is the latest raw sample; its history lives in Engine.History.
+	vital           VitalTrendPoint
+	lastNetBytes    uint64
+	lastNetSent     uint64
+	lastDiskRead    uint64
+	lastDiskWrit    uint64
+	batteryPct      *float64
+	batteryCharging bool
+	mon             monitorState
+	lastVitalTs     time.Time
 	lastTrayText string
 	trayCb       func(primary, secondary, combined string, visible bool)
 
 	stopCh               chan struct{}
 	workspaceInvalidated func([]string)
+	fleetComputeFn       func(context.Context) ([]projects.ProjectSummary, []config.AgentCommandSpec, error)
 	persistMu            sync.Mutex
 	persistTimer         *time.Timer
 
@@ -170,6 +193,7 @@ type persistedViewCache struct {
 
 func DefaultStatusLayout() StatusLayoutConfig {
 	all := append([]string(nil), monitor.Metrics...)
+	defaultEnabled := monitor.DefaultEnabledForPlatform(runtime.GOOS)
 	defaultRows := [][]string{
 		append([]string(nil), monitor.DefaultRows[0]...),
 		append([]string(nil), monitor.DefaultRows[1]...),
@@ -179,14 +203,15 @@ func DefaultStatusLayout() StatusLayoutConfig {
 		append([]string(nil), monitor.DefaultRows[1]...),
 	}
 	return StatusLayoutConfig{
-		Version:             2,
+		Version:             3,
 		Enabled:             true,
 		ShowWhileWindowOpen: true,
 		ShowLogo:            false,
+		BarOrder:            monitor.NormalizeBarOrder(nil),
 		Rows:                defaultRows,
-		EnabledMetrics:      append([]string(nil), monitor.DefaultEnabled...),
+		EnabledMetrics:      append([]string(nil), defaultEnabled...),
 		FloatRows:           floatRows,
-		FloatEnabledMetrics: append([]string(nil), monitor.DefaultEnabled...),
+		FloatEnabledMetrics: append([]string(nil), defaultEnabled...),
 		FloatMetrics:        append([]string(nil), all...),
 		FloatHoverMetrics:   []string{},
 		CompressionMode:     "auto",
@@ -271,15 +296,20 @@ func (sc *SamplingCoordinator) StatusLayout() StatusLayoutConfig {
 
 func (sc *SamplingCoordinator) SaveStatusLayout(next StatusLayoutConfig) (StatusLayoutConfig, error) {
 	defaults := DefaultStatusLayout()
-	next.Version = 2
+	next.Version = 3
 	if next.Accent == "" {
 		next.Accent = "blue"
 	}
+	next.BarOrder = monitor.NormalizeBarOrder(next.BarOrder)
 	if len(next.Rows) != 2 {
 		next.Rows = defaults.Rows
+	} else {
+		next.Rows = monitor.Layout{Rows: next.Rows}.Normalized().Rows
 	}
 	if len(next.FloatRows) != 2 {
 		next.FloatRows = defaults.FloatRows
+	} else {
+		next.FloatRows = monitor.Layout{Rows: next.FloatRows}.Normalized().Rows
 	}
 	if next.EnabledMetrics == nil {
 		next.EnabledMetrics = defaults.EnabledMetrics
@@ -313,13 +343,18 @@ func (sc *SamplingCoordinator) SaveStatusLayout(next StatusLayoutConfig) (Status
 func (sc *SamplingCoordinator) loadStatusLayout() {
 	p := filepath.Join(sc.eng.DataDir, "state", "status-layout.json")
 	var loaded StatusLayoutConfig
-	if err := safety.ReadJSON(p, &loaded); err == nil && loaded.Version == 2 {
+	if err := safety.ReadJSON(p, &loaded); err == nil && loaded.Version == 3 {
 		defaults := DefaultStatusLayout()
+		loaded.BarOrder = monitor.NormalizeBarOrder(loaded.BarOrder)
 		if len(loaded.Rows) != 2 {
 			loaded.Rows = defaults.Rows
+		} else {
+			loaded.Rows = monitor.Layout{Rows: loaded.Rows}.Normalized().Rows
 		}
 		if len(loaded.FloatRows) != 2 {
 			loaded.FloatRows = defaults.FloatRows
+		} else {
+			loaded.FloatRows = monitor.Layout{Rows: loaded.FloatRows}.Normalized().Rows
 		}
 		if loaded.EnabledMetrics == nil {
 			loaded.EnabledMetrics = defaults.EnabledMetrics
@@ -344,12 +379,19 @@ func (sc *SamplingCoordinator) loadStatusLayout() {
 }
 
 func (sc *SamplingCoordinator) viewCachePath() string {
+	if sc == nil || sc.eng == nil || sc.eng.DataDir == "" {
+		return ""
+	}
 	return filepath.Join(sc.eng.DataDir, "state", "view-cache.json")
 }
 
 func (sc *SamplingCoordinator) loadPersistedViewCache() {
+	cachePath := sc.viewCachePath()
+	if cachePath == "" {
+		return
+	}
 	var cached persistedViewCache
-	if err := safety.ReadJSON(sc.viewCachePath(), &cached); err != nil || cached.Version != 1 {
+	if err := safety.ReadJSON(cachePath, &cached); err != nil || cached.Version != 1 {
 		return
 	}
 	staleStamp := time.Now().Add(-10 * time.Minute)
@@ -375,6 +417,9 @@ func (sc *SamplingCoordinator) loadPersistedViewCache() {
 }
 
 func (sc *SamplingCoordinator) schedulePersistViewCache() {
+	if sc == nil || sc.eng == nil || sc.eng.DataDir == "" {
+		return
+	}
 	select {
 	case <-sc.stopCh:
 		return
@@ -391,6 +436,10 @@ func (sc *SamplingCoordinator) schedulePersistViewCache() {
 			return
 		default:
 		}
+		cachePath := sc.viewCachePath()
+		if cachePath == "" {
+			return
+		}
 		sc.mu.RLock()
 		snap := persistedViewCache{
 			Version: 1,
@@ -402,7 +451,7 @@ func (sc *SamplingCoordinator) schedulePersistViewCache() {
 			Memory:  sc.memSnap,
 		}
 		sc.mu.RUnlock()
-		_ = safety.WriteJSONAtomic(sc.viewCachePath(), &snap)
+		_ = safety.WriteJSONAtomic(cachePath, &snap)
 	})
 }
 
@@ -481,11 +530,15 @@ func (sc *SamplingCoordinator) Invalidate(scopes ...string) {
 		case "storage":
 			sc.storageAt = time.Time{}
 			sc.dockerAt = time.Time{}
+			sc.auditFallbackLoaded = false
 		case "docker":
 			sc.dockerAt = time.Time{}
 		case "fleet":
 			sc.fleetAt = time.Time{}
-			sc.eng.Projects.ClearArtifactCache()
+			sc.fleetGen++
+			if sc.eng != nil && sc.eng.Projects != nil {
+				sc.eng.Projects.ClearArtifactCache()
+			}
 		case "sync":
 			sc.syncAt = time.Time{}
 		case "memory":
@@ -496,11 +549,15 @@ func (sc *SamplingCoordinator) Invalidate(scopes ...string) {
 			sc.rtAt = time.Time{}
 			sc.rtGen++
 			sc.storageAt = time.Time{}
+			sc.auditFallbackLoaded = false
 			sc.fleetAt = time.Time{}
+			sc.fleetGen++
 			sc.syncAt = time.Time{}
 			sc.memAt = time.Time{}
 			sc.dockerAt = time.Time{}
-			sc.eng.Projects.ClearArtifactCache()
+			if sc.eng != nil && sc.eng.Projects != nil {
+				sc.eng.Projects.ClearArtifactCache()
+			}
 			refreshSSH = true
 		}
 	}
@@ -528,6 +585,7 @@ func (sc *SamplingCoordinator) MarkStale(scopes ...string) {
 			sc.storageAt = time.Time{}
 		case "fleet":
 			sc.fleetAt = time.Time{}
+			sc.fleetGen++
 		case "sync":
 			sc.syncAt = time.Time{}
 		case "memory":
@@ -614,7 +672,7 @@ func (sc *SamplingCoordinator) GetRuntime(ctx context.Context, fresh bool) (supe
 		// Stale-while-revalidate：立即返回旧快照，后台合并刷新；
 		// 后台刷新完成后推送失效，让前端收敛到新数据（与 storage/docker 一致）。
 		go func() {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			bgCtx, cancel := context.WithTimeout(telemetry.WithSilentPoll(context.Background()), 10*time.Second)
 			defer cancel()
 			if _, err := sc.refreshRuntime(bgCtx); err == nil {
 				sc.notifyInvalidated("runtime")
@@ -801,30 +859,57 @@ func (sc *SamplingCoordinator) GetFleet(ctx context.Context, fresh bool) ([]proj
 }
 
 func (sc *SamplingCoordinator) refreshFleet(ctx context.Context, clearArt bool) ([]projects.ProjectSummary, []config.AgentCommandSpec, error) {
-	if clearArt {
+	if clearArt && sc.eng != nil && sc.eng.Projects != nil {
 		sc.eng.Projects.ClearArtifactCache()
 	}
 	type fleetPair struct {
 		p []projects.ProjectSummary
 		a []config.AgentCommandSpec
 	}
-	v, err := sc.doCoalesced("fleet", func() (any, error) {
-		p, a, e := sc.eng.computeFleetWorkspace(ctx)
-		return fleetPair{p: p, a: a}, e
-	})
-	if err != nil {
-		sc.RecordError(HealthFleet, err)
-		return nil, nil, err
+	compute := sc.fleetComputeFn
+	if compute == nil {
+		compute = sc.eng.computeFleetWorkspace
 	}
-	sc.RecoverSource(HealthFleet)
-	fp := v.(fleetPair)
-	sc.mu.Lock()
-	sc.fleetProj = fp.p
-	sc.fleetAgents = fp.a
-	sc.fleetAt = time.Now()
-	sc.mu.Unlock()
-	sc.schedulePersistViewCache()
-	return fp.p, fp.a, nil
+	const maxAttempts = 4
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		sc.mu.RLock()
+		gen := sc.fleetGen
+		sc.mu.RUnlock()
+
+		v, err := sc.doCoalesced(fmt.Sprintf("fleet/%d", gen), func() (any, error) {
+			p, a, e := compute(ctx)
+			return fleetPair{p: p, a: a}, e
+		})
+		if err != nil {
+			sc.RecordError(HealthFleet, err)
+			return nil, nil, err
+		}
+		sc.RecoverSource(HealthFleet)
+		fp := v.(fleetPair)
+
+		sc.mu.Lock()
+		if sc.fleetGen == gen {
+			sc.fleetProj = fp.p
+			sc.fleetAgents = fp.a
+			sc.fleetAt = time.Now()
+			sc.mu.Unlock()
+			sc.schedulePersistViewCache()
+			return fp.p, fp.a, nil
+		}
+		if !sc.fleetAt.IsZero() && sc.fleetProj != nil {
+			latestP := append([]projects.ProjectSummary(nil), sc.fleetProj...)
+			latestA := append([]config.AgentCommandSpec(nil), sc.fleetAgents...)
+			sc.mu.Unlock()
+			return latestP, latestA, nil
+		}
+		sc.mu.Unlock()
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+	}
+	staleErr := fmt.Errorf("项目列表在连续扫描期间发生并发变更，请重试")
+	sc.RecordError(HealthFleet, staleErr)
+	return nil, nil, staleErr
 }
 
 func (sc *SamplingCoordinator) GetSync(ctx context.Context, fresh bool) (SyncWorkspaceView, error) {
@@ -909,6 +994,8 @@ func (sc *SamplingCoordinator) FastCounts() (runningCnt, unregCnt, conflictCnt i
 	rt := sc.rtSnap
 	st := sc.storageSnap
 	sy := sc.syncSnap
+	cachedAud := sc.auditFallback
+	audLoaded := sc.auditFallbackLoaded
 	sc.mu.RUnlock()
 
 	hotFreeGB = -1
@@ -926,16 +1013,42 @@ func (sc *SamplingCoordinator) FastCounts() (runningCnt, unregCnt, conflictCnt i
 		minFreeGB = st.Placement.MinFreeGB
 		placeState = st.Placement.Status
 	} else {
-		// 冷启动时读磁盘检查缓存拿热盘位置与状态（本地 JSON，不跑 PowerShell）
-		var cachedAud placement.PlacementAudit
-		if err := safety.ReadJSON(filepath.Join(sc.eng.DataDir, "state", "placement-audit.json"), &cachedAud); err == nil {
+		if !audLoaded {
+			// 冷启动时读一次磁盘检查缓存拿热盘位置与状态并记住，避免每次采样重复读 JSON
+			var loaded placement.PlacementAudit
+			err := safety.ReadJSON(filepath.Join(sc.eng.DataDir, "state", "placement-audit.json"), &loaded)
+			sc.mu.Lock()
+			if !sc.auditFallbackLoaded {
+				if err == nil {
+					cp := loaded
+					sc.auditFallback = &cp
+				} else {
+					sc.auditFallback = nil
+				}
+				sc.auditFallbackLoaded = true
+			}
+			cachedAud = sc.auditFallback
+			sc.mu.Unlock()
+		}
+		if cachedAud != nil {
 			hotRoot = cachedAud.HotRoot
 			hotFreeGB = cachedAud.HotFreeGB
 			minFreeGB = cachedAud.MinFreeGB
 			placeState = cachedAud.Status
 		}
 	}
-	// 剩余空间不信快照或缓存里的旧数，每次现读（一次系统调用）
+	// 剩余空间不信快照或缓存里的旧数，每次现读（一次系统调用）；冷启动尚无 hot_root 时兜底系统根盘
+	if strings.TrimSpace(hotRoot) == "" {
+		if runtime.GOOS == "windows" {
+			if sd := strings.TrimSpace(os.Getenv("SystemDrive")); sd != "" {
+				hotRoot = sd + `\`
+			} else {
+				hotRoot = `C:\`
+			}
+		} else {
+			hotRoot = "/"
+		}
+	}
 	if live, ok := placement.LiveFreeGB(hotRoot); ok {
 		hotFreeGB = float64(int(live*10+0.5)) / 10
 	}
@@ -960,14 +1073,10 @@ func (sc *SamplingCoordinator) TraySnapshot(ctx context.Context) TrayPopoverSnap
 		unreg = unreg[:4]
 	}
 
+	trends := sc.recentTrends()
 	sc.mu.RLock()
-	trends := append([]VitalTrendPoint(nil), sc.trends...)
-	var cpuPct, memPct, wslMB float64
-	if len(trends) > 0 {
-		last := trends[len(trends)-1]
-		cpuPct = last.CPUPercent
-		memPct = last.MemPercent
-	}
+	cpuPct, memPct := sc.vital.CPUPercent, sc.vital.MemPercent
+	var wslMB float64
 	if sc.memSnap != nil {
 		wslMB = sc.memSnap.VmmemWSLMB
 	}
@@ -1007,7 +1116,7 @@ func (sc *SamplingCoordinator) vitalsLoop() {
 			}
 			sc.mu.RLock()
 			interactive := sc.demand.WindowVisible || sc.demand.PopoverVisible
-			active := interactive || sc.demand.StatusBarVisible || (runtime.GOOS == "darwin" && sc.layout.Enabled)
+			active := interactive || sc.demand.StatusBarVisible
 			popOpen := sc.demand.PopoverVisible
 			sc.mu.RUnlock()
 			if !active {
@@ -1025,10 +1134,11 @@ func (sc *SamplingCoordinator) vitalsLoop() {
 			if tick%skip != 0 {
 				continue
 			}
-			sc.sampleVitalOnce()
+			needDiskIO := interactive || sc.hasEnabledMetric("disk")
+			sc.sampleVitalOnceWith(needDiskIO)
 			sc.maybeSampleRemoteHosts(tick)
 			if popOpen {
-				bgCtx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				bgCtx, cancel := context.WithTimeout(telemetry.WithSilentPoll(context.Background()), 4*time.Second)
 				_, _ = sc.GetRuntime(bgCtx, false)
 				cancel()
 			}
@@ -1044,7 +1154,7 @@ func (sc *SamplingCoordinator) maybeSampleRemoteHosts(tick int) {
 	dem := sc.demand
 	sc.mu.RUnlock()
 
-	viewingHosts := dem.WindowVisible && dem.ActiveWorkspace == "hosts"
+	viewingHosts := dem.WindowVisible && dem.HasWorkspace("hosts")
 	maxAge := 60 * time.Second
 	if viewingHosts {
 		maxAge = 5 * time.Second
@@ -1083,7 +1193,27 @@ func (sc *SamplingCoordinator) maybeSampleRemoteHosts(tick int) {
 	}()
 }
 
+func (sc *SamplingCoordinator) hasEnabledMetric(metric string) bool {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	for _, m := range sc.layout.EnabledMetrics {
+		if m == metric {
+			return true
+		}
+	}
+	for _, m := range sc.layout.FloatEnabledMetrics {
+		if m == metric {
+			return true
+		}
+	}
+	return false
+}
+
 func (sc *SamplingCoordinator) sampleVitalOnce() {
+	sc.sampleVitalOnceWith(true)
+}
+
+func (sc *SamplingCoordinator) sampleVitalOnceWith(sampleDisk bool) {
 	now := time.Now()
 	var cpuVal, memVal float64
 
@@ -1094,50 +1224,68 @@ func (sc *SamplingCoordinator) sampleVitalOnce() {
 		memVal = vm.UsedPercent
 	}
 	var curNet, curSent uint64
-	if nio, err := gopsnet.IOCounters(false); err == nil && len(nio) > 0 {
-		curNet, curSent = nio[0].BytesRecv, nio[0].BytesSent
+	if rx, tx, ok := readNetIOBytes(); ok {
+		curNet, curSent = rx, tx
 	}
 	var curDisk, curWrite uint64
-	if dio, err := disk.IOCounters(); err == nil {
-		for _, v := range dio {
-			curDisk += v.ReadBytes
-			curWrite += v.WriteBytes
+	var diskSampled bool
+	if sampleDisk {
+		if dio, err := disk.IOCounters(); err == nil {
+			for _, v := range dio {
+				curDisk += v.ReadBytes
+				curWrite += v.WriteBytes
+			}
+			diskSampled = true
 		}
 	}
+	batPct, batCharging := readBattery()
 
 	sc.mu.Lock()
 	pt := VitalTrendPoint{Timestamp: now.Unix(), CPUPercent: cpuVal, MemPercent: memVal}
+	// Rates need a previous counter; until then (and for unsampled disk IO)
+	// the history stores null instead of a fake 0.
+	values := []float64{cpuVal, memVal, math.NaN(), math.NaN(), math.NaN(), math.NaN()}
 	if !sc.lastVitalTs.IsZero() {
 		dt := now.Sub(sc.lastVitalTs).Seconds()
 		pt.NetRecvBps = monitor.Rate(sc.lastNetBytes, curNet, dt)
 		pt.NetSentBps = monitor.Rate(sc.lastNetSent, curSent, dt)
-		pt.DiskReadBps = monitor.Rate(sc.lastDiskRead, curDisk, dt)
-		pt.DiskWriteBps = monitor.Rate(sc.lastDiskWrit, curWrite, dt)
+		values[monitor.LocalNetRxBps], values[monitor.LocalNetTxBps] = pt.NetRecvBps, pt.NetSentBps
+		if diskSampled {
+			pt.DiskReadBps = monitor.Rate(sc.lastDiskRead, curDisk, dt)
+			pt.DiskWriteBps = monitor.Rate(sc.lastDiskWrit, curWrite, dt)
+			values[monitor.LocalDiskReadBps], values[monitor.LocalDiskWriteBps] = pt.DiskReadBps, pt.DiskWriteBps
+		}
 	}
 	sc.lastNetBytes, sc.lastNetSent = curNet, curSent
-	sc.lastDiskRead, sc.lastDiskWrit = curDisk, curWrite
-	sc.lastVitalTs = now
-
-	sc.trends = append(sc.trends, pt)
-	cutoff := now.Unix() - 62
-	for len(sc.trends) > 0 && sc.trends[0].Timestamp < cutoff {
-		sc.trends = sc.trends[1:]
+	if diskSampled {
+		sc.lastDiskRead, sc.lastDiskWrit = curDisk, curWrite
 	}
+	sc.lastVitalTs = now
+	sc.batteryPct = batPct
+	sc.batteryCharging = batCharging
+
+	sc.vital = pt
 	sc.mu.Unlock()
+	sc.history().Record(monitor.HistoryLocalKey, monitor.LocalVitalsSpec, now, values...)
 
 	budget := monitor.DefaultThresholds().SelfCPUMaxPct
 	if snap, _ := sc.eng.Config.Snapshot(); snap != nil && snap.Monitor.SelfCPUMaxPct > 0 {
 		budget = snap.Monitor.SelfCPUMaxPct
 	}
 	sc.sampleSelf(now, budget)
-	sc.pushTrayLabel()
-	sc.notifyMonitor()
+	monSnap := sc.MonitorSnapshot()
+	sc.pushTrayLabelWith(&monSnap)
+	sc.notifyMonitorWith(monSnap)
 }
 
 // StatusLines joins the two monitor rows; the brand name stands in when
 // nothing is enabled.
 func (sc *SamplingCoordinator) StatusLines() (string, string) {
-	lines, _ := sc.MonitorLines()
+	return sc.statusLinesFrom(sc.MonitorSnapshot())
+}
+
+func (sc *SamplingCoordinator) statusLinesFrom(monSnap monitor.Snapshot) (string, string) {
+	lines := sc.MonitorLinesFrom(monSnap)
 	first, second := monitor.JoinSegments(lines[0]), monitor.JoinSegments(lines[1])
 	sc.mu.RLock()
 	logo := sc.layout.ShowLogo
@@ -1149,6 +1297,10 @@ func (sc *SamplingCoordinator) StatusLines() (string, string) {
 }
 
 func (sc *SamplingCoordinator) pushTrayLabel() {
+	sc.pushTrayLabelWith(nil)
+}
+
+func (sc *SamplingCoordinator) pushTrayLabelWith(monSnap *monitor.Snapshot) {
 	sc.mu.RLock()
 	cb := sc.trayCb
 	ly := sc.layout
@@ -1157,7 +1309,12 @@ func (sc *SamplingCoordinator) pushTrayLabel() {
 	if cb == nil {
 		return
 	}
-	p, s := sc.StatusLines()
+	var p, s string
+	if monSnap != nil {
+		p, s = sc.statusLinesFrom(*monSnap)
+	} else {
+		p, s = sc.StatusLines()
+	}
 	visible := ly.Enabled && (ly.ShowWhileWindowOpen || !dem.WindowVisible)
 	combined := p
 	if s != "" {

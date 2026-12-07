@@ -1,0 +1,50 @@
+import type { ReactNode } from "react";
+import type { StructuredUIError } from "../../../api/client";
+import type { GitBranchInfo, GitCommitNode, GitFileDiffResult, GitStashEntry, GitWorkspace, WorktreeInfo } from "../../../api/types";
+import type { useOperations } from "../../../state/operations";
+
+export type GitSection = "status" | "history" | "worktrees" | "branches" | "stashes";
+
+export interface GitPanelController {
+  path: string;
+  projectId?: string;
+  projectName?: string;
+  state: GitWorkspace | null;
+  section: GitSection;
+  setSection: (section: GitSection) => void;
+  changedFiles: NonNullable<GitWorkspace["changed_files"]>;
+  stagedFiles: NonNullable<GitWorkspace["changed_files"]>;
+  unstagedFiles: NonNullable<GitWorkspace["changed_files"]>;
+  changedCount: number;
+  branches: GitBranchInfo[];
+  localBranches: GitBranchInfo[];
+  remoteBranches: GitBranchInfo[];
+  worktrees: WorktreeInfo[];
+  stashes: GitStashEntry[];
+  graphNodes: GitCommitNode[];
+  graphError: StructuredUIError | null;
+  setGraphError: (err: StructuredUIError | null) => void;
+  graphLoading: boolean;
+  graphLoadingMore: boolean;
+  hasMoreGraph: boolean;
+  loadMoreGitGraph: () => Promise<void>;
+  selectedHash: string | null;
+  setSelectedHash: (hash: string | null) => void;
+  selectedFile: { path: string; staged: boolean } | null;
+  fileDiff: GitFileDiffResult | null;
+  diffLoading: boolean;
+  loadFileDiff: (path: string, staged: boolean) => void;
+  setSelectedFile: (file: { path: string; staged: boolean } | null) => void;
+  setFileDiff: (diff: GitFileDiffResult | null) => void;
+  run: (key: string, action: () => Promise<string>) => Promise<boolean>;
+  pending: (key: string) => boolean | undefined;
+  busy: boolean;
+  operations: ReturnType<typeof useOperations>;
+  outcome: (key: string) => ReactNode;
+  onChanged: () => Promise<void>;
+  openFileInEditor: (rel: string) => void;
+  worktreeKey: string;
+  wtLoading: boolean;
+  loadWorktrees: () => Promise<void>;
+  setReadError: (err: StructuredUIError | null) => void;
+}

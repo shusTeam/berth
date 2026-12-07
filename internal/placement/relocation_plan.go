@@ -95,13 +95,13 @@ func (m *Manager) ApplyRelocation(ctx context.Context, plan RelocationPlan, tok 
 	return m.RelocateDirectory(ctx, plan.Source, plan.Destination, tok)
 }
 
-func (m *Manager) TrashRelocationBackup(ctx context.Context, operationID string, tok safety.ConfirmToken) error {
+func (m *Manager) TrashRelocationBackup(ctx context.Context, operationID string, tok safety.ConfirmToken) (string, error) {
 	if err := safety.RequireConfirmed(tok, "回收迁移备份"); err != nil {
-		return err
+		return "", err
 	}
 	journals, err := safety.ListJournals(m.dataDir, 100)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, entry := range journals {
 		if entry.OperationID != operationID || entry.Operation != "迁移目录" || entry.Status != "committed" {
@@ -125,19 +125,22 @@ func (m *Manager) TrashRelocationBackup(ctx context.Context, operationID string,
 		}
 		resolved, err := filepath.EvalSymlinks(source)
 		if err != nil || !strings.EqualFold(resolved, dest) {
-			return safety.NewBlockedError("relocation_changed", "原目录不再指向迁移目标")
+			return "", safety.NewBlockedError("relocation_changed", "原目录不再指向迁移目标")
 		}
 		info, err := os.Lstat(backup)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return safety.NewInvalidError("没有可回收的迁移备份")
+			return "", safety.NewInvalidError("没有可回收的迁移备份")
 		}
 		if err := assertNoProcessUsingDir(ctx, backup); err != nil {
-			return err
+			return "", err
 		}
-		_, err = safety.RunJournaled(ctx, m.dataDir, "回收迁移备份", telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{Kind: "trash_relocation_backup", Target: backup, Summary: "移入系统回收站", Apply: func(context.Context) error { return safety.MoveToTrash(backup, tok) }}})
-		return err
+		je, err := safety.RunJournaled(ctx, m.dataDir, "回收迁移备份", telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{Kind: "trash_relocation_backup", Target: backup, Summary: "移入系统回收站", Apply: func(context.Context) error { return safety.MoveToTrash(backup, tok) }}})
+		if err != nil {
+			return "", err
+		}
+		return je.OperationID, nil
 	}
-	return safety.NewInvalidError("未找到已完成的迁移日志")
+	return "", safety.NewInvalidError("未找到已完成的迁移日志")
 }
 
 func (m *Manager) ListRelocationBackups() []RelocationBackupEntry {

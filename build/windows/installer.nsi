@@ -114,9 +114,12 @@ Function AddToUserPath
   Exch $0 ; dir to add
   Push $1
   Push $2
+  Push $3
+  StrCpy $3 0
   ReadRegStr $1 HKCU "${USER_ENV_REG_KEY}" "Path"
   ${If} $1 == ""
     WriteRegExpandStr HKCU "${USER_ENV_REG_KEY}" "Path" "$0"
+    StrCpy $3 1
   ${Else}
     Push ";$1;"
     Push ";$0;"
@@ -125,12 +128,17 @@ Function AddToUserPath
     ${If} $2 == 0
       StrCpy $1 "$1;$0"
       WriteRegExpandStr HKCU "${USER_ENV_REG_KEY}" "Path" "$1"
+      StrCpy $3 1
     ${EndIf}
   ${EndIf}
-  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=2000
+  ${If} $3 == 1
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=2000
+  ${EndIf}
+  StrCpy $0 $3
+  Pop $3
   Pop $2
   Pop $1
-  Pop $0
+  Exch $0
 FunctionEnd
 
 Function un.RemoveDirFromPath
@@ -211,9 +219,22 @@ Section "Berth" SecMain
     DetailPrint "$(CHECK_WEBVIEW2)"
   ${EndIf}
 
+  ReadRegStr $3 HKCU "${UNINST_REG_KEY}" "InstallLocation"
+  ClearErrors
+  ReadRegDWORD $4 HKCU "${UNINST_REG_KEY}" "PathAdded"
+  ${If} ${Errors}
+    StrCpy $4 0
+  ${EndIf}
+
   DetailPrint "$(ADDING_PATH)"
   Push "$INSTDIR"
   Call AddToUserPath
+  Pop $2
+  ${If} $2 != 1
+  ${AndIf} $3 == "$INSTDIR"
+  ${AndIf} $4 == 1
+    StrCpy $2 1
+  ${EndIf}
 
   CreateShortcut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\berth.exe" "" "$INSTDIR\berth.exe" 0
   CreateShortcut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\berth.exe" "" "$INSTDIR\berth.exe" 0
@@ -226,6 +247,7 @@ Section "Berth" SecMain
   WriteRegStr HKCU "${UNINST_REG_KEY}" "DisplayIcon" "$INSTDIR\berth.exe"
   WriteRegStr HKCU "${UNINST_REG_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${UNINST_REG_KEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegDWORD HKCU "${UNINST_REG_KEY}" "PathAdded" $2
   WriteRegDWORD HKCU "${UNINST_REG_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_REG_KEY}" "NoRepair" 1
 SectionEnd
@@ -242,8 +264,13 @@ Section "Uninstall"
   Pop $1
   Sleep 300
 
-  Push "$INSTDIR"
-  Call un.RemoveDirFromPath
+  ClearErrors
+  ReadRegDWORD $0 HKCU "${UNINST_REG_KEY}" "PathAdded"
+  ${IfNot} ${Errors}
+  ${AndIf} $0 == 1
+    Push "$INSTDIR"
+    Call un.RemoveDirFromPath
+  ${EndIf}
 
   Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
   Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
@@ -253,9 +280,11 @@ Section "Uninstall"
   Delete "$INSTDIR\berth.exe"
   Delete "$INSTDIR\berth.com"
   Delete "$INSTDIR\uninstall.exe"
-  Delete "$INSTDIR\*.old.*"
-  Delete "$INSTDIR\*.bak"
-  RMDir /r "$INSTDIR"
+  Delete "$INSTDIR\berth.exe.old.*"
+  Delete "$INSTDIR\berth.exe.bak"
+  Delete "$INSTDIR\berth.com.old.*"
+  Delete "$INSTDIR\berth.com.bak"
+  RMDir "$INSTDIR"
 
   DetailPrint "$(KEEP_DATA_NOTE)"
 SectionEnd

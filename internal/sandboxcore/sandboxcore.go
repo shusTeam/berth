@@ -36,6 +36,9 @@ func EngineOptions() (core.EngineOptions, error) {
 		PortScan:    sandbox.FilteredTCPConnScanner,
 		ProcScan:    sandbox.FilteredProcessLister,
 		SecretStore: sync.NewMemorySecretStore(),
+
+		LockFixtureAllowed: sandbox.IsLockFixture,
+		LockFixtureSignal:  sandbox.SignalLockFixture,
 	}, nil
 }
 

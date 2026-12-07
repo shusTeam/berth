@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,12 +27,13 @@ import (
 )
 
 type Manager struct {
-	dataDir  string
-	tp       *sdktrace.TracerProvider
-	tracer   trace.Tracer
-	fileExp  *localOTLPExporter
-	auditMu  sync.Mutex
-	auditOut string
+	dataDir       string
+	tp            *sdktrace.TracerProvider
+	tracer        trace.Tracer
+	fileExp       *localOTLPExporter
+	auditMu       sync.Mutex
+	auditOut      string
+	maxAuditBytes int64
 }
 
 type AuditRecord struct {
@@ -87,7 +91,52 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	return m.tp.Shutdown(ctx)
 }
 
+type silentPollCtxKey struct{}
+
+// WithSilentPoll 标记高频后台轮询上下文：只读采样在正常情况下跳过落盘 OTLP Trace，仅在出错时记录异常 Span。
+func WithSilentPoll(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, silentPollCtxKey{}, true)
+}
+
+// IsSilentPoll 报告当前上下文是否处于高频静默轮询中。
+func IsSilentPoll(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(silentPollCtxKey{}).(bool)
+	return v
+}
+
 func (m *Manager) StartFlow(ctx context.Context, flowName string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	return m.StartFlowSkip(ctx, 1, flowName, attrs...)
+}
+
+func (m *Manager) StartFlowSkip(ctx context.Context, callerSkip int, flowName string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	pc, file, line, ok := runtime.Caller(1 + callerSkip)
+	if ok {
+		fn := runtime.FuncForPC(pc)
+		if fn != nil {
+			attrs = append(attrs, attribute.String("code.function.name", fn.Name()))
+		}
+		attrs = append(attrs,
+			attribute.String("code.file.path", trimRepoRelPath(file)),
+			attribute.Int("code.line.number", line),
+		)
+	}
+	if m == nil || m.tracer == nil {
+		return otel.Tracer("berth/fallback").Start(ctx, flowName, trace.WithAttributes(attrs...))
+	}
+	return m.tracer.Start(ctx, flowName, trace.WithAttributes(attrs...))
+}
+
+// StartFlowIfActive 在非静默轮询时正常开启 Span；静默轮询时返回不落盘的 noop Span。
+func (m *Manager) StartFlowIfActive(ctx context.Context, flowName string, attrs ...attribute.KeyValue) (context.Context, trace.Span) {
+	if IsSilentPoll(ctx) {
+		return ctx, trace.SpanFromContext(ctx)
+	}
 	pc, file, line, ok := runtime.Caller(1)
 	if ok {
 		fn := runtime.FuncForPC(pc)
@@ -140,14 +189,136 @@ func ExtractTraceparent(ctx context.Context, traceparent string) context.Context
 	return propagation.TraceContext{}.Extract(ctx, carrier)
 }
 
+func (m *Manager) ForceFlush(ctx context.Context) error {
+	if m == nil || m.tp == nil {
+		return nil
+	}
+	return m.tp.ForceFlush(ctx)
+}
+
 func (m *Manager) TraceFilePath(traceID string) string {
 	path := filepath.Join(m.dataDir, "logs", "traces", traceID+".json")
-	if m != nil && m.tp != nil && m.fileExp != nil && traceID != "" && !m.fileExp.isFlushed(traceID) {
+	if m != nil && m.tp != nil && traceIDHexPattern.MatchString(traceID) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = m.tp.ForceFlush(ctx)
 		cancel()
 	}
 	return path
+}
+
+var traceIDHexPattern = regexp.MustCompile("^[0-9a-f]{32}$")
+
+// TraceSpanView 是供界面与诊断接口消费的扁平结构化 OTel Span 视图。
+type TraceSpanView struct {
+	TraceID           string            `json:"trace_id"`
+	SpanID            string            `json:"span_id"`
+	ParentSpanID      string            `json:"parent_span_id,omitempty"`
+	Name              string            `json:"name"`
+	StartTimeUnixNano string            `json:"start_time_unix_nano"`
+	EndTimeUnixNano   string            `json:"end_time_unix_nano"`
+	DurationMS        float64           `json:"duration_ms"`
+	Status            string            `json:"status"` // ok | error
+	StatusMessage     string            `json:"status_message,omitempty"`
+	Attributes        map[string]string `json:"attributes,omitempty"`
+}
+
+func formatOTLPAttrValue(v map[string]any) string {
+	if sv, ok := v["stringValue"]; ok {
+		return fmt.Sprint(sv)
+	}
+	if iv, ok := v["intValue"]; ok {
+		return fmt.Sprint(iv)
+	}
+	if bv, ok := v["boolValue"]; ok {
+		return fmt.Sprint(bv)
+	}
+	if dv, ok := v["doubleValue"]; ok {
+		return fmt.Sprint(dv)
+	}
+	return ""
+}
+
+// ReadTraceSpans 按严格 32 位小写十六进制 trace_id 强制刷盘并读取 span 列表。
+func (m *Manager) ReadTraceSpans(traceID string) ([]TraceSpanView, error) {
+	if m == nil {
+		return nil, fmt.Errorf("Telemetry 未初始化")
+	}
+	tid := strings.TrimSpace(traceID)
+	if !traceIDHexPattern.MatchString(tid) {
+		return nil, fmt.Errorf("无效的 trace_id 格式: 仅允许 32 位小写十六进制字符")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_ = m.ForceFlush(ctx)
+	cancel()
+
+	path := filepath.Join(m.dataDir, "logs", "traces", tid+".json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("读取 trace 文件失败: %w", err)
+	}
+	var doc otlpDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("解析 trace 文件失败: %w", err)
+	}
+	bySpanID := make(map[string]TraceSpanView)
+	for _, rs := range doc.ResourceSpans {
+		for _, ss := range rs.ScopeSpans {
+			for _, sp := range ss.Spans {
+				attrs := map[string]string{}
+				for _, kv := range sp.Attributes {
+					if val := formatOTLPAttrValue(kv.Value); val != "" || len(kv.Value) > 0 {
+						attrs[kv.Key] = val
+					}
+				}
+				startNano, _ := strconv.ParseInt(sp.StartTimeUnixNano, 10, 64)
+				endNano, _ := strconv.ParseInt(sp.EndTimeUnixNano, 10, 64)
+				durMS := 0.0
+				if endNano >= startNano {
+					durMS = float64(endNano-startNano) / 1e6
+				}
+				status := "ok"
+				if sp.Status.Code == 2 {
+					status = "error"
+				}
+				bySpanID[sp.SpanID] = TraceSpanView{
+					TraceID:           tid,
+					SpanID:            sp.SpanID,
+					ParentSpanID:      sp.ParentSpanID,
+					Name:              sp.Name,
+					StartTimeUnixNano: sp.StartTimeUnixNano,
+					EndTimeUnixNano:   sp.EndTimeUnixNano,
+					DurationMS:        durMS,
+					Status:            status,
+					StatusMessage:     sp.Status.Message,
+					Attributes:        attrs,
+				}
+			}
+		}
+	}
+	out := make([]TraceSpanView, 0, len(bySpanID))
+	for _, v := range bySpanID {
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		si, _ := strconv.ParseInt(out[i].StartTimeUnixNano, 10, 64)
+		sj, _ := strconv.ParseInt(out[j].StartTimeUnixNano, 10, 64)
+		if si != sj {
+			return si < sj
+		}
+		iRoot := out[i].ParentSpanID == ""
+		jRoot := out[j].ParentSpanID == ""
+		if iRoot != jRoot {
+			return iRoot
+		}
+		if out[i].ParentSpanID == out[j].SpanID {
+			return false
+		}
+		if out[j].ParentSpanID == out[i].SpanID {
+			return true
+		}
+		return out[i].SpanID < out[j].SpanID
+	})
+	return out, nil
 }
 
 func (m *Manager) Audit(ctx context.Context, operation, stage, target, result string, fields map[string]string) {
@@ -176,6 +347,13 @@ func (m *Manager) Audit(ctx context.Context, operation, stage, target, result st
 	m.auditMu.Lock()
 	defer m.auditMu.Unlock()
 	_ = os.MkdirAll(filepath.Dir(m.auditOut), 0o700)
+	maxBytes := m.maxAuditBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxAuditBytes
+	}
+	if info, statErr := os.Stat(m.auditOut); statErr == nil && info.Size() >= maxBytes {
+		_ = os.Rename(m.auditOut, m.auditOut+".1")
+	}
 	f, err := os.OpenFile(m.auditOut, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
@@ -204,7 +382,7 @@ func redactFields(in map[string]string) map[string]string {
 
 func trimRepoRelPath(file string) string {
 	slash := filepath.ToSlash(file)
-	for _, marker := range []string{"/internal/", "/cmd/", "/scripts/"} {
+	for _, marker := range []string{"/internal/", "/cmd/", "/scripts/", "/plugins/"} {
 		if idx := strings.Index(slash, marker); idx >= 0 {
 			return slash[idx+1:]
 		}
@@ -216,22 +394,103 @@ func trimRepoRelPath(file string) string {
 // CLI 与守护进程会写同一个文件，所以每次导出都在跨进程锁内重读磁盘再追加，
 // 不在内存里缓存文档，避免晚导出的进程用旧内容覆盖对方写入的 span。
 type localOTLPExporter struct {
-	mu      sync.Mutex
-	dir     string
-	order   []string
-	flushed map[string]bool
+	mu          sync.Mutex
+	dir         string
+	order       []string
+	flushed     map[string]bool
+	maxFiles    int
+	pruneEvery  int
+	exportCount int
+	prunedInit  bool
 }
 
 const (
-	traceLockWait  = 2 * time.Second
-	traceLockStale = 5 * time.Second
+	traceLockWait        = 2 * time.Second
+	traceLockStale       = 5 * time.Second
+	maxLocalTraceFiles   = 500
+	pruneEveryExports    = 100
+	defaultMaxAuditBytes = 5 * 1024 * 1024
 )
 
 func newLocalOTLPExporter(dir string) *localOTLPExporter {
-	return &localOTLPExporter{
-		dir:     dir,
-		flushed: map[string]bool{},
+	exp := &localOTLPExporter{
+		dir:        dir,
+		flushed:    map[string]bool{},
+		maxFiles:   maxLocalTraceFiles,
+		pruneEvery: pruneEveryExports,
 	}
+	exp.pruneOldTracesLocked()
+	exp.prunedInit = true
+	return exp
+}
+
+func (e *localOTLPExporter) pruneOldTracesLocked() {
+	keep := e.maxFiles
+	if keep <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(e.dir)
+	if err != nil {
+		return
+	}
+	type traceEntry struct {
+		name    string
+		modTime time.Time
+	}
+	var traces []traceEntry
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasSuffix(name, ".lock") {
+			continue
+		}
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		info, infoErr := entry.Info()
+		if infoErr != nil {
+			continue
+		}
+		traces = append(traces, traceEntry{name: name, modTime: info.ModTime()})
+	}
+	if len(traces) <= keep {
+		return
+	}
+	sort.Slice(traces, func(i, j int) bool {
+		if !traces[i].modTime.Equal(traces[j].modTime) {
+			return traces[i].modTime.Before(traces[j].modTime)
+		}
+		return traces[i].name < traces[j].name
+	})
+	removeCount := len(traces) - keep
+	for i := 0; i < removeCount; i++ {
+		e.removeTraceIfUnlockedAndStale(filepath.Join(e.dir, traces[i].name), traces[i].modTime)
+	}
+}
+
+func (e *localOTLPExporter) removeTraceIfUnlockedAndStale(fullPath string, expectedMod time.Time) {
+	unlock, ok := tryLockTraceFileNoBreak(fullPath + ".lock")
+	if !ok {
+		return
+	}
+	defer unlock()
+	info, err := os.Stat(fullPath)
+	if err != nil || info.ModTime().After(expectedMod) {
+		return
+	}
+	_ = os.Remove(fullPath)
+}
+
+// tryLockTraceFileNoBreak 仅作单次非破坏性互斥尝试：若目标锁已存在，无论其年龄一律跳过而不拆锁。
+func tryLockTraceFileNoBreak(lockPath string) (func(), bool) {
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	_ = f.Close()
+	return func() { _ = os.Remove(lockPath) }, true
 }
 
 // lockTraceFile 用 O_EXCL 锁文件做跨进程互斥；超过 traceLockStale 的锁视为崩溃遗留并清除。
@@ -362,13 +621,16 @@ func (e *localOTLPExporter) ExportSpans(_ context.Context, spans []sdktrace.Read
 		if _, seen := e.flushed[tid]; !seen {
 			e.flushed[tid] = false
 			e.order = append(e.order, tid)
-			if len(e.order) > 128 {
+			if len(e.order) > 512 {
 				evict := e.order[0]
 				e.order = e.order[1:]
 				delete(e.flushed, evict)
 			}
 		}
 		unlock, lockErr := lockTraceFile(path + ".lock")
+		if lockErr != nil {
+			return lockErr
+		}
 		doc := &otlpDoc{}
 		if raw, err := os.ReadFile(path); err == nil {
 			_ = json.Unmarshal(raw, doc)
@@ -399,14 +661,27 @@ func (e *localOTLPExporter) ExportSpans(_ context.Context, spans []sdktrace.Read
 			Resource:   otlpResource{Attributes: resAttrs},
 			ScopeSpans: []otlpScopeSpan{{Spans: outSpans}},
 		})
-		if b, err := json.MarshalIndent(doc, "", "  "); err == nil {
-			if writeFileAtomic(path, append(b, '\n')) == nil {
+		b, mErr := json.MarshalIndent(doc, "", "  ")
+		var wErr error
+		if mErr == nil {
+			wErr = writeFileAtomic(path, append(b, '\n'))
+			if wErr == nil {
 				e.flushed[tid] = true
 			}
 		}
-		if lockErr == nil {
-			unlock()
+		unlock()
+		if wErr != nil {
+			return wErr
 		}
+	}
+	e.exportCount++
+	every := e.pruneEvery
+	if every <= 0 {
+		every = pruneEveryExports
+	}
+	if !e.prunedInit || e.exportCount%every == 0 {
+		e.pruneOldTracesLocked()
+		e.prunedInit = true
 	}
 	return nil
 }

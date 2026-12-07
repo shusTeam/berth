@@ -83,10 +83,14 @@ func PrepareEnvironment() (Paths, error) {
 		p.TrashDir,
 		p.HDDRoot,
 		p.RuntimeRoot,
+		p.DevCacheRoot,
 		filepath.Join(home, "AppData", "Local"),
 		filepath.Join(home, "AppData", "Roaming"),
 		filepath.Join(home, "Temp"),
 		filepath.Join(home, ".ssh"),
+		filepath.Join(home, ".cache"),
+		filepath.Join(home, ".config"),
+		filepath.Join(home, ".local", "share"),
 		filepath.Dir(p.FixtureLog),
 	}
 	for _, dir := range dirs {
@@ -94,23 +98,98 @@ func PrepareEnvironment() (Paths, error) {
 			return Paths{}, err
 		}
 	}
-	sets := map[string]string{
-		"USERPROFILE":  home,
-		"HOME":         home,
-		"LOCALAPPDATA": filepath.Join(home, "AppData", "Local"),
-		"APPDATA":      filepath.Join(home, "AppData", "Roaming"),
-		"TEMP":         filepath.Join(home, "Temp"),
-		"TMP":          filepath.Join(home, "Temp"),
+	gitConfigPath := filepath.Join(home, ".gitconfig")
+	if _, statErr := os.Stat(gitConfigPath); os.IsNotExist(statErr) {
+		_ = safety.WriteFileAtomic(gitConfigPath, []byte("[user]\n\tname = Berth Sandbox\n\temail = sandbox@berth.local\n[core]\n\tautocrlf = false\n[init]\n\tdefaultBranch = main\n"), 0o600)
 	}
-	if runtime.GOOS != "windows" {
-		sets["XDG_CACHE_HOME"] = filepath.Join(home, ".cache")
-		sets["XDG_CONFIG_HOME"] = filepath.Join(home, ".config")
-		sets["XDG_DATA_HOME"] = filepath.Join(home, ".local", "share")
-		for _, dir := range []string{sets["XDG_CACHE_HOME"], sets["XDG_CONFIG_HOME"], sets["XDG_DATA_HOME"]} {
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				return Paths{}, err
-			}
+	npmrcPath := filepath.Join(home, ".npmrc")
+	if _, statErr := os.Stat(npmrcPath); os.IsNotExist(statErr) {
+		_ = safety.WriteFileAtomic(npmrcPath, []byte{}, 0o600)
+	}
+	condarcPath := filepath.Join(home, ".condarc")
+	if _, statErr := os.Stat(condarcPath); os.IsNotExist(statErr) {
+		_ = safety.WriteFileAtomic(condarcPath, []byte{}, 0o600)
+	}
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(key)
+		if strings.HasPrefix(upper, "GIT_CONFIG_KEY_") || strings.HasPrefix(upper, "GIT_CONFIG_VALUE_") {
+			_ = os.Unsetenv(key)
 		}
+	}
+	for _, k := range []string{
+		"GIT_DIR",
+		"GIT_WORK_TREE",
+		"GIT_INDEX_FILE",
+		"GIT_OBJECT_DIRECTORY",
+		"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+		"GIT_COMMON_DIR",
+		"GIT_NAMESPACE",
+		"GIT_SUPER_PREFIX",
+		"GIT_PREFIX",
+		"GIT_CEILING_DIRECTORIES",
+		"GIT_DISCOVERY_ACROSS_FILESYSTEM",
+		"GIT_ASKPASS",
+		"SSH_ASKPASS",
+		"GIT_SSH",
+		"GIT_SSH_COMMAND",
+		"GCM_INTERACTIVE",
+		"GIT_CONFIG_COUNT",
+		"GIT_CONFIG_PARAMETERS",
+	} {
+		if err := os.Unsetenv(k); err != nil {
+			return Paths{}, err
+		}
+	}
+
+	npmCacheDir := filepath.Join(p.DevCacheRoot, "npm")
+	sets := map[string]string{
+		"USERPROFILE":             home,
+		"HOME":                    home,
+		"LOCALAPPDATA":            filepath.Join(home, "AppData", "Local"),
+		"APPDATA":                 filepath.Join(home, "AppData", "Roaming"),
+		"TEMP":                    filepath.Join(home, "Temp"),
+		"TMP":                     filepath.Join(home, "Temp"),
+		"XDG_CACHE_HOME":          filepath.Join(home, ".cache"),
+		"XDG_CONFIG_HOME":         filepath.Join(home, ".config"),
+		"XDG_DATA_HOME":           filepath.Join(home, ".local", "share"),
+		"GIT_CEILING_DIRECTORIES": p.DataDir,
+		"GIT_CONFIG_NOSYSTEM":     "1",
+		"GIT_CONFIG_GLOBAL":       gitConfigPath,
+		"GIT_AUTHOR_NAME":         "Berth Sandbox",
+		"GIT_AUTHOR_EMAIL":        "sandbox@berth.local",
+		"GIT_COMMITTER_NAME":      "Berth Sandbox",
+		"GIT_COMMITTER_EMAIL":     "sandbox@berth.local",
+		"GOCACHE":                 filepath.Join(p.DevCacheRoot, "go-build"),
+		"GOMODCACHE":              filepath.Join(p.DevCacheRoot, "go-mod"),
+		"GOPATH":                  filepath.Join(home, "go"),
+		"GOTMPDIR":                filepath.Join(home, "Temp"),
+		"GOENV":                   filepath.Join(home, "AppData", "Roaming", "go", "env"),
+		"GOTOOLCHAIN":             "local",
+		"UV_CACHE_DIR":            filepath.Join(p.DevCacheRoot, "uv"),
+		"UV_TOOL_DIR":             filepath.Join(home, "AppData", "Local", "uv", "tools"),
+		"UV_TOOL_BIN_DIR":         p.BinDir,
+		"UV_PYTHON_INSTALL_DIR":   filepath.Join(home, "AppData", "Local", "uv", "python"),
+		"UV_PYTHON_BIN_DIR":       p.BinDir,
+		"PIP_CACHE_DIR":           filepath.Join(p.DevCacheRoot, "pip"),
+		"npm_config_cache":        npmCacheDir,
+		"NPM_CONFIG_CACHE":        npmCacheDir,
+		"npm_config_prefix":       filepath.Join(home, "AppData", "Roaming", "npm"),
+		"NPM_CONFIG_USERCONFIG":   npmrcPath,
+		"pnpm_config_store_dir":   filepath.Join(p.DevCacheRoot, "pnpm-store"),
+		"PNPM_HOME":               filepath.Join(home, "AppData", "Local", "pnpm"),
+		"YARN_CACHE_FOLDER":       filepath.Join(p.DevCacheRoot, "yarn"),
+		"BUN_INSTALL":             filepath.Join(home, ".bun"),
+		"BUN_INSTALL_CACHE_DIR":   filepath.Join(p.DevCacheRoot, "bun"),
+		"CARGO_HOME":              filepath.Join(p.DevCacheRoot, "cargo"),
+		"RUSTUP_HOME":             filepath.Join(home, ".rustup"),
+		"GRADLE_USER_HOME":        filepath.Join(p.DevCacheRoot, "gradle"),
+		"NUGET_PACKAGES":          filepath.Join(p.DevCacheRoot, "nuget", "packages"),
+		"NUGET_HTTP_CACHE_PATH":   filepath.Join(p.DevCacheRoot, "nuget", "v3-cache"),
+		"CONDA_PKGS_DIRS":         filepath.Join(p.DevCacheRoot, "conda-pkgs"),
+		"CONDA_ENVS_PATH":         filepath.Join(home, ".conda", "envs"),
+		"CONDARC":                 condarcPath,
+		"SCOOP_CACHE":             filepath.Join(p.DevCacheRoot, "scoop"),
 	}
 	for k, v := range sets {
 		if err := os.Setenv(k, v); err != nil {
@@ -129,6 +208,11 @@ func SetupCLI() error {
 }
 
 func SetupDaemon() error {
+	failKind := strings.TrimSpace(os.Getenv("BERTH_SANDBOX_FAIL_STEP"))
+	hook, err := safety.ReplayerFailHook(failKind)
+	if err != nil {
+		return err
+	}
 	p, err := PrepareEnvironment()
 	if err != nil {
 		return err
@@ -145,13 +229,8 @@ func SetupDaemon() error {
 	docker.SetReplayRunner(dockerRunner)
 	safety.SetTestTrashSink(p.TrashDir)
 	installProcessGuard()
-	if failKind := strings.TrimSpace(os.Getenv("BERTH_SANDBOX_FAIL_STEP")); failKind != "" {
-		safety.SetTxStepFailHook(func(kind, target string) error {
-			if kind == failKind {
-				return fmt.Errorf("沙箱故障注入: 步骤 %s (%s) 按 BERTH_SANDBOX_FAIL_STEP 强制失败", kind, target)
-			}
-			return nil
-		})
+	safety.SetTxStepFailHook(hook)
+	if hook != nil {
 		logLine(p, "已启用事务步骤故障注入: BERTH_SANDBOX_FAIL_STEP=%s", failKind)
 	}
 	return ensureFixtures(p, envStore)

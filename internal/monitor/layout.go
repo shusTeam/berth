@@ -5,18 +5,56 @@ import (
 	"strings"
 )
 
-// Metrics is the complete 12-item set shown across taskbar, menu bar, floating capsule and tray popover.
-var Metrics = []string{"cpu", "gpu", "memory", "sensors", "fan", "network", "disk", "ssd", "services", "wild", "task", "agent"}
+// Metrics is the complete 13-item set shown across taskbar, menu bar, floating capsule and tray popover.
+var Metrics = []string{"cpu", "gpu", "memory", "sensors", "fan", "network", "disk", "ssd", "battery", "services", "wild", "task", "agent"}
 
 // DefaultRows places hardware on the left (5 columns) and dev governance on the right (2 columns).
 var DefaultRows = [][]string{
 	{"cpu", "gpu", "network", "disk", "fan", "services", "task"},
-	{"memory", "sensors", "ssd", "wild", "agent"},
+	{"memory", "sensors", "ssd", "battery", "wild", "agent"},
 }
 
-// DefaultEnabled 是新安装默认启用的指标：硬件三项，gpu 与 sensors 仅在有数据源时才会占列。
+// DefaultEnabled 是 Windows 新安装默认启用的精简指标：硬件三项，gpu 与 sensors 仅在有数据源时才会占列。
 // 其余指标在设置页“设备监视”里按需开启；已保存的用户配置不受影响。
 var DefaultEnabled = []string{"cpu", "memory", "network", "gpu", "sensors"}
+
+// DefaultDarwinOrder defines the default single-row left-to-right metric order on macOS menu bar.
+var DefaultDarwinOrder = []string{"cpu", "gpu", "memory", "ssd", "sensors", "fan", "network", "battery", "disk", "services", "wild", "task", "agent"}
+
+// DefaultDarwinEnabled matches LemonMonitor's 7 hardware status bar items; items without a hardware
+// source (such as fan on fanless MacBooks) are omitted automatically via HasSource.
+var DefaultDarwinEnabled = []string{"cpu", "gpu", "memory", "ssd", "sensors", "fan", "network"}
+
+// DefaultEnabledForPlatform returns the default enabled metrics for goos.
+func DefaultEnabledForPlatform(goos string) []string {
+	if goos == "darwin" {
+		return append([]string(nil), DefaultDarwinEnabled...)
+	}
+	return append([]string(nil), DefaultEnabled...)
+}
+
+// NormalizeBarOrder keeps valid unique metrics in order, then appends missing items in DefaultDarwinOrder.
+func NormalizeBarOrder(order []string) []string {
+	known := make(map[string]bool, len(Metrics))
+	for _, m := range Metrics {
+		known[m] = true
+	}
+	seen := make(map[string]bool, len(Metrics))
+	out := make([]string, 0, len(Metrics))
+	for _, m := range order {
+		if known[m] && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	for _, m := range DefaultDarwinOrder {
+		if known[m] && !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
 
 func IsDevMetric(metric string) bool {
 	switch metric {
@@ -47,6 +85,8 @@ func HasSource(metric string, s Snapshot) bool {
 		return ok
 	case "ssd":
 		return s.SSDFreeGB != nil
+	case "battery":
+		return s.BatteryPercent != nil
 	}
 	return true
 }
@@ -219,6 +259,11 @@ func metricValue(metric string, s Snapshot, shortUnit bool) string {
 			return fmt.Sprintf("%.0f", *s.SSDFreeGB)
 		}
 		return fmt.Sprintf("%.0fG", *s.SSDFreeGB)
+	case "battery":
+		if s.BatteryPercent == nil {
+			return "--"
+		}
+		return fmt.Sprintf("%.0f%%", *s.BatteryPercent)
 	case "services":
 		if !s.DevKnown {
 			return "--"
@@ -289,6 +334,14 @@ func metricText(metric string, s Snapshot) string {
 			return "SSD --"
 		}
 		return fmt.Sprintf("SSD %.0fG", *s.SSDFreeGB)
+	case "battery":
+		if s.BatteryPercent == nil {
+			return "BAT --"
+		}
+		if s.BatteryCharging {
+			return fmt.Sprintf("BAT %.0f%%+", *s.BatteryPercent)
+		}
+		return fmt.Sprintf("BAT %.0f%%", *s.BatteryPercent)
 	case "task":
 		if s.ActiveTaskCount <= 0 {
 			return "TASK —"
@@ -313,6 +366,8 @@ func metricRatio(metric string, s Snapshot) float64 {
 		if hottest, ok := s.HottestC(); ok {
 			value = &hottest
 		}
+	case "battery":
+		value = s.BatteryPercent
 	case "task":
 		if s.ActiveTaskCount > 0 {
 			pct := float64(s.ActiveTaskPct)
@@ -486,7 +541,7 @@ func SegmentsFor(metrics []string, s Snapshot) []Segment {
 // so columns keep a stable width across routine digit fluctuations without dead padding.
 func ValueSlotTemplate(iconKey string, shortUnit bool) string {
 	switch iconKey {
-	case "cpu", "memory", "gpu", "task":
+	case "cpu", "memory", "gpu", "battery", "task":
 		return "00%"
 	case "sensors":
 		return "00°"
@@ -570,6 +625,8 @@ func MetricSlotTemplate(metric string) string {
 		return "WILD 000"
 	case "ssd":
 		return "SSD 0000G"
+	case "battery":
+		return "BAT 100%"
 	case "task":
 		return "TASK 100%"
 	case "agent":
