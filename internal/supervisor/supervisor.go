@@ -20,6 +20,7 @@ import (
 
 	"berth/internal/config"
 	"berth/internal/docker"
+	"berth/internal/monitor"
 	"berth/internal/projects"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
@@ -53,7 +54,7 @@ func DefaultProcessLister(ctx context.Context) ([]*process.Process, error) {
 
 // DefaultTCPConnScanner 读取真实系统 TCP 连接表。
 func DefaultTCPConnScanner(ctx context.Context) ([]gopsnet.ConnectionStat, error) {
-	return gopsnet.ConnectionsWithContext(ctx, "tcp")
+	return platformTCPConns(ctx)
 }
 
 // DefaultPortFreeProbe 通过尝试绑定 127.0.0.1:port 判断端口是否空闲。
@@ -191,17 +192,25 @@ type Manager struct {
 	probePortFree PortFreeProbe
 	listProcs     ProcessLister
 
-	mu               sync.Mutex
-	portAllocMu      sync.Mutex
-	dockerSrc         ContainerInspector
-	projMgr           *projects.Manager
-	resolveProjectDir func(context.Context, string) string
-	cachedContainers  []docker.ContainerView
-	containersAt     time.Time
+	mu                     sync.Mutex
+	dockerFetchMu          sync.Mutex
+	portAllocMu            sync.Mutex
+	fastPortMu             sync.Mutex
+	fastPortSig            uint64
+	fastPortAt             time.Time
+	fastPortPulses         []PortPulse
+	dockerSrc              ContainerInspector
+	projMgr                *projects.Manager
+	resolveProjectDir      func(context.Context, string) string
+	cachedContainers       []docker.ContainerView
+	containersAt           time.Time
+	containersErrAt        time.Time
+	containersFreshAt      time.Time
+	lastUnmatchedDockerSig string
 	runners          map[string]*activeRunner
 	finished         map[string]map[string]types.ProcessState
 	projectLocks     sync.Map
-	sparkHist        map[string][]MetricSample
+	history          *monitor.RingStore
 	selfPIDs         map[int32]bool
 	procMeta         map[int32]cachedProcMeta
 	logFile          *os.File
@@ -237,7 +246,7 @@ func NewManager(dataDir string, cfg *config.Store, tel *telemetry.Manager, secre
 		probePortFree: probe,
 		listProcs:     lister,
 		runners:       map[string]*activeRunner{},
-		sparkHist:     map[string][]MetricSample{},
+		history:       monitor.NewRingStore(),
 		selfPIDs:      ancestorPIDs(),
 		procMeta:      map[int32]cachedProcMeta{},
 		logFile:       f,
@@ -801,9 +810,16 @@ func (m *Manager) AdoptAndRestartUnregistered(ctx context.Context, id safety.Pro
 }
 
 func (m *Manager) RuntimeOverview(ctx context.Context) (RuntimeSnapshot, error) {
-	ctx, span := m.tel.StartFlow(ctx, "查询端口")
+	ctx, span := m.tel.StartFlowIfActive(ctx, "查询端口")
 	var retErr error
-	defer func() { telemetry.EndSpan(span, retErr) }()
+	defer func() {
+		if span != nil && span.IsRecording() {
+			telemetry.EndSpan(span, retErr)
+		} else if retErr != nil && m.tel != nil {
+			_, errSpan := m.tel.StartFlow(context.Background(), "查询端口")
+			telemetry.EndSpan(errSpan, retErr)
+		}
+	}()
 
 	snap, _ := m.cfg.Snapshot()
 	now := time.Now().UTC()
@@ -814,7 +830,8 @@ func (m *Manager) RuntimeOverview(ctx context.Context) (RuntimeSnapshot, error) 
 		retErr = scanErr
 		return RuntimeSnapshot{}, scanErr
 	}
-	containers := m.fetchDockerContainers(ctx, hasUnmatchedDockerForwarder(portOwners, m.peekCachedContainers()))
+	unmatchedSig := unmatchedDockerForwarderSig(portOwners, m.peekCachedContainers())
+	containers := m.fetchDockerContainersWithSig(ctx, unmatchedSig)
 	m.mu.Lock()
 	pm := m.projMgr
 	m.mu.Unlock()
@@ -991,20 +1008,45 @@ func (m *Manager) FastListeningPorts(ctx context.Context) ([]PortPulse, uint64, 
 			entry.Addresses = append(entry.Addresses, c.Laddr.IP)
 		}
 	}
-	snap, _ := m.cfg.Snapshot()
-	pulses := make([]PortPulse, 0, len(byPort))
+	rawPulses := make([]*PortPulse, 0, len(byPort))
 	for _, p := range byPort {
 		sort.Strings(p.Addresses)
+		rawPulses = append(rawPulses, p)
+	}
+	sort.Slice(rawPulses, func(i, j int) bool { return rawPulses[i].Port < rawPulses[j].Port })
+
+	h := fnv.New64a()
+	fullHash := fnv.New64a()
+	for _, p := range rawPulses {
+		_, _ = fmt.Fprintf(h, "%d:%d;", p.Port, p.PID)
+		_, _ = fmt.Fprintf(fullHash, "%d:%d[%s];", p.Port, p.PID, strings.Join(p.Addresses, ","))
+	}
+	sig := h.Sum64()
+	fullSig := fullHash.Sum64()
+
+	m.fastPortMu.Lock()
+	if m.fastPortSig == fullSig && !m.fastPortAt.IsZero() && time.Since(m.fastPortAt) < 10*time.Second {
+		cached := make([]PortPulse, len(m.fastPortPulses))
+		copy(cached, m.fastPortPulses)
+		m.fastPortMu.Unlock()
+		return cached, sig, nil
+	}
+	m.fastPortMu.Unlock()
+
+	snap, _ := m.cfg.Snapshot()
+	pulses := make([]PortPulse, 0, len(rawPulses))
+	for _, p := range rawPulses {
 		m.enrichPulseAttribution(ctx, snap, p)
 		pulses = append(pulses, *p)
 	}
-	sort.Slice(pulses, func(i, j int) bool { return pulses[i].Port < pulses[j].Port })
 
-	h := fnv.New64a()
-	for _, p := range pulses {
-		_, _ = fmt.Fprintf(h, "%d:%d;", p.Port, p.PID)
-	}
-	return pulses, h.Sum64(), nil
+	m.fastPortMu.Lock()
+	m.fastPortSig = fullSig
+	m.fastPortAt = time.Now()
+	m.fastPortPulses = append([]PortPulse(nil), pulses...)
+	m.fastPortMu.Unlock()
+
+	return pulses, sig, nil
 }
 
 func (m *Manager) serviceStates(ctx context.Context, snap *config.Snapshot, now time.Time, sampleMetrics bool) ([]ManagedServiceView, map[int32]ManagedServiceView, int) {
@@ -1095,7 +1137,7 @@ func (m *Manager) serviceStates(ctx context.Context, snap *config.Snapshot, now 
 							view.Identity = id
 						}
 						memMB := float64(st.Mem) / (1024.0 * 1024.0)
-						m.recordSpark(projID+"/"+svcName, now.Unix(), st.CPU, memMB)
+						m.recordSpark(projID, svcName, now, st.CPU, memMB)
 					}
 					managedPIDs[int32(st.Pid)] = view
 				}
@@ -1112,7 +1154,7 @@ func (m *Manager) serviceStates(ctx context.Context, snap *config.Snapshot, now 
 					}
 				}
 			}
-			view.Sparkline = m.getSpark(projID + "/" + svcName)
+			view.Sparkline = m.getSpark(projID, svcName)
 			managedViews = append(managedViews, view)
 		}
 	}
@@ -1623,24 +1665,31 @@ func resolveWorkingDir(base, sub string) string {
 	return filepath.Join(base, sub)
 }
 
-func (m *Manager) recordSpark(key string, ts int64, cpu, memMB float64) {
+// SetHistoryStore points service metrics at the engine-wide RingStore.
+func (m *Manager) SetHistoryStore(store *monitor.RingStore) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	s := append(m.sparkHist[key], MetricSample{Timestamp: ts, CPU: cpu, MemMB: memMB})
-	if len(s) > 60 {
-		s = s[len(s)-60:]
-	}
-	m.sparkHist[key] = s
+	m.history = store
+	m.mu.Unlock()
 }
 
-func (m *Manager) getSpark(key string) []MetricSample {
+func (m *Manager) historyStore() *monitor.RingStore {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	src := m.sparkHist[key]
-	if len(src) == 0 {
-		return []MetricSample{}
+	return m.history
+}
+
+func (m *Manager) recordSpark(projectID, service string, at time.Time, cpu, memMB float64) {
+	m.historyStore().Record(monitor.ServiceHistoryKey(projectID, service), monitor.ServiceMetricSpec, at, cpu, memMB)
+}
+
+// getSpark projects the RingStore points onto the embedded sparkline.
+func (m *Manager) getSpark(projectID, service string) []MetricSample {
+	points := m.historyStore().Recent(monitor.ServiceHistoryKey(projectID, service), monitor.RecentHistoryPoints)
+	out := make([]MetricSample, 0, len(points))
+	for _, p := range points {
+		out = append(out, MetricSample{Timestamp: p.TS, CPU: p.Value(monitor.ServiceCPUPct), MemMB: p.Value(monitor.ServiceMemMB)})
 	}
-	return append([]MetricSample(nil), src...)
+	return out
 }
 
 func ancestorPIDs() map[int32]bool {
@@ -1732,7 +1781,13 @@ func developmentFolder(snap *config.Snapshot, cwd string) string {
 	}
 	normalized := normalizePathCase(cwd)
 	for _, raw := range roots {
-		root := os.ExpandEnv(raw)
+		exp := raw
+		if strings.HasPrefix(exp, "~/") || exp == "~" {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				exp = filepath.Join(home, strings.TrimPrefix(exp, "~"))
+			}
+		}
+		root := os.ExpandEnv(exp)
 		if !filepath.IsAbs(root) {
 			continue
 		}
@@ -1816,15 +1871,30 @@ func hasPortOverlap(owners []PortSlot) bool {
 	return false
 }
 
+func parseListenerIP(raw string) (ip net.IP, wildcardAll bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "*" {
+		return nil, true
+	}
+	ip = net.ParseIP(trimmed)
+	return ip, false
+}
+
 func listenerAddressesOverlap(owner, other PortSlot) bool {
 	for _, left := range owner.Addresses {
-		a := net.ParseIP(left)
-		if a == nil {
+		a, aAll := parseListenerIP(left)
+		if a == nil && !aAll {
 			continue
 		}
 		for _, right := range other.Addresses {
-			b := net.ParseIP(right)
-			if b != nil && (a.To4() != nil) == (b.To4() != nil) && (a.Equal(b) || a.IsUnspecified() || b.IsUnspecified()) {
+			b, bAll := parseListenerIP(right)
+			if b == nil && !bAll {
+				continue
+			}
+			if aAll || bAll {
+				return true
+			}
+			if (a.To4() != nil) == (b.To4() != nil) && (a.Equal(b) || a.IsUnspecified() || b.IsUnspecified()) {
 				return true
 			}
 		}

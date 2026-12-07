@@ -4,17 +4,21 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"berth/internal/config"
 	"berth/internal/projects"
-	"github.com/shirou/gopsutil/v4/process"
 )
 
 type TaskProcess struct {
 	PID       int32    `json:"pid"`
+	PPID      int32    `json:"ppid"`
+	ExePath   string   `json:"exe_path,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
 	Created   int64    `json:"created"`
 	Name      string   `json:"name"`
 	Category  string   `json:"category"`
@@ -43,13 +47,13 @@ type taskEMAState struct {
 }
 
 type taskProcMeta struct {
-	created      int64
-	name         string
-	exe          string
-	cwd          string
-	cmdline      string
-	cmdHint      string
-	baseCategory string
+	created int64
+	ppid    int32
+	name    string
+	exe     string
+	cwd     string
+	cmdline string
+	cmdHint string
 }
 
 func (e *Engine) TaskManager(ctx context.Context) (TaskManagerView, error) {
@@ -93,9 +97,7 @@ func (e *Engine) sampleTaskManager(ctx context.Context) (TaskManagerView, error)
 	sc.taskMu.Unlock()
 
 	_, monitor := sc.MonitorLines()
-	sc.mu.RLock()
-	trends := append([]VitalTrendPoint(nil), sc.trends...)
-	sc.mu.RUnlock()
+	trends := sc.recentTrends()
 	response := TaskManagerView{
 		MonitorView: MonitorView{Snapshot: monitor, Trends: trends},
 		Processes:   []TaskProcess{},
@@ -186,12 +188,14 @@ func (e *Engine) sampleTaskManager(ctx context.Context) (TaskManagerView, error)
 	}
 
 	snap, _ := e.Config.Snapshot()
+	var categories config.ProcessCategories
 	var rules []projects.ResolvedAttribution
 	if snap != nil {
+		categories = snap.ProcessCategories
 		rules = projects.AttributionRules(snap, "process")
 	}
 
-	rows, err := process.ProcessesWithContext(ctx)
+	rows, err := e.listProcesses(ctx)
 	if err != nil {
 		return response, err
 	}
@@ -216,32 +220,37 @@ func (e *Engine) sampleTaskManager(ctx context.Context) (TaskManagerView, error)
 		if !hit || meta.created != created || (created == 0 && meta.name == "") {
 			name, _ := p.NameWithContext(ctx)
 			exe, _ := p.ExeWithContext(ctx)
-			baseCat := classifyProcessCategory(name, exe)
-			var cwd, cmdline, hint string
-			// Skip expensive Cwd/Cmdline reads for obvious OS system daemons unless rules exist or runtime flagged it.
+			ppid, _ := p.PpidWithContext(ctx)
+			cwd, _ := p.CwdWithContext(ctx)
+			baseCat := classifyProcessCategory(name, exe, categories)
+			var cmdline, hint string
+			// Skip command-line reads for system daemons without attribution.
 			_, hasOverlay := overlays[p.Pid]
 			if baseCat != "system" || hasOverlay || len(rules) > 0 {
-				cwd, _ = p.CwdWithContext(ctx)
 				cmdline, _ = p.CmdlineWithContext(ctx)
 				hint = buildCmdHint(name, cmdline, cwd)
 			}
 			meta = taskProcMeta{
-				created:      created,
-				name:         name,
-				exe:          exe,
-				cwd:          cwd,
-				cmdline:      cmdline,
-				cmdHint:      hint,
-				baseCategory: baseCat,
+				created: created,
+				name:    name,
+				exe:     exe,
+				cwd:     cwd,
+				cmdline: cmdline,
+				cmdHint: hint,
+				ppid:    ppid,
 			}
 		}
 		nextMeta[p.Pid] = meta
 
+		baseCategory := classifyProcessCategory(meta.name, meta.exe, categories)
 		row := TaskProcess{
 			PID:      p.Pid,
+			PPID:     meta.ppid,
+			ExePath:  meta.exe,
+			Cwd:      meta.cwd,
 			Created:  created,
 			Name:     meta.name,
-			Category: meta.baseCategory,
+			Category: baseCategory,
 			CmdHint:  meta.cmdHint,
 		}
 
@@ -285,7 +294,7 @@ func (e *Engine) sampleTaskManager(ctx context.Context) (TaskManagerView, error)
 		}
 
 		// Priority 4: ResolvePathAttribution(cwd) / ResolvePathAttribution(exe)
-		if row.ProjectID == "" && row.Project == "" && e.Projects != nil && meta.baseCategory != "system" {
+		if row.ProjectID == "" && row.Project == "" && e.Projects != nil && baseCategory != "system" {
 			var pidStr, pName string
 			var imported bool
 			if meta.cwd != "" {
@@ -335,6 +344,7 @@ func (e *Engine) sampleTaskManager(ctx context.Context) (TaskManagerView, error)
 	}
 
 	sort.Slice(response.Processes, func(i, j int) bool { return response.Processes[i].PID < response.Processes[j].PID })
+	sc.attachTaskCulprits(response.Processes)
 
 	sc.taskMu.Lock()
 	sc.taskAt = now
@@ -392,21 +402,10 @@ var windowsSystemNames = map[string]bool{
 	"explorer": true, "lsaiso": true, "ntoskrnl": true, "wudfhost": true,
 }
 
-var devtoolPrefixes = []string{
-	"code", "cursor", "zed", "windsurf", "kiro", "goland", "idea", "pycharm", "webstorm",
-	"clion", "rustrover", "rider", "datagrip", "fleet", "devenv",
-	"pwsh", "windowsterminal", "wezterm", "alacritty", "kitty", "iterm", "warp",
-	"gopls", "tsserver", "esbuild", "vite", "webpack", "turbopack", "rust-analyzer",
-	"rustc", "cargo", "node", "deno", "bun", "pnpm", "npm", "yarn", "python", "uv",
-	"go", "javac", "java", "gradle", "mvn", "dotnet", "claude", "codex", "gemini",
-	"git", "gh", "ssh", "kubectl", "terraform", "cmake", "ninja", "clangd", "pyright",
-	"ruff", "eslint", "biome", "wails", "berth", "air", "dlv",
-}
-
-func classifyProcessCategory(name, exe string) string {
+func classifyProcessCategory(name, exe string, rules config.ProcessCategories) string {
 	low := strings.ToLower(strings.TrimSpace(name))
 	stem := strings.TrimSuffix(low, ".exe")
-	exeLow := strings.ToLower(filepath.ToSlash(strings.TrimSpace(exe)))
+	exeLow := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(exe), "\\", "/"))
 
 	// 1. Docker / WSL VM runtime
 	if strings.HasPrefix(stem, "vmmem") ||
@@ -430,13 +429,18 @@ func classifyProcessCategory(name, exe string) string {
 	}
 
 	// 3. Developer tools (non-system directory processes)
-	for _, p := range devtoolPrefixes {
+	for _, p := range rules.DevtoolPrefixes {
 		if stem == p || (len(p) >= 4 && strings.HasPrefix(stem, p)) {
 			return "devtool"
 		}
 	}
-	if stem == "wt" || strings.HasPrefix(stem, "go1.") || strings.HasPrefix(stem, "python3") {
+	if slices.Contains(rules.DevtoolExact, stem) {
 		return "devtool"
+	}
+	for _, prefix := range rules.DevtoolVersionPrefixes {
+		if strings.HasPrefix(stem, prefix) {
+			return "devtool"
+		}
 	}
 
 	return "app"

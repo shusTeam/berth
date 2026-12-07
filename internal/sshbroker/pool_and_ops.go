@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"berth/internal/monitor"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
 
@@ -249,53 +251,128 @@ func (m *Manager) GrantSessionApproval(minutes int, scope string, tok safety.Con
 	if trimmed == "" {
 		trimmed = "session"
 	}
-	hostScope := ""
-	if after, ok := strings.CutPrefix(trimmed, "host:"); ok && strings.TrimSpace(after) != "" {
-		hostScope = strings.TrimSpace(after)
-		if h, fErr := m.findHost(hostScope); fErr == nil {
-			hostScope = h.ID
+
+	var hostIDs []string
+	grantGlobal := false
+	switch {
+	case trimmed == "session" || trimmed == "agent" || trimmed == "*" || trimmed == "all":
+		grantGlobal = true
+	case strings.HasPrefix(trimmed, "hosts:"):
+		rawList := strings.TrimSpace(strings.TrimPrefix(trimmed, "hosts:"))
+		if rawList == "" {
+			return m.Stats(), safety.NewInvalidError("hosts: 作用域不能为空，请指定主机 ID 或名称")
 		}
-	} else if trimmed != "session" && trimmed != "agent" && trimmed != "*" && trimmed != "all" {
-		if h, fErr := m.findHost(trimmed); fErr == nil {
-			hostScope = h.ID
+		seen := make(map[string]struct{})
+		for _, raw := range strings.Split(rawList, ",") {
+			part := strings.TrimSpace(raw)
+			if part == "" {
+				return m.Stats(), safety.NewInvalidError("hosts: 作用域包含空的主机标识")
+			}
+			h, fErr := m.findHost(part)
+			if fErr != nil {
+				return m.Stats(), safety.NewInvalidError(fmt.Sprintf("hosts: 未找到主机 %q: %v", part, fErr))
+			}
+			if _, ok := seen[h.ID]; !ok {
+				seen[h.ID] = struct{}{}
+				hostIDs = append(hostIDs, h.ID)
+			}
 		}
+	case strings.HasPrefix(trimmed, "host:"):
+		target := strings.TrimSpace(strings.TrimPrefix(trimmed, "host:"))
+		if target == "" {
+			return m.Stats(), safety.NewInvalidError("host: 作用域不能为空，请指定主机 ID 或名称")
+		}
+		h, fErr := m.findHost(target)
+		if fErr != nil {
+			return m.Stats(), safety.NewInvalidError(fmt.Sprintf("host: 未找到主机 %q: %v", target, fErr))
+		}
+		hostIDs = []string{h.ID}
+	default:
+		h, fErr := m.findHost(trimmed)
+		if fErr != nil {
+			return m.Stats(), safety.NewInvalidError(fmt.Sprintf("未知的会话授权作用域 %q: %v", trimmed, fErr))
+		}
+		hostIDs = []string{h.ID}
 	}
 
 	m.poolMu.Lock()
 	if m.hostGrants == nil {
 		m.hostGrants = map[string]time.Time{}
 	}
-	if hostScope != "" {
-		m.hostGrants[hostScope] = until
-	} else {
+	if grantGlobal {
 		m.grantUntil = until
 		m.grantScope = trimmed
+	} else {
+		for _, hid := range hostIDs {
+			m.hostGrants[hid] = until
+		}
 	}
 	m.poolMu.Unlock()
 	return m.Stats(), nil
 }
 
 func (m *Manager) RevokeSessionApproval(scope ...string) PoolStats {
-	target := ""
+	rawScope := ""
 	if len(scope) > 0 {
-		target = strings.TrimSpace(scope[0])
-		target = strings.TrimPrefix(target, "host:")
-		if target != "" && target != "all" && target != "*" {
-			if h, err := m.findHost(target); err == nil {
-				target = h.ID
+		rawScope = strings.TrimSpace(scope[0])
+	}
+	revokeGlobal := rawScope == "" || rawScope == "all" || rawScope == "*" || rawScope == "session" || rawScope == "agent"
+	var revokeIDs []string
+	if !revokeGlobal {
+		switch {
+		case strings.HasPrefix(rawScope, "hosts:"):
+			rawList := strings.TrimSpace(strings.TrimPrefix(rawScope, "hosts:"))
+			if rawList != "" {
+				for _, raw := range strings.Split(rawList, ",") {
+					part := strings.TrimSpace(raw)
+					if part == "" {
+						continue
+					}
+					if h, err := m.findHost(part); err == nil {
+						revokeIDs = append(revokeIDs, h.ID)
+					} else {
+						revokeIDs = append(revokeIDs, part)
+					}
+				}
+			}
+		case strings.HasPrefix(rawScope, "host:"):
+			target := strings.TrimSpace(strings.TrimPrefix(rawScope, "host:"))
+			if target != "" {
+				if h, err := m.findHost(target); err == nil {
+					revokeIDs = append(revokeIDs, h.ID)
+				} else {
+					revokeIDs = append(revokeIDs, target)
+				}
+			}
+		default:
+			if h, err := m.findHost(rawScope); err == nil {
+				revokeIDs = append(revokeIDs, h.ID)
+			} else {
+				revokeIDs = append(revokeIDs, rawScope)
 			}
 		}
 	}
+
 	m.poolMu.Lock()
-	if target == "" || target == "all" || target == "*" || target == "session" || target == "agent" {
+	if revokeGlobal {
 		m.grantUntil = time.Time{}
 		m.grantScope = ""
 		clear(m.hostGrants)
 	} else {
-		delete(m.hostGrants, target)
+		for _, id := range revokeIDs {
+			delete(m.hostGrants, id)
+		}
 	}
 	m.poolMu.Unlock()
 	return m.Stats()
+}
+
+// requireHostConfirm 统一按目标主机核验操作授权（有效单机/会话批准或本次确认凭证）。
+func (m *Manager) requireHostConfirm(h HostEntry, tok safety.ConfirmToken, action string) error {
+	if m.HasActiveApprovalFor(h.ID) {
+		return nil
+	}
+	return safety.RequireConfirmed(tok, action)
 }
 
 func (m *Manager) approvalStatusLocked(hostID string) (bool, int) {
@@ -1365,6 +1442,22 @@ func (m *Manager) CachedProbe(hostID string) HostProbeSnapshot {
 	return m.probes[hostID]
 }
 
+// probeHistory projects the RingStore points onto the embedded snapshot history.
+func probeHistory(points []monitor.HistoryPoint) []ProbeTrendPoint {
+	out := make([]ProbeTrendPoint, 0, len(points))
+	for _, p := range points {
+		out = append(out, ProbeTrendPoint{
+			At:         p.TS * 1000,
+			CPUPercent: int(math.Round(p.Value(monitor.HostCPUPct))),
+			MemPercent: int(math.Round(p.Value(monitor.HostMemPct))),
+			NetRxBps:   int64(p.Value(monitor.HostNetRxBps)),
+			NetTxBps:   int64(p.Value(monitor.HostNetTxBps)),
+			LatencyMS:  int64(p.Value(monitor.HostLatencyMS)),
+		})
+	}
+	return out
+}
+
 func (m *Manager) storeProbeSnapshot(snap HostProbeSnapshot, now time.Time, rxBytes, txBytes uint64, hasNet bool) {
 	m.probesMu.Lock()
 	if m.probes == nil {
@@ -1373,36 +1466,29 @@ func (m *Manager) storeProbeSnapshot(snap HostProbeSnapshot, now time.Time, rxBy
 	if m.netSamples == nil {
 		m.netSamples = map[string]netSampleState{}
 	}
-	if m.probeHist == nil {
-		m.probeHist = map[string][]ProbeTrendPoint{}
-	}
+	netKnown := false
 	if snap.Reachable && hasNet {
 		if prev, ok := m.netSamples[snap.HostID]; ok {
 			dt := now.Sub(prev.at).Seconds()
 			if dt >= 0.25 && rxBytes >= prev.rxBytes && txBytes >= prev.txBytes {
 				snap.NetRxBps = int64(float64(rxBytes-prev.rxBytes) / dt)
 				snap.NetTxBps = int64(float64(txBytes-prev.txBytes) / dt)
+				netKnown = true
 			}
 		}
 		m.netSamples[snap.HostID] = netSampleState{at: now, rxBytes: rxBytes, txBytes: txBytes}
 	}
+	key := monitor.HostHistoryKey(snap.HostID)
 	if snap.Reachable {
-		hist := append(m.probeHist[snap.HostID], ProbeTrendPoint{
-			At:         now.UnixMilli(),
-			CPUPercent: snap.CPUPercent,
-			MemPercent: snap.MemPercent,
-			NetRxBps:   snap.NetRxBps,
-			NetTxBps:   snap.NetTxBps,
-			LatencyMS:  snap.LatencyMS,
-		})
-		if len(hist) > 60 {
-			hist = append([]ProbeTrendPoint(nil), hist[len(hist)-60:]...)
+		rx, tx := math.NaN(), math.NaN()
+		if netKnown {
+			rx, tx = float64(snap.NetRxBps), float64(snap.NetTxBps)
 		}
-		m.probeHist[snap.HostID] = hist
-		snap.History = append([]ProbeTrendPoint(nil), hist...)
-	} else if prevHist := m.probeHist[snap.HostID]; len(prevHist) > 0 {
-		snap.History = append([]ProbeTrendPoint(nil), prevHist...)
+		m.history.Record(key, monitor.HostProbeSpec, now, float64(snap.CPUPercent), float64(snap.MemPercent), rx, tx, float64(snap.LatencyMS))
+	} else {
+		m.history.RecordGap(key, monitor.HostProbeSpec, now)
 	}
+	snap.History = probeHistory(m.history.Recent(key, monitor.RecentHistoryPoints))
 	m.probes[snap.HostID] = snap
 	cb := m.onProbes
 	cloned := m.cloneProbesLocked()

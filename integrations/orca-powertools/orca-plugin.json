@@ -1,0 +1,54 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "id": "powertools",
+  "name": "Berth Powertools",
+  "version": "0.1.0",
+  "description": "推理自动展开、免 Key 谷歌微软双引擎翻译，以及 Codex 分级审查与子代理活动概览面板",
+  "engines": {
+    "orca": ">=1.4.274"
+  },
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "secrets:own" },
+    { "kind": "notifications:show" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "overview",
+        "title": "协作与审查概览",
+        "icon": "bot",
+        "ui": "html",
+        "entry": "panel.html"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "powertools-status",
+        "text": "Powertools 待命",
+        "tooltip": "Berth Powertools 推理展开、翻译与 Codex 审查概览",
+        "command": "powertools.openOverview"
+      }
+    ],
+    "commands": [
+      { "id": "powertools.openOverview", "title": "打开协作与审查概览" },
+      { "id": "powertools.toggleReasoning", "title": "切换推理自动展开" },
+      { "id": "powertools.translateSelection", "title": "翻译当前选中文本" },
+      { "id": "powertools.reviewDiff", "title": "发起审查：审本次改动" },
+      { "id": "powertools.reviewPlan", "title": "发起审查：审当前方案" },
+      { "id": "powertools.patchShortcut", "title": "修补 Orca 快捷方式调试端口" }
+    ],
+    "events": [
+      { "on": "workspace.changed" },
+      { "on": "agent.status.changed" }
+    ],
+    "settings": []
+  }
+}

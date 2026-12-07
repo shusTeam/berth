@@ -7,7 +7,6 @@ export type LocalePref = "system" | "zh-CN" | "en-US";
 export type EffectiveLocale = "zh-CN" | "en-US";
 
 export const LOCALE_STORAGE_KEY = "berth.locale.pref";
-const APPEARANCE_CACHE_KEY = "berth.cache.v2.appearance";
 
 export function normalizeLocalePref(raw?: string | null): LocalePref {
   const val = (raw ?? "").trim().toLowerCase();
@@ -16,16 +15,8 @@ export function normalizeLocalePref(raw?: string | null): LocalePref {
   return "system";
 }
 
-function detectNonBrowserOrTest(): boolean {
-  if (typeof process !== "undefined" && Boolean(process.env?.VITEST)) return true;
-  if (typeof navigator === "undefined") return true;
-  return /jsdom|Node\.js/i.test(navigator.userAgent ?? "");
-}
-
 export function resolveEffectiveLocale(pref: LocalePref): EffectiveLocale {
   if (pref === "zh-CN" || pref === "en-US") return pref;
-  // Keep "zh-CN" as the default "system" locale in Vitest (node & jsdom) where navigator.language is "en-US".
-  if (detectNonBrowserOrTest()) return "zh-CN";
   if (typeof navigator !== "undefined") {
     const lang = (navigator.languages?.[0] ?? navigator.language ?? "").trim().toLowerCase();
     if (lang.startsWith("zh")) return "zh-CN";
@@ -39,11 +30,6 @@ function readInitialPref(): LocalePref {
   try {
     const direct = localStorage.getItem(LOCALE_STORAGE_KEY);
     if (direct) return normalizeLocalePref(direct);
-    const cached = localStorage.getItem(APPEARANCE_CACHE_KEY);
-    if (cached) {
-      const parsed = JSON.parse(cached) as { locale?: unknown };
-      if (typeof parsed.locale === "string") return normalizeLocalePref(parsed.locale);
-    }
   } catch {
     // ignore invalid cache
   }
@@ -146,10 +132,17 @@ export function useI18n(): {
 } {
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const setLocalePref = useCallback((next: LocalePref) => applyLocalePref(next, { persist: true }), []);
+  const translate = useCallback(
+    (key: MessageKey, params?: Record<string, string | number>) => {
+      void snap.locale;
+      return t(key, params);
+    },
+    [snap.locale],
+  );
   return {
     pref: snap.pref,
     locale: snap.locale,
     setLocalePref,
-    t,
+    t: translate,
   };
 }

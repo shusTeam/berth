@@ -22,9 +22,18 @@ const REMOVED_VARS = [
   "color-text-secondary", "color-border-strong", "color-border-subtle", "color-panel-subtle",
   "color-accent-text", "color-danger-text", "color-drift", "color-drift-text", "color-drift-soft",
   "color-warn-text", "color-ok-text", "color-pill", "color-pill-hover", "color-sunken", "color-raised",
-  "color-rail", "color-faint", "color-mark", "color-seg-thumb", "color-specular", "color-glass",
+  "color-rail", "color-mark", "color-seg-thumb", "color-specular", "color-glass",
   "color-hover", "color-active", "color-focus-ring", "color-on-accent", "color-win-close",
   "color-unknown", "color-info", "color-info-soft", "color-teal", "color-strip-dark", "color-strip-ink", "color-strip-chip",
+  "activity-log-max-h", "activity-track-w", "att-icon-box", "db-preview-max-h", "db-side-w", "diff-max-h", "drawer-w",
+  "font-body-step-wide", "font-display-step-wide", "font-heading-step-wide", "font-title-step-wide", "form-input-max-w",
+  "git-diff-max-h", "git-graph-row-h", "git-wb-list-w-wide", "git-wb-side-w-wide", "kpi-min-w", "log-split-w",
+  "mat-bezel-bg", "mat-bezel-primary-bg", "mat-highlight-top", "mat-seg-thumb", "mat-shadow-bezel", "mat-shadow-primary",
+  "mat-specular-soft", "mat-stripe-incomplete", "menu-min-w", "min-runtime-card-w", "palette-bezel-bottom", "palette-bezel-top",
+  "palette-specular-soft", "plugin-tile-min-w", "right-pane-inspector-w", "right-pane-min-w", "sheet-wide-max-w",
+  "sheet-workbench-max-w", "spark-h", "spark-sm-w", "ssh-tile-min-h", "ssh-vault-card-h", "storage-cat-icon",
+  "task-vital-min-w", "tray-w", "wb-launcher-max-w", "wb-tab-h", "wb-tab-max-w", "wb-tabbar-h", "wide-side-w",
+  "wide-space-gap", "wide-space-gap-sm", "wide-space-gutter", "z-popover",
 ];
 const REMOVED_RE = new RegExp("--(" + REMOVED_VARS.join("|") + ")(?![a-zA-Z0-9-])");
 const DISABLED_OPACITY_LITERAL = /opacity:\s*["']?0?\.(36|4|42|45|48)\b/;

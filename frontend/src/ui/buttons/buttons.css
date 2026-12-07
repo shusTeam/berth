@@ -1,0 +1,279 @@
+/* buttons 类别公共样式：扁平原生控件，类名统一 ui- 前缀。 */
+@keyframes berth-ui-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ui-focus:focus-visible {
+  outline: var(--stroke-1) solid var(--color-accent);
+  outline-offset: var(--stroke-1);
+  box-shadow: 0 0 0 var(--stroke-3) var(--mat-focus-ring);
+}
+
+/* Pressable 可点击区域底座：重置原生 button 的 UA 外观；:where() 零优先级，调用方类任意声明均可覆盖。
+   刻意不写 display：UA 默认 inline-block 在网格/弹性项目里块化行为与被替换的 div/span 一致，布局由调用方类决定。 */
+:where(.ui-pressable) {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  cursor: default;
+}
+
+.ui-pressable:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.ui-icon-svg {
+  width: var(--icon-box);
+  height: var(--icon-box);
+  overflow: visible;
+  display: block;
+  flex: none;
+}
+
+.ui-mac-spinner {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  display: block;
+  flex: none;
+  color: currentColor;
+  animation: berth-ui-spin var(--motion-spin) steps(12, end) infinite;
+}
+
+.ui-btn-spinner {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+  flex: none;
+}
+
+.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--ctrl-h);
+  padding: 0 var(--space-4);
+  border: var(--stroke-1) solid transparent;
+  border-radius: var(--radius-xs);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--font-body);
+  font-weight: var(--weight-regular);
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  cursor: default;
+  user-select: none;
+  box-shadow: none;
+  transition: transform var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) var(--ease-standard);
+}
+
+.ui-btn .ui-icon-svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.ui-btn--primary {
+  background: var(--color-accent);
+  border-color: transparent;
+  color: var(--mat-on-accent);
+  font-weight: var(--weight-strong);
+}
+
+.ui-btn--secondary {
+  background: var(--mat-field);
+  border-color: var(--mat-border-hover);
+  color: var(--color-text);
+}
+
+.ui-btn--secondary:hover:not(:disabled) {
+  background: var(--mat-hover);
+}
+
+:root[data-theme="dark"] .ui-btn--secondary {
+  background: var(--mat-surface-hover);
+  border-color: var(--mat-border-hover);
+}
+
+:root[data-theme="dark"] .ui-btn--secondary:hover:not(:disabled) {
+  background: var(--mat-active);
+}
+
+:root[data-theme="dark"] .ui-btn--secondary:disabled,
+:root[data-theme="dark"] .ui-btn--secondary:disabled:hover {
+  background: var(--mat-surface-hover);
+}
+
+.ui-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-text);
+}
+
+.ui-btn--ghost:hover:not(:disabled),
+.ui-btn--danger:hover:not(:disabled) {
+  background: var(--mat-hover);
+}
+
+.ui-btn--danger {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-danger);
+}
+
+.ui-btn--danger-solid {
+  background: var(--color-danger);
+  border-color: transparent;
+  color: var(--mat-on-danger);
+  font-weight: var(--weight-strong);
+}
+
+.ui-btn:active:not(:disabled) {
+  transform: scale(var(--scale-press));
+}
+
+.ui-btn:disabled {
+  opacity: var(--opacity-disabled);
+  background-image: none;
+}
+
+.ui-btn--primary:disabled,
+.ui-btn--primary:disabled:hover {
+  background: var(--color-accent);
+}
+
+.ui-btn--secondary:disabled,
+.ui-btn--secondary:disabled:hover {
+  background: var(--mat-field);
+}
+
+.ui-btn--ghost:disabled,
+.ui-btn--ghost:disabled:hover,
+.ui-btn--danger:disabled,
+.ui-btn--danger:disabled:hover {
+  background: transparent;
+}
+
+.ui-btn--danger-solid:disabled,
+.ui-btn--danger-solid:disabled:hover {
+  background: var(--color-danger);
+}
+
+.ui-btn--lg {
+  height: var(--ctrl-md);
+}
+
+.ui-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ui-btn-disabled-tip-wrap {
+  display: inline-flex;
+  flex: none;
+}
+
+.ui-btn-disabled-tip-wrap > button:disabled {
+  pointer-events: none;
+}
+
+.ui-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctrl-sm);
+  height: var(--ctrl-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-xs);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--color-muted);
+  flex: none;
+  cursor: default;
+  transition: transform var(--motion-fast) var(--ease-standard), background-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard), opacity var(--motion-fast) var(--ease-standard);
+}
+
+.ui-icon-btn .ui-icon-svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.ui-icon-btn:hover:not(:disabled) {
+  background: var(--mat-hover);
+  color: var(--color-text);
+}
+
+.ui-icon-btn:active:not(:disabled) {
+  transform: scale(var(--scale-press));
+}
+
+.ui-icon-btn[data-active="true"],
+.ui-icon-btn[aria-pressed="true"] {
+  background: var(--mat-active);
+  color: var(--color-text);
+}
+
+.ui-icon-btn:disabled {
+  opacity: var(--opacity-disabled);
+}
+
+.ui-icon-btn:disabled:hover {
+  background: transparent;
+  color: var(--color-muted);
+}
+
+.ui-icon-spin-wrap {
+  display: inline-grid;
+  place-items: center;
+}
+
+.ui-icon-spin-wrap[data-spinning="true"] {
+  animation: berth-ui-spin var(--motion-spin) linear infinite;
+}
+
+@container workspace (max-width: 761px) {
+  .ui-btn--compact-narrow {
+    padding: 0;
+    inline-size: var(--ctrl-sm);
+    min-inline-size: var(--ctrl-sm);
+  }
+
+  .ui-btn--compact-narrow > .ui-btn-label {
+    display: none;
+  }
+}
+
+@container workspace (max-width: 641px) {
+  .ui-btn--compact-compact {
+    padding: 0;
+    inline-size: var(--ctrl-sm);
+    min-inline-size: var(--ctrl-sm);
+  }
+
+  .ui-btn--compact-compact > .ui-btn-label {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-mac-spinner,
+  .ui-icon-spin-wrap[data-spinning="true"] {
+    animation: none;
+  }
+
+  .ui-btn:not(:disabled):active,
+  .ui-icon-btn:not(:disabled):active {
+    transform: none;
+  }
+}

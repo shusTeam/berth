@@ -213,7 +213,7 @@ func (m *Manager) RunHostMigration(ctx context.Context, spec MigrationSpec, tok 
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "执行跨主机零停机迁移"); err != nil {
+	if err := m.CheckMigrationConfirm(spec, tok); err != nil {
 		retErr = err
 		return MigrationReport{}, err
 	}

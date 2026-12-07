@@ -353,3 +353,89 @@ skip_if_unchanged = false
 		t.Fatal("expected ResumeFrom to be rejected after HEAD changed")
 	}
 }
+
+func TestStartJobAssignsTraceIDSynchronouslyAndFlushesSpans(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	tel, err := telemetry.NewManager(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tel.Shutdown(ctx) }()
+
+	cfg, err := config.NewStore(dataDir, tel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cfg.Close() }()
+
+	mgr := New(dataDir, cfg, tel)
+	defer mgr.Close()
+
+	terminalNotified := make(chan Run, 4)
+	mgr.SetOnChange(func(r Run) {
+		if r.Status != "running" {
+			select {
+			case terminalNotified <- r:
+			default:
+			}
+		}
+	})
+
+	run, err := mgr.StartJob(ctx, JobSpec{
+		Category: "diagnostic",
+		ActionID: "sync_trace_job",
+		Title:    "同步 Trace 测试任务",
+		Steps:    []string{"步骤一"},
+	}, func(jobCtx context.Context, ctl *JobController) (any, string, bool, error) {
+		ctl.Step(0, "running", 50)
+		_, child := tel.StartFlow(jobCtx, "子步骤执行")
+		telemetry.EndSpan(child, nil)
+		ctl.Step(0, "succeeded", 100)
+		return map[string]bool{"ok": true}, "", false, nil
+	})
+	if err != nil {
+		t.Fatalf("StartJob: %v", err)
+	}
+	if len(run.TraceID) != 32 {
+		t.Fatalf("expected non-empty 32-hex TraceID immediately upon StartJob return, got %q", run.TraceID)
+	}
+
+	var done Run
+	select {
+	case done = <-terminalNotified:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("timed out waiting for terminal notification on run %s", run.ID)
+	}
+	if done.Status != "succeeded" {
+		t.Fatalf("expected job succeeded, got %+v", done)
+	}
+
+	// Immediately upon observing terminal run status, root span and child span must already be ended and readable.
+	spans, err := tel.ReadTraceSpans(run.TraceID)
+	if err != nil {
+		t.Fatalf("ReadTraceSpans: %v", err)
+	}
+	if len(spans) < 2 {
+		t.Fatalf("expected >= 2 spans (root + child) in trace %s, got %+v", run.TraceID, spans)
+	}
+	var rootSpan, childSpan *telemetry.TraceSpanView
+	for i := range spans {
+		sp := &spans[i]
+		if sp.Name == "同步 Trace 测试任务" && sp.ParentSpanID == "" {
+			rootSpan = sp
+		}
+		if sp.Name == "子步骤执行" {
+			childSpan = sp
+		}
+	}
+	if rootSpan == nil {
+		t.Fatalf("expected root span '同步 Trace 测试任务' with empty parent_span_id immediately upon terminal status, got %+v", spans)
+	}
+	if childSpan == nil {
+		t.Fatalf("expected child span '子步骤执行' in trace %s, got %+v", run.TraceID, spans)
+	}
+	if childSpan.ParentSpanID != rootSpan.SpanID {
+		t.Fatalf("expected child span parent_span_id %q to match root span_id %q (spans=%+v)", childSpan.ParentSpanID, rootSpan.SpanID, spans)
+	}
+}

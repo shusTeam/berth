@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"berth/internal/safety"
@@ -18,7 +19,7 @@ const (
 	profileEnd   = "# <<< berth environment <<<"
 )
 
-var exportLineRe = regexp.MustCompile(`^export ([A-Za-z_][A-Za-z0-9_]*)="(.*)"$`)
+var exportLineRe = regexp.MustCompile(`^export ([A-Za-z_][A-Za-z0-9_]*)=(.+)$`)
 
 type SystemEnvStore struct {
 	ProfilePath string
@@ -27,6 +28,28 @@ type SystemEnvStore struct {
 func NewSystemEnvStore() EnvStore {
 	home, _ := os.UserHomeDir()
 	return &SystemEnvStore{ProfilePath: filepath.Join(home, ".zprofile")}
+}
+
+func stripUnixPathRef(raw string) string {
+	parts := strings.Split(raw, string(os.PathListSeparator))
+	kept := make([]string, 0, len(parts))
+	for _, p := range parts {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" || trimmed == "$PATH" || trimmed == "${PATH}" {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return strings.Join(kept, string(os.PathListSeparator))
+}
+
+func formatUnixPathExport(entries string) string {
+	clean := stripUnixPathRef(entries)
+	if clean == "" {
+		return ""
+	}
+	// 始终保留系统现有 $PATH，避免覆盖登录 Shell 的默认命令搜索路径。
+	return clean + ":$PATH"
 }
 
 func (s *SystemEnvStore) split() (string, map[string]string, error) {
@@ -45,9 +68,28 @@ func (s *SystemEnvStore) split() (string, map[string]string, error) {
 		inner := text[bIdx+len(profileBegin) : eIdx]
 		for _, line := range strings.Split(inner, "\n") {
 			m := exportLineRe.FindStringSubmatch(strings.TrimSpace(line))
-			if len(m) == 3 {
-				vals[m[1]] = m[2]
+			if len(m) != 3 {
+				continue
 			}
+			key := m[1]
+			rawVal := strings.TrimSpace(m[2])
+			val := rawVal
+			if strings.HasPrefix(rawVal, `"`) && strings.HasSuffix(rawVal, `"`) {
+				if unq, uErr := strconv.Unquote(rawVal); uErr == nil {
+					val = unq
+				} else if len(rawVal) >= 2 {
+					val = rawVal[1 : len(rawVal)-1]
+				}
+			} else if strings.HasPrefix(rawVal, `'`) && strings.HasSuffix(rawVal, `'`) && len(rawVal) >= 2 {
+				val = rawVal[1 : len(rawVal)-1]
+			}
+			if key == "PATH" {
+				val = stripUnixPathRef(val)
+				if val == "" {
+					continue
+				}
+			}
+			vals[key] = val
 		}
 		after := eIdx + len(profileEnd)
 		if after < len(text) && text[after] == '\n' {
@@ -58,26 +100,54 @@ func (s *SystemEnvStore) split() (string, map[string]string, error) {
 	return text, vals, nil
 }
 
+func (s *SystemEnvStore) resolveTargetAndMode() (string, os.FileMode) {
+	target := s.ProfilePath
+	mode := os.FileMode(0o644)
+	if lfi, err := os.Lstat(target); err == nil {
+		if lfi.Mode()&os.ModeSymlink != 0 {
+			if resolved, rErr := filepath.EvalSymlinks(target); rErr == nil && resolved != "" {
+				target = resolved
+			}
+		}
+		if fi, sErr := os.Stat(target); sErr == nil {
+			if perm := fi.Mode().Perm(); perm != 0 {
+				mode = perm
+			}
+		}
+	}
+	return target, mode
+}
+
 func (s *SystemEnvStore) write(rest string, vals map[string]string) error {
 	var block string
 	if len(vals) > 0 {
 		keys := make([]string, 0, len(vals))
 		for k := range vals {
+			if k == "PATH" && stripUnixPathRef(vals[k]) == "" {
+				continue
+			}
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		var b strings.Builder
-		b.WriteString(profileBegin + "\n")
-		for _, k := range keys {
-			fmt.Fprintf(&b, "export %s=%q\n", k, vals[k])
+		if len(keys) > 0 {
+			var b strings.Builder
+			b.WriteString(profileBegin + "\n")
+			for _, k := range keys {
+				v := vals[k]
+				if k == "PATH" {
+					v = formatUnixPathExport(v)
+				}
+				fmt.Fprintf(&b, "export %s=%q\n", k, v)
+			}
+			b.WriteString(profileEnd + "\n")
+			block = b.String()
 		}
-		b.WriteString(profileEnd + "\n")
-		block = b.String()
 	}
 	if rest != "" && !strings.HasSuffix(rest, "\n") {
 		rest += "\n"
 	}
-	return safety.WriteFileAtomic(s.ProfilePath, []byte(rest+block), 0o600)
+	target, mode := s.resolveTargetAndMode()
+	return safety.WriteFileAtomic(target, []byte(rest+block), mode)
 }
 
 func (s *SystemEnvStore) GetUser(name string) (string, bool, error) {
@@ -93,6 +163,14 @@ func (s *SystemEnvStore) SetUser(name, value string) error {
 	rest, vals, err := s.split()
 	if err != nil {
 		return err
+	}
+	if name == "PATH" {
+		clean := stripUnixPathRef(value)
+		if clean == "" {
+			delete(vals, name)
+			return s.write(rest, vals)
+		}
+		value = clean
 	}
 	vals[name] = value
 	return s.write(rest, vals)

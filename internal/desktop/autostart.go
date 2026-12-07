@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"berth/internal/safety"
+	"berth/internal/telemetry"
 )
 
 func (s *Service) GetAutostart() bool {
@@ -40,30 +41,31 @@ func init() {
 	})
 }
 
-func (s *Service) SaveAutostart(enabled, confirmed bool) error {
+func (s *Service) SaveAutostart(enabled, confirmed bool) (err error) {
 	tok := safety.ConfirmToken{Confirmed: confirmed}
-	if err := safety.RequireConfirmed(tok, "修改 Berth 开机自启"); err != nil {
-		return err
+	if cErr := safety.RequireConfirmed(tok, "修改 Berth 开机自启"); cErr != nil {
+		return cErr
 	}
 	if os.Getenv("BERTH_DATA_DIR") != "" {
 		return safety.NewBlockedError("isolated_data", "隔离实例不能改动开机自启")
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
+	exe, eErr := os.Executable()
+	if eErr != nil {
+		return eErr
 	}
-	before, err := readAutostart(exe)
-	if err != nil || before == enabled {
-		return err
+	before, rErr := readAutostart(exe)
+	if rErr != nil || before == enabled {
+		return rErr
 	}
-	ctx, span := s.engine.Telemetry.StartFlow(context.Background(), "修改桌面开机自启")
-	defer span.End()
+	ctx, span := s.startFlow(context.Background(), "修改桌面开机自启")
+	defer func() { telemetry.EndSpan(span, err) }()
 	if enabled {
-		if _, err := safety.ApproveCommand(s.engine.DataDir, "desktop-autostart", "berth", "daemon", exe+" --tray", "", tok); err != nil {
+		if _, aErr := safety.ApproveCommand(s.engine.DataDir, "desktop-autostart", "berth", "daemon", exe+" --tray", "", tok); aErr != nil {
+			err = aErr
 			return err
 		}
 	}
-	_, err = safety.RunJournaled(ctx, s.engine.DataDir, "修改桌面开机自启", span.SpanContext().TraceID().String(), tok, []safety.TxStep{{
+	_, err = safety.RunJournaled(ctx, s.engine.DataDir, "修改桌面开机自启", telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{
 		Kind: "desktop_autostart", Target: exe, Summary: "更新当前用户登录启动项", Payload: autostartBackup{exe, before},
 		Apply:    func(context.Context) error { return writeAutostart(exe, enabled) },
 		Rollback: func(context.Context) error { return writeAutostart(exe, before) },

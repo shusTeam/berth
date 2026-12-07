@@ -47,8 +47,12 @@ type stubMedia struct {
 }
 
 func (s stubMedia) MediaOf(p string) string {
-	if s.hddPrefix != "" && strings.HasPrefix(strings.ToLower(p), strings.ToLower(s.hddPrefix)) {
-		return "hdd"
+	if s.hddPrefix != "" {
+		rp := strings.ToLower(resolveRealPath(p))
+		rh := strings.ToLower(resolveRealPath(s.hddPrefix))
+		if strings.HasPrefix(rp, rh) || strings.HasPrefix(strings.ToLower(p), strings.ToLower(s.hddPrefix)) {
+			return "hdd"
+		}
 	}
 	return "ssd"
 }
@@ -71,7 +75,7 @@ func TestPathHygienePreservesUnexpandedAndMissingDirs(t *testing.T) {
 		machDir,     // 与机器 PATH 重复：应移除
 		unexpanded,  // ADR 0006：未展开变量必须保留
 		missingDir,  // ADR 0006：不存在目录只提示，绝不自动删除
-	}, ";")
+	}, string(os.PathListSeparator))
 
 	cleaned, removed, missingAdv := analyzePathHygiene(userPath, machDir)
 	if len(removed) != 2 {

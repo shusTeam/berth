@@ -22,6 +22,8 @@ import (
 	"berth/internal/projects"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type Request struct {
@@ -481,31 +483,31 @@ func (m *Manager) Start(ctx context.Context, r Request) (Run, error) {
 	if source == "" {
 		source = "IPC 调用"
 	}
-	run := Run{ID: id, ProjectID: r.ProjectID, ActionID: r.ActionID, Worktree: c.worktree, Category: c.action.Category, Title: c.action.Title, Source: source, Status: "running", FailedStep: -1, StartedAt: time.Now().UTC(), TraceID: telemetry.TraceIDFromContext(ctx), RequestKey: requestKey}
+	spanCtx, rootSpan := m.telemetry.StartFlow(ctx, "项目动作: "+c.action.Title)
+	run := Run{ID: id, ProjectID: r.ProjectID, ActionID: r.ActionID, Worktree: c.worktree, Category: c.action.Category, Title: c.action.Title, Source: source, Status: "running", FailedStep: -1, StartedAt: time.Now().UTC(), TraceID: telemetry.TraceIDFromContext(spanCtx), RequestKey: requestKey}
 	if len(c.action.Steps) > 0 {
 		for _, st := range c.action.Steps {
 			run.Steps = append(run.Steps, StepRun{ID: st.ID, Title: st.Title, Status: "pending"})
 		}
 	}
 	if err = m.save(run); err != nil {
+		telemetry.EndSpan(rootSpan, err)
 		m.mu.Unlock()
 		return Run{}, err
 	}
-	runCtx, cancelRun := context.WithCancel(telemetry.ExtractTraceparent(m.ctx, telemetry.InjectTraceparent(ctx)))
+	runCtx, cancelRun := context.WithCancel(telemetry.ExtractTraceparent(m.ctx, telemetry.InjectTraceparent(spanCtx)))
 	m.active[id] = run
 	m.cancels[id] = cancelRun
 	m.wg.Add(1)
 	m.mu.Unlock()
 	m.notify(run)
-	go m.run(runCtx, cancelRun, run, r, c)
+	go m.run(runCtx, cancelRun, rootSpan, run, r, c)
 	return publicRun(run), nil
 }
 
-func (m *Manager) run(ctx context.Context, cancelRun context.CancelFunc, run Run, req Request, c command) {
+func (m *Manager) run(ctx context.Context, cancelRun context.CancelFunc, rootSpan trace.Span, run Run, req Request, c command) {
 	defer m.wg.Done()
 	defer cancelRun()
-	ctx, span := m.telemetry.StartFlow(ctx, "执行项目动作")
-	defer func() { telemetry.EndSpan(span, errorFromRun(run)) }()
 	if len(c.action.Steps) > 0 {
 		run.Result, run.Error = m.executePipeline(ctx, &run, req, c)
 	} else {
@@ -531,6 +533,7 @@ func (m *Manager) run(ctx context.Context, cancelRun context.CancelFunc, run Run
 	delete(m.cancels, run.ID)
 	m.mu.Unlock()
 	m.telemetry.Audit(ctx, "执行项目动作", req.ActionID, req.ProjectID, run.Status, map[string]string{"run_id": run.ID})
+	telemetry.EndSpan(rootSpan, errorFromRun(run))
 	m.notify(run)
 }
 

@@ -28,14 +28,11 @@ func TestSampleEvery(t *testing.T) {
 
 // Only cmd/ may import plugins; the core runs and tests without any.
 func TestCoreDoesNotImportPlugins(t *testing.T) {
-	if _, err := exec.LookPath("go"); err != nil {
-		t.Skip("go tool unavailable")
-	}
 	cmd := exec.Command("go", "list", "-deps", "berth/internal/...")
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod")
-	out, err := cmd.Output()
+	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Skipf("go list failed: %v", err)
+		t.Fatalf("go list failed: %v\n%s", err, out)
 	}
 	for _, pkg := range strings.Fields(string(out)) {
 		if strings.HasPrefix(pkg, "berth/plugins") {

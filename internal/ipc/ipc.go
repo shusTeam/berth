@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,13 +24,15 @@ const ProtocolVersion = 1
 type HandlerFunc func(ctx context.Context, method string, params json.RawMessage) (any, error)
 
 type Request struct {
-	JSONRPC     string          `json:"jsonrpc"`
-	Protocol    int             `json:"protocol"`
-	Token       string          `json:"token"`
-	Traceparent string          `json:"traceparent,omitempty"`
-	Method      string          `json:"method"`
-	Params      json.RawMessage `json:"params,omitempty"`
-	ID          uint64          `json:"id"`
+	JSONRPC         string          `json:"jsonrpc"`
+	Protocol        int             `json:"protocol"`
+	Token           string          `json:"token"`
+	RequireSandbox  bool            `json:"require_sandbox,omitempty"`
+	ExpectedDataDir string          `json:"expected_data_dir,omitempty"`
+	Traceparent     string          `json:"traceparent,omitempty"`
+	Method          string          `json:"method"`
+	Params          json.RawMessage `json:"params,omitempty"`
+	ID              uint64          `json:"id"`
 }
 
 type RPCError struct {
@@ -48,13 +51,14 @@ type Response struct {
 }
 
 type Server struct {
-	dataDir string
-	token   string
-	tel     *telemetry.Manager
-	handler HandlerFunc
-	ln      platformListener
-	closed  atomic.Bool
-	wg      sync.WaitGroup
+	dataDir   string
+	token     string
+	isSandbox bool
+	tel       *telemetry.Manager
+	handler   HandlerFunc
+	ln        platformListener
+	closed    atomic.Bool
+	wg        sync.WaitGroup
 }
 
 type platformListener interface {
@@ -103,15 +107,43 @@ func StartServer(dataDir string, tel *telemetry.Manager, handler HandlerFunc) (*
 		return nil, err
 	}
 	s := &Server{
-		dataDir: dataDir,
-		token:   tok,
-		tel:     tel,
-		handler: handler,
-		ln:      ln,
+		dataDir:   dataDir,
+		token:     tok,
+		isSandbox: defaultSandboxMode,
+		tel:       tel,
+		handler:   handler,
+		ln:        ln,
 	}
 	s.wg.Add(1)
 	go s.acceptLoop()
 	return s, nil
+}
+
+// SetSandboxModeForTest 允许测试显式切换服务端的沙箱构建身份标记。
+func (s *Server) SetSandboxModeForTest(enabled bool) {
+	if s != nil {
+		s.isSandbox = enabled
+	}
+}
+
+func sameIPCDataDir(a, b string) bool {
+	ca := strings.TrimSpace(a)
+	cb := strings.TrimSpace(b)
+	if ca == "" || cb == "" {
+		return false
+	}
+	if absA, err := filepath.Abs(ca); err == nil {
+		ca = absA
+	}
+	if absB, err := filepath.Abs(cb); err == nil {
+		cb = absB
+	}
+	ca = filepath.Clean(ca)
+	cb = filepath.Clean(cb)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(ca, cb)
+	}
+	return ca == cb
 }
 
 func (s *Server) Endpoint() string {
@@ -195,6 +227,22 @@ func (s *Server) dispatchLine(line []byte) Response {
 			Error:    &RPCError{Code: -32001, Message: "IPC 令牌校验失败，拒绝访问", ExitCode: safety.ExitBlocked},
 		}
 	}
+	if req.RequireSandbox && !s.isSandbox {
+		return Response{
+			JSONRPC:  "2.0",
+			Protocol: ProtocolVersion,
+			ID:       req.ID,
+			Error:    &RPCError{Code: -32002, Message: "正式守护进程拒绝执行来自沙箱客户端的请求", ExitCode: safety.ExitBlocked},
+		}
+	}
+	if req.ExpectedDataDir != "" && !sameIPCDataDir(s.dataDir, req.ExpectedDataDir) {
+		return Response{
+			JSONRPC:  "2.0",
+			Protocol: ProtocolVersion,
+			ID:       req.ID,
+			Error:    &RPCError{Code: -32003, Message: fmt.Sprintf("IPC 守护进程数据目录不匹配: 期望 %s，实际 %s", req.ExpectedDataDir, s.dataDir), ExitCode: safety.ExitBlocked},
+		}
+	}
 
 	ctx := telemetry.ExtractTraceparent(context.Background(), req.Traceparent)
 	ctx, span := s.tel.StartFlow(ctx, "执行 CLI 命令")
@@ -242,9 +290,10 @@ func (s *Server) dispatchLine(line []byte) Response {
 }
 
 type Client struct {
-	dataDir string
-	token   string
-	nextID  atomic.Uint64
+	dataDir        string
+	token          string
+	requireSandbox bool
+	nextID         atomic.Uint64
 }
 
 func NewClient(dataDir string) (*Client, error) {
@@ -252,11 +301,18 @@ func NewClient(dataDir string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{dataDir: dataDir, token: tok}, nil
+	return &Client{dataDir: dataDir, token: tok, requireSandbox: defaultSandboxMode}, nil
 }
 
 func NewClientWithToken(dataDir, token string) *Client {
-	return &Client{dataDir: dataDir, token: token}
+	return &Client{dataDir: dataDir, token: token, requireSandbox: defaultSandboxMode}
+}
+
+// SetRequireSandbox 设置客户端是否在每笔请求中强制要求服务端为匹配数据目录的沙箱守护进程。
+func (c *Client) SetRequireSandbox(enabled bool) {
+	if c != nil {
+		c.requireSandbox = enabled
+	}
 }
 
 const maxIPCResponseBytes = 32 * 1024 * 1024
@@ -296,6 +352,10 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 		Method:      method,
 		Params:      rawParams,
 		ID:          id,
+	}
+	if c.requireSandbox {
+		req.RequireSandbox = true
+		req.ExpectedDataDir = c.dataDir
 	}
 	reqBytes, err := json.Marshal(req)
 	if err != nil {

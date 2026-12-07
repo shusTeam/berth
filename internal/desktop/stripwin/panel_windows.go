@@ -55,6 +55,9 @@ func (s *Strip) openPanel() {
 	if s.events.MenuRender == nil {
 		return
 	}
+	if s.events.BeforeMenuOpen != nil {
+		s.events.BeforeMenuOpen()
+	}
 	if s.panel == nil {
 		panelClassOnce.Do(func() {
 			cursor, _, _ := pLoadCursor.Call(0, 32512)

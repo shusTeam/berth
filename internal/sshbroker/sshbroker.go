@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"berth/internal/config"
+	"berth/internal/monitor"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
 
@@ -242,10 +243,27 @@ func shellQuotePOSIX(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
-func escapeAppleScriptString(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return s
+func openMacTerminalScript(scriptBody string) error {
+	f, err := os.CreateTemp("", "berth-term-*.command")
+	if err != nil {
+		return err
+	}
+	path := f.Name()
+	content := "#!/bin/sh\nrm -f -- " + shellQuotePOSIX(path) + "\n" + scriptBody + "\n"
+	if _, err := f.WriteString(content); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	if err := os.Chmod(path, 0o700); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return exec.Command("open", "-a", "Terminal", path).Start()
 }
 
 type Manager struct {
@@ -266,7 +284,7 @@ type Manager struct {
 	probesMu   sync.RWMutex
 	probes     map[string]HostProbeSnapshot
 	netSamples map[string]netSampleState
-	probeHist  map[string][]ProbeTrendPoint
+	history    *monitor.RingStore
 	onProbes   func(map[string]HostProbeSnapshot)
 
 	termMu sync.Mutex
@@ -290,6 +308,13 @@ type Manager struct {
 	// 测试注入点：known_hosts 所在的 home 目录与写入函数，生产环境保持 nil。
 	homeDirFn   func() (string, error)
 	writeFileFn func(path string, content []byte, perm os.FileMode) error
+}
+
+// SetHistoryStore points probe history at the engine-wide RingStore.
+func (m *Manager) SetHistoryStore(store *monitor.RingStore) {
+	m.probesMu.Lock()
+	m.history = store
+	m.probesMu.Unlock()
 }
 
 func (m *Manager) SetConfigSnapshotFn(fn func() *config.Snapshot) {
@@ -317,7 +342,7 @@ func NewManager(dataDir string, tel *telemetry.Manager, secrets SecretStore) *Ma
 		hostGrants:    map[string]time.Time{},
 		probes:        map[string]HostProbeSnapshot{},
 		netSamples:    map[string]netSampleState{},
-		probeHist:     map[string][]ProbeTrendPoint{},
+		history:       monitor.NewRingStore(),
 		terms:         map[string]*terminalSession{},
 		stateful:      map[string]*statefulShell{},
 		tunnels:       map[string]*localTunnel{},
@@ -1147,12 +1172,10 @@ func (m *Manager) Exec(ctx context.Context, idOrName, command string, tok safety
 		retErr = safety.NewInvalidError("请提供要执行的远程命令")
 		return ExecResult{}, retErr
 	}
-	if h.RequireConfirm || h.EnvTag == "prod" {
-		if !m.HasActiveApprovalFor(h.ID) {
-			if err := safety.RequireConfirmed(tok, fmt.Sprintf("在受保护远程主机 %s (%s) 上执行命令", h.Name, h.Host)); err != nil {
-				retErr = err
-				return ExecResult{}, err
-			}
+	if !m.HasActiveApprovalFor(h.ID) {
+		if err := safety.RequireConfirmed(tok, fmt.Sprintf("在远程主机 %s (%s) 上执行命令", h.Name, h.Host)); err != nil {
+			retErr = err
+			return ExecResult{}, err
 		}
 	}
 
@@ -1269,9 +1292,7 @@ func (m *Manager) OpenInteractive(id string) error {
 			parts = append(parts, "-i", shellQuotePOSIX(keyFile))
 		}
 		parts = append(parts, "--", shellQuotePOSIX(sshTarget))
-		shellCmd := strings.Join(parts, " ")
-		script := fmt.Sprintf("tell application \"Terminal\"\n\tactivate\n\tdo script \"%s\"\nend tell", escapeAppleScriptString(shellCmd))
-		return exec.Command("osascript", "-e", script).Start()
+		return openMacTerminalScript("exec " + strings.Join(parts, " "))
 	default:
 		xtermArgs := append([]string{"-e"}, sshArgs...)
 		return exec.Command("xterm", xtermArgs...).Start()

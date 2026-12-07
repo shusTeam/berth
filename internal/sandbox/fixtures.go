@@ -23,12 +23,14 @@ import (
 )
 
 type fixtureState struct {
-	Generated    bool  `json:"generated"`
-	GitAvailable bool  `json:"git_available"`
-	ServicePort  int   `json:"service_port"`
-	WildPort     int   `json:"wild_port"`
-	WildPID      int   `json:"wild_pid"`
-	WildCreateMS int64 `json:"wild_create_ms"`
+	Generated     bool  `json:"generated"`
+	GitAvailable  bool  `json:"git_available"`
+	ServicePort   int   `json:"service_port"`
+	WildPort      int   `json:"wild_port"`
+	WildPID       int   `json:"wild_pid"`
+	WildCreateMS  int64 `json:"wild_create_ms"`
+	SSHProdPort   int   `json:"ssh_prod_port,omitempty"`
+	SSHTargetPort int   `json:"ssh_target_port,omitempty"`
 }
 
 func fixtureStatePath(p Paths) string {
@@ -58,6 +60,9 @@ func ensureFixtures(p Paths, envStore *envStore) error {
 	if err := ensurePlacementFixtures(p, envStore); err != nil {
 		logLine(p, "生成放置迁移夹具失败: %v", err)
 	}
+	if err := ensureFastScanFixture(p.DataDir); err != nil {
+		return err
+	}
 	if st.ServicePort == 0 {
 		st.ServicePort, err = findFreePort(28111, nil)
 		if err != nil {
@@ -86,6 +91,9 @@ func ensureFixtures(p Paths, envStore *envStore) error {
 		if err := saveFixtureState(p, st); err != nil {
 			return err
 		}
+	}
+	if err := ensureSandboxSSH(p, &st); err != nil {
+		logLine(p, "启动沙箱回环 SSH 服务失败: %v", err)
 	}
 	return ensureWildFixture(p, &st)
 }
@@ -135,6 +143,41 @@ func dirEmpty(dir string) (bool, error) {
 	return len(entries) == 0, nil
 }
 
+func ensureFastScanFixture(dataDir string) error {
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Join("sandbox-fast-scan", "nested"), 0o700); err != nil {
+		return err
+	}
+	for _, fixture := range []struct {
+		path string
+		data []byte
+	}{
+		{filepath.Join("sandbox-fast-scan", "nested", "sample.txt"), bytes.Repeat([]byte("berth scan\n"), 1024)},
+		{filepath.Join("sandbox-fast-scan", "locked.txt"), []byte("berth lock fixture\n")},
+	} {
+		file, err := root.OpenFile(fixture.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		_, err = file.Write(fixture.data)
+		closeErr := file.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}
+
 func findFreePort(start int, exclude map[int]bool) (int, error) {
 	for port := start; port <= 39999; port++ {
 		if exclude != nil && exclude[port] {
@@ -166,8 +209,9 @@ func generateFixtures(p Paths, servicePort int) bool {
 		}
 	}
 	plainDir := filepath.Join(p.ProjectsRoot, "plain-app")
-	_ = os.MkdirAll(plainDir, 0o700)
+	_ = os.MkdirAll(filepath.Join(plainDir, "dist"), 0o700)
 	_ = os.WriteFile(filepath.Join(plainDir, "package.json"), []byte("{\n  \"name\": \"plain-app\",\n  \"private\": true,\n  \"scripts\": {\n    \"dev\": \"berth sandbox fixture\"\n  }\n}\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(plainDir, "dist", "sandbox-bundle.js"), bytes.Repeat([]byte("/* berth sandbox dist */\n"), 170), 0o600)
 	cmd := fixtureServiceCommand(cliExe, servicePort)
 	pf := config.ProjectFile{
 		Schema: 1, ID: "plain-app", Name: "plain-app", LocalPath: plainDir, Kind: "node",
@@ -331,8 +375,10 @@ func shellQuote(s string) string {
 var fixtureCLIExecutableFn = fixtureCLIExecutable
 
 func ensureWildFixture(p Paths, st *fixtureState) error {
-	if st.WildPID > 0 && processMatches(st.WildPID, st.WildCreateMS) {
-		registerFixtureProcess(int32(st.WildPID))
+	if st.WildPID > 0 && st.WildCreateMS > 0 && processMatches(st.WildPID, st.WildCreateMS) {
+		if err := registerFixtureProcess(int32(st.WildPID)); err != nil {
+			return err
+		}
 		return nil
 	}
 	cliExe, err := fixtureCLIExecutableFn()
@@ -346,10 +392,18 @@ func ensureWildFixture(p Paths, st *fixtureState) error {
 	if occ := firstListenerPID(st.WildPort); occ > 0 {
 		switch {
 		case isRegisteredFixturePID(occ) || hasRegisteredFixtureAncestor(occ):
-			ct, _ := processCreateTimeMS(occ)
+			ct, err := processCreateTimeMS(occ)
+			if err != nil || ct <= 0 {
+				if err == nil {
+					err = fmt.Errorf("夹具进程 PID %d 创建时间无效: %d", occ, ct)
+				}
+				return err
+			}
+			if err := registerFixtureProcess(occ); err != nil {
+				return err
+			}
 			st.WildPID = int(occ)
 			st.WildCreateMS = ct
-			registerFixtureProcess(occ)
 			return saveFixtureState(p, *st)
 		case !hasAncestor(occ, int32(os.Getpid())):
 			return fmt.Errorf("野进程夹具端口 %d 被白名单外进程 PID %d 占用，已拒绝覆盖登记；请先核实占用者", st.WildPort, occ)
@@ -361,29 +415,40 @@ func ensureWildFixture(p Paths, st *fixtureState) error {
 			st.WildPort = next
 		}
 	}
-	pid, err := startVerifiedFixture(cliExe, cwd, st.WildPort)
+	lockPath := filepath.Join(p.DataDir, "sandbox-fast-scan", "locked.txt")
+	pid, err := startVerifiedFixture(cliExe, cwd, st.WildPort, lockPath)
 	if err != nil {
 		next, portErr := findFreePort(st.WildPort+1, map[int]bool{st.ServicePort: true})
 		if portErr != nil {
 			return err
 		}
 		st.WildPort = next
-		pid, err = startVerifiedFixture(cliExe, cwd, st.WildPort)
+		pid, err = startVerifiedFixture(cliExe, cwd, st.WildPort, lockPath)
 		if err != nil {
 			return err
 		}
 	}
-	createMS, _ := processCreateTimeMS(int32(pid))
+	createMS, err := processCreateTimeMS(int32(pid))
+	if err != nil || createMS <= 0 {
+		killFixtureProcess(int32(pid))
+		if err == nil {
+			err = fmt.Errorf("夹具进程 PID %d 创建时间无效: %d", pid, createMS)
+		}
+		return err
+	}
+	if err := registerFixtureProcess(int32(pid)); err != nil {
+		killFixtureProcess(int32(pid))
+		return err
+	}
 	st.WildPID = pid
 	st.WildCreateMS = createMS
-	registerFixtureProcess(int32(pid))
 	return saveFixtureState(p, *st)
 }
 
 // startVerifiedFixture 拉起野进程夹具并确认它确实在目标端口监听；只有监听核对通过才返回 PID，
 // 否则结束残留进程并报错，避免把已退出或未占住端口的进程登记进 fixtures.json。
-func startVerifiedFixture(exe, cwd string, port int) (int, error) {
-	pid, err := startFixtureProcess(exe, cwd, port)
+func startVerifiedFixture(exe, cwd string, port int, lockPath string) (int, error) {
+	pid, err := startFixtureProcess(exe, cwd, port, lockPath)
 	if err != nil {
 		return 0, err
 	}
@@ -447,14 +512,18 @@ func processMatches(pid int, createMS int64) bool {
 	if createMS <= 0 {
 		return true
 	}
-	ct, err := p.CreateTime()
-	return err == nil && ct == createMS
+	ct, err := processCreateTimeMS(int32(pid))
+	return err == nil && ct > 0 && absDiffMS(ct, createMS) <= 1000
 }
 
-func processCreateTimeMS(pid int32) (int64, error) {
+var processCreateTimeMSFn = func(pid int32) (int64, error) {
 	p, err := process.NewProcess(pid)
 	if err != nil {
 		return 0, err
 	}
 	return p.CreateTime()
+}
+
+func processCreateTimeMS(pid int32) (int64, error) {
+	return processCreateTimeMSFn(pid)
 }

@@ -3,6 +3,7 @@ package sshbroker
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ type RemoteProcessItem struct {
 	Elapsed    string  `json:"elapsed"`
 	Name       string  `json:"name"`
 	Command    string  `json:"command"`
+	StartID    string  `json:"start_id,omitempty"`
 	Protected  bool    `json:"protected,omitempty"`
 }
 
@@ -29,6 +31,7 @@ type FirewallRuleItem struct {
 	Target   string `json:"target"` // e.g. 443/tcp, 8080/tcp
 	Action   string `json:"action"` // ALLOW | DENY
 	From     string `json:"from"`   // Anywhere / IP
+	RawRule  string `json:"raw_rule,omitempty"`
 	SSHGuard bool   `json:"ssh_guard,omitempty"`
 }
 
@@ -50,23 +53,35 @@ func isProtectedRemoteProcess(pid int, comm string) bool {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(comm)) {
-	case "systemd", "init", "sshd", "kthreadd", "journald", "systemd-journald", "systemd-udevd":
+	case "systemd", "init", "sshd", "kthreadd", "journald", "systemd-journald", "systemd-udevd", "dockerd", "containerd":
 		return true
 	default:
 		return false
 	}
 }
 
-func (m *Manager) ListRemoteProcesses(ctx context.Context, idOrName, sortBy string) ([]RemoteProcessItem, error) {
+func ListRemoteProcessesLimitClamp(limit int) int {
+	if limit <= 0 {
+		return 45
+	}
+	if limit > 200 {
+		return 200
+	}
+	return limit
+}
+
+func (m *Manager) ListRemoteProcesses(ctx context.Context, idOrName, sortBy string, limit int) ([]RemoteProcessItem, error) {
 	h, err := m.findHost(idOrName)
 	if err != nil {
 		return nil, err
 	}
+	limit = ListRemoteProcessesLimitClamp(limit)
 	sortFlag := "-%cpu"
 	if sortBy == "mem" {
 		sortFlag = "-%mem"
 	}
-	cmd := fmt.Sprintf("ps -eo pid=,user=,pcpu=,pmem=,rss=,etime=,comm=,args= --sort=%s 2>/dev/null | head -n 45 || ps aux 2>/dev/null | head -n 45", sortFlag)
+	rawCmd := fmt.Sprintf("ps -eo pid=,user=,pcpu=,pmem=,rss=,etime=,comm=,args= --sort=%s 2>/dev/null | head -n %d", sortFlag, limit)
+	cmd := fmt.Sprintf(`raw=$(%s); if [ -z "$raw" ]; then raw=$(ps aux 2>/dev/null | head -n %d); fi; printf '%%s\n' "$raw" | while IFS= read -r line; do [ -z "$line" ] && continue; set -f; set -- $line; set +f; pid="$1"; sid=""; case "$pid" in ''|*[!0-9]*) pid="";; esac; if [ -n "$pid" ] && [ -r "/proc/$pid/stat" ]; then sid=$(awk '{p=$0; last=0; for(i=length(p);i>=1;i--) if(substr(p,i,1)==")"){last=i;break}; if(last>0){split(substr(p,last+2),a," "); if(a[20]!="") print a[20]}}' "/proc/$pid/stat" 2>/dev/null); fi; if [ -n "$pid" ] && [ -z "$sid" ]; then sid=$(ps -p "$pid" -o lstart= 2>/dev/null | head -n 1 | tr -s ' ' '_' | awk '{sub(/^_/,""); sub(/_$/,""); print}'); fi; printf '__BERTH_PROC__\t%%s\t%%s\n' "$sid" "$line"; done`, rawCmd, limit)
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	out, _, err := m.execViaPool(cctx, h, cmd)
@@ -78,8 +93,22 @@ func (m *Manager) ListRemoteProcesses(ctx context.Context, idOrName, sortBy stri
 
 func parseRemoteProcessesOutput(raw string) []RemoteProcessItem {
 	var out []RemoteProcessItem
-	for _, line := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
+	for _, rawLine := range strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		startID := ""
+		if after, ok := strings.CutPrefix(line, "__BERTH_PROC__\t"); ok {
+			parts := strings.SplitN(after, "\t", 2)
+			if len(parts) == 2 {
+				startID = strings.TrimSpace(parts[0])
+				line = strings.TrimSpace(parts[1])
+			} else {
+				line = strings.TrimSpace(after)
+			}
+		}
+		fields := strings.Fields(line)
 		if len(fields) < 7 {
 			continue
 		}
@@ -104,6 +133,7 @@ func parseRemoteProcessesOutput(raw string) []RemoteProcessItem {
 			Elapsed:    fields[5],
 			Name:       comm,
 			Command:    args,
+			StartID:    startID,
 			Protected:  isProtectedRemoteProcess(pid, comm),
 		})
 	}
@@ -113,34 +143,84 @@ func parseRemoteProcessesOutput(raw string) []RemoteProcessItem {
 	return out
 }
 
-func (m *Manager) KillRemoteProcess(ctx context.Context, idOrName string, pid int, signal string, tok safety.ConfirmToken) (ExecResult, error) {
+func (m *Manager) KillRemoteProcess(ctx context.Context, idOrName string, pid int, signal string, expectedStartID string, expectedComm string, tok safety.ConfirmToken) (ExecResult, error) {
 	h, err := m.findHost(idOrName)
 	if err != nil {
 		return ExecResult{}, err
 	}
-	if !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, "结束远程主机进程"); err != nil {
-			return ExecResult{}, err
-		}
+	if err := m.requireHostConfirm(h, tok, "结束远程主机进程"); err != nil {
+		return ExecResult{}, err
 	}
 	if pid <= 2 {
 		return ExecResult{}, safety.NewBlockedError("ssh_protected_process", "禁止结束系统根守护进程 (PID <= 2)")
+	}
+	expComm := strings.TrimSpace(expectedComm)
+	expStartID := strings.TrimSpace(expectedStartID)
+	if expComm != "" && isProtectedRemoteProcess(pid, expComm) {
+		return ExecResult{}, safety.NewBlockedError("ssh_protected_process", fmt.Sprintf("禁止结束核心系统/SSH/容器守护进程 %s (PID %d)，以防主机或服务失联", expComm, pid))
 	}
 	sig := "TERM"
 	if strings.EqualFold(signal, "KILL") || signal == "9" {
 		sig = "KILL"
 	}
-	checkOut, _, _ := m.execViaPool(ctx, h, fmt.Sprintf("ps -p %d -o comm= 2>/dev/null", pid))
-	comm := strings.TrimSpace(string(checkOut))
-	if isProtectedRemoteProcess(pid, comm) {
-		return ExecResult{}, safety.NewBlockedError("ssh_protected_process", fmt.Sprintf("禁止结束核心系统/SSH 守护进程 %s (PID %d)，以防主机失联", comm, pid))
-	}
 
-	cmd := fmt.Sprintf("kill -s %s %d 2>&1 || sudo kill -s %s %d 2>&1", sig, pid, sig, pid)
+	cmd := fmt.Sprintf(
+		`pid=%d; exp_comm=%s; exp_sid=%s; `+
+			`if ! ps_row=$(ps -p "$pid" -o comm= 2>/dev/null); then printf 'BERTH_KILL_STATUS=missing\n'; exit 65; fi; `+
+			`comm=$(printf '%%s' "$ps_row" | head -n 1 | tr -d '\r' | awk '{sub(/^[ \t]+/,""); sub(/[ \t]+$/,""); print}'); `+
+			`if [ -z "$comm" ]; then printf 'BERTH_KILL_STATUS=missing\n'; exit 65; fi; `+
+			`args=$(ps -p "$pid" -o args= 2>/dev/null | head -n 1 | tr -d '\r'); `+
+			`sid=""; if [ -r "/proc/$pid/stat" ]; then sid=$(awk '{p=$0; last=0; for(i=length(p);i>=1;i--) if(substr(p,i,1)==")"){last=i;break}; if(last>0){split(substr(p,last+2),a," "); if(a[20]!="") print a[20]}}' "/proc/$pid/stat" 2>/dev/null); fi; `+
+			`if [ -z "$sid" ]; then sid=$(ps -p "$pid" -o lstart= 2>/dev/null | head -n 1 | tr -s ' ' '_' | awk '{sub(/^_/,""); sub(/_$/,""); print}'); fi; `+
+			`comm_lc=$(printf '%%s' "$comm" | tr '[:upper:]' '[:lower:]'); `+
+			`case "$comm_lc" in systemd|init|sshd|kthreadd|journald|systemd-journald|systemd-udevd|dockerd|containerd) printf 'BERTH_KILL_STATUS=protected\t%%s\t%%s\n' "$comm" "$args"; exit 66;; esac; `+
+			`if [ -n "$exp_comm" ] && [ "$comm" != "$exp_comm" ]; then printf 'BERTH_KILL_STATUS=mismatch\tcomm\t%%s\n' "$comm"; exit 67; fi; `+
+			`if [ -n "$exp_sid" ] && [ "$sid" != "$exp_sid" ]; then printf 'BERTH_KILL_STATUS=mismatch\tstart_id\t%%s\n' "$sid"; exit 67; fi; `+
+			`(kill -s %s "$pid" 2>&1 || sudo kill -s %s "$pid" 2>&1)`,
+		pid,
+		shellQuotePOSIX(expComm),
+		shellQuotePOSIX(expStartID),
+		sig,
+		sig,
+	)
 	start := time.Now()
 	out, code, err := m.execWithAutoSudo(ctx, h, cmd)
 	if err != nil {
 		return ExecResult{}, err
+	}
+	outStr := string(out)
+	for _, rawLine := range strings.Split(strings.ReplaceAll(outStr, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if after, ok := strings.CutPrefix(line, "BERTH_KILL_STATUS="); ok {
+			parts := strings.SplitN(after, "\t", 3)
+			switch parts[0] {
+			case "missing":
+				return ExecResult{}, safety.NewBlockedError("ssh_process_missing", fmt.Sprintf("目标进程 PID %d 不存在或 ps 检验失败，已拒绝结束", pid))
+			case "protected":
+				comm := expComm
+				if len(parts) >= 2 && strings.TrimSpace(parts[1]) != "" {
+					comm = strings.TrimSpace(parts[1])
+				}
+				return ExecResult{}, safety.NewBlockedError("ssh_protected_process", fmt.Sprintf("禁止结束核心系统/SSH/容器守护进程 %s (PID %d)，以防主机或服务失联", comm, pid))
+			case "mismatch":
+				field := "identity"
+				actual := ""
+				if len(parts) >= 2 && parts[1] != "" {
+					field = parts[1]
+				}
+				if len(parts) >= 3 {
+					actual = parts[2]
+				}
+				return ExecResult{}, safety.NewBlockedError("ssh_process_changed", fmt.Sprintf("目标进程 PID %d 校验失败（%s=%q），进程可能已退出或 PID 被复用，已中止操作", pid, field, actual))
+			}
+		}
+	}
+	if code != 0 {
+		msg := strings.TrimSpace(outStr)
+		if msg == "" {
+			msg = fmt.Sprintf("exit %d", code)
+		}
+		return ExecResult{}, fmt.Errorf("结束远程主机进程 PID %d 失败: %s", pid, msg)
 	}
 	m.tel.Audit(ctx, "控制远程服务或容器", "kill_process", h.ID, strconv.Itoa(code), map[string]string{"pid": strconv.Itoa(pid), "sig": sig})
 	return ExecResult{
@@ -148,7 +228,7 @@ func (m *Manager) KillRemoteProcess(ctx context.Context, idOrName string, pid in
 		HostLabel:  h.Name,
 		Command:    cmd,
 		ExitCode:   code,
-		Output:     string(out),
+		Output:     outStr,
 		DurationMS: time.Since(start).Milliseconds(),
 	}, nil
 }
@@ -163,23 +243,54 @@ elif command -v firewall-cmd >/dev/null 2>&1; then
   st=$(sudo firewall-cmd --state 2>/dev/null || firewall-cmd --state 2>/dev/null)
   printf "STATE=%s\n" "$st"
   sudo firewall-cmd --list-ports 2>/dev/null || firewall-cmd --list-ports 2>/dev/null
+  printf "\nRICH_RULES_BEGIN\n"
+  sudo firewall-cmd --list-rich-rules 2>/dev/null || firewall-cmd --list-rich-rules 2>/dev/null
 else
   printf "BACKEND=none\n"
 fi
 '`
 
-func (m *Manager) InspectRemoteFirewall(ctx context.Context, idOrName string) (RemoteFirewallOverview, error) {
-	h, err := m.findHost(idOrName)
-	if err != nil {
-		return RemoteFirewallOverview{}, err
+func validatePortRangeSpec(spec string) (string, int, int, error) {
+	ps := strings.TrimSpace(spec)
+	if !portSpecPattern.MatchString(ps) {
+		return "", 0, 0, safety.NewInvalidError("端口格式须为单端口（如 8080）或范围（如 30000:30010）")
 	}
-	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	out, _, err := m.execWithAutoSudo(cctx, h, inspectFirewallScript)
-	if err != nil {
-		return RemoteFirewallOverview{}, err
+	parts := strings.Split(ps, ":")
+	start, err := strconv.Atoi(parts[0])
+	if err != nil || start < 1 || start > 65535 {
+		return "", 0, 0, safety.NewInvalidError("端口号须在 1~65535 之间")
 	}
-	return parseFirewallOutput(string(out), h.Port, m.pendingHardeningPort(h.ID)), nil
+	end := start
+	if len(parts) == 2 {
+		end, err = strconv.Atoi(parts[1])
+		if err != nil || end < start || end > 65535 {
+			return "", 0, 0, safety.NewInvalidError("端口范围无效（结束端口须不小于起始端口且在 1~65535 之间）")
+		}
+	}
+	return ps, start, end, nil
+}
+
+func validateFirewallSourceIP(raw string) (string, bool, netip.Prefix, error) {
+	clean := strings.TrimSpace(raw)
+	if clean == "" {
+		return "", false, netip.Prefix{}, nil
+	}
+	if p, err := netip.ParsePrefix(clean); err == nil {
+		norm := p.Masked()
+		return norm.String(), norm.Addr().Is6(), norm, nil
+	}
+	if a, err := netip.ParseAddr(clean); err == nil {
+		return a.String(), a.Is6(), netip.PrefixFrom(a, a.BitLen()), nil
+	}
+	return "", false, netip.Prefix{}, safety.NewInvalidError("来源 IP / CIDR 格式无效: " + clean)
+}
+
+func buildFirewalldRichRule(family, srcClean, protoName, fwRange, verdict string) string {
+	srcPart := ""
+	if srcClean != "" {
+		srcPart = fmt.Sprintf(` source address="%s"`, srcClean)
+	}
+	return fmt.Sprintf(`rule family="%s"%s port protocol="%s" port="%s" %s`, family, srcPart, protoName, fwRange, verdict)
 }
 
 func parseFirewallOutput(raw string, sshPort, pendingPort int) RemoteFirewallOverview {
@@ -189,7 +300,13 @@ func parseFirewallOutput(raw string, sshPort, pendingPort int) RemoteFirewallOve
 		Rules:   []FirewallRuleItem{},
 	}
 	ufwNumRe := regexp.MustCompile(`^\[\s*(\d+)\]\s+(.+?)\s+(ALLOW|DENY|REJECT)(?:\s+IN)?\s+(.+)$`)
+	richPortRe := regexp.MustCompile(`port="([0-9-]+)"`)
+	richProtoRe := regexp.MustCompile(`protocol="([a-z]+)"`)
+	richSrcRe := regexp.MustCompile(`source address="([^"]+)"`)
 	matchesSSH := func(target string) bool {
+		checkPort := strings.Split(target, "/")[0]
+		checkPort = strings.ReplaceAll(checkPort, "-", ":")
+		_, start, end, err := validatePortRangeSpec(checkPort)
 		for _, p := range []int{sshPort, pendingPort} {
 			if p <= 0 {
 				continue
@@ -198,13 +315,25 @@ func parseFirewallOutput(raw string, sshPort, pendingPort int) RemoteFirewallOve
 			if target == ps || strings.HasPrefix(target, ps+"/") || target == "OpenSSH" || target == "ssh" {
 				return true
 			}
+			if err == nil && p >= start && p <= end {
+				return true
+			}
 		}
 		return false
 	}
 
+	inRichSection := false
+	fwNum := 0
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
 	for _, line := range lines {
 		tr := strings.TrimSpace(line)
+		if tr == "" {
+			continue
+		}
+		if tr == "RICH_RULES_BEGIN" {
+			inRichSection = true
+			continue
+		}
 		if after, ok := strings.CutPrefix(tr, "BACKEND="); ok {
 			res.Backend = strings.TrimSpace(after)
 			continue
@@ -225,6 +354,7 @@ func parseFirewallOutput(raw string, sshPort, pendingPort int) RemoteFirewallOve
 					Target:   tgt,
 					Action:   m[3],
 					From:     strings.TrimSpace(m[4]),
+					RawRule:  tr,
 					SSHGuard: matchesSSH(tgt),
 				})
 			}
@@ -233,13 +363,42 @@ func parseFirewallOutput(raw string, sshPort, pendingPort int) RemoteFirewallOve
 				res.Active = strings.TrimSpace(after) == "running"
 				continue
 			}
+			if inRichSection {
+				pm := richPortRe.FindStringSubmatch(tr)
+				prm := richProtoRe.FindStringSubmatch(tr)
+				if len(pm) == 2 && len(prm) == 2 {
+					fwNum++
+					tgt := strings.ReplaceAll(pm[1], "-", ":") + "/" + prm[1]
+					action := "ALLOW"
+					if strings.HasSuffix(tr, " reject") || strings.HasSuffix(tr, " drop") {
+						action = "DENY"
+					}
+					from := "Anywhere"
+					if sm := richSrcRe.FindStringSubmatch(tr); len(sm) == 2 {
+						from = sm[1]
+					}
+					res.Rules = append(res.Rules, FirewallRuleItem{
+						Number:   fwNum,
+						Target:   tgt,
+						Action:   action,
+						From:     from,
+						RawRule:  tr,
+						SSHGuard: matchesSSH(tgt),
+					})
+				}
+				continue
+			}
 			for _, tok := range strings.Fields(tr) {
 				if strings.Contains(tok, "/") {
+					fwNum++
+					normTgt := strings.ReplaceAll(tok, "-", ":")
 					res.Rules = append(res.Rules, FirewallRuleItem{
-						Target:   tok,
+						Number:   fwNum,
+						Target:   normTgt,
 						Action:   "ALLOW",
 						From:     "Anywhere",
-						SSHGuard: matchesSSH(tok),
+						RawRule:  "port:" + tok,
+						SSHGuard: matchesSSH(normTgt),
 					})
 				}
 			}
@@ -248,14 +407,80 @@ func parseFirewallOutput(raw string, sshPort, pendingPort int) RemoteFirewallOve
 	return res
 }
 
-func (m *Manager) ApplyFirewallRule(ctx context.Context, idOrName, op, portSpec, proto string, ruleNum int, tok safety.ConfirmToken) (RemoteFirewallOverview, error) {
+func (m *Manager) InspectRemoteFirewall(ctx context.Context, idOrName string) (RemoteFirewallOverview, error) {
 	h, err := m.findHost(idOrName)
 	if err != nil {
 		return RemoteFirewallOverview{}, err
 	}
-	if !m.HasActiveApprovalFor(h.ID) {
-		if err := safety.RequireConfirmed(tok, "修改远程主机防火墙规则"); err != nil {
-			return RemoteFirewallOverview{}, err
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, _, err := m.execWithAutoSudo(cctx, h, inspectFirewallScript)
+	if err != nil {
+		return RemoteFirewallOverview{}, err
+	}
+	return parseFirewallOutput(string(out), h.Port, m.pendingHardeningPort(h.ID)), nil
+}
+
+func splitNormalizedFirewallTarget(raw string) (string, string) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", ""
+	}
+	parts := strings.SplitN(trimmed, "/", 2)
+	portPart := strings.ReplaceAll(strings.TrimSpace(parts[0]), "-", ":")
+	protoPart := ""
+	if len(parts) == 2 {
+		protoPart = strings.ToLower(strings.TrimSpace(parts[1]))
+	}
+	return portPart, protoPart
+}
+
+func firewallRuleTargetMatches(callerPortSpec, callerRawProto, ruleTarget string) bool {
+	cPort, cProto := splitNormalizedFirewallTarget(callerPortSpec)
+	rPort, rProto := splitNormalizedFirewallTarget(ruleTarget)
+	if cPort == "" || !strings.EqualFold(cPort, rPort) {
+		return false
+	}
+	if cProto != "" {
+		return rProto == cProto
+	}
+	normRawProto := strings.ToLower(strings.TrimSpace(callerRawProto))
+	if (normRawProto == "tcp" || normRawProto == "udp") && rProto != "" {
+		return rProto == normRawProto
+	}
+	return true
+}
+
+func normalizeFirewallRuleFrom(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, "Anywhere") || strings.EqualFold(trimmed, "Anywhere (v6)") {
+		return ""
+	}
+	if norm, _, _, err := validateFirewallSourceIP(trimmed); err == nil {
+		return norm
+	}
+	return trimmed
+}
+
+func (m *Manager) ApplyFirewallRule(ctx context.Context, idOrName, op, portSpec, proto, sourceIP string, ruleNum int, expectedAction string, expectedRawRule string, tok safety.ConfirmToken) (RemoteFirewallOverview, error) {
+	h, err := m.findHost(idOrName)
+	if err != nil {
+		return RemoteFirewallOverview{}, err
+	}
+	if err := m.requireHostConfirm(h, tok, "修改远程主机防火墙规则"); err != nil {
+		return RemoteFirewallOverview{}, err
+	}
+	rawSrc := strings.TrimSpace(sourceIP)
+	var srcClean string
+	var isV6 bool
+	var srcPrefix netip.Prefix
+	if op == "delete" && strings.EqualFold(rawSrc, "Anywhere") {
+		srcClean = "Anywhere"
+	} else {
+		var srcErr error
+		srcClean, isV6, srcPrefix, srcErr = validateFirewallSourceIP(sourceIP)
+		if srcErr != nil {
+			return RemoteFirewallOverview{}, srcErr
 		}
 	}
 	cur, err := m.InspectRemoteFirewall(ctx, h.ID)
@@ -266,58 +491,196 @@ func (m *Manager) ApplyFirewallRule(ctx context.Context, idOrName, op, portSpec,
 		return cur, safety.NewInvalidError("当前主机未安装 ufw 或 firewalld")
 	}
 
-	proto = strings.ToLower(strings.TrimSpace(proto))
+	rawProto := strings.ToLower(strings.TrimSpace(proto))
+	proto = rawProto
 	if proto != "udp" && proto != "both" {
 		proto = "tcp"
+	}
+	protos := []string{proto}
+	if proto == "both" {
+		protos = []string{"tcp", "udp"}
 	}
 
 	var cmd string
 	switch op {
 	case "allow", "deny":
-		ps := strings.TrimSpace(portSpec)
-		if !portSpecPattern.MatchString(ps) {
-			return cur, safety.NewInvalidError("端口格式须为单端口（如 8080）或范围（如 30000:30010）")
+		ps, startPort, endPort, pErr := validatePortRangeSpec(portSpec)
+		if pErr != nil {
+			return cur, pErr
 		}
-		if op == "deny" && (ps == strconv.Itoa(h.Port) || ps == strconv.Itoa(m.pendingHardeningPort(h.ID))) {
+		pendPort := m.pendingHardeningPort(h.ID)
+		overlapsSSH := (h.Port >= startPort && h.Port <= endPort) || (pendPort > 0 && pendPort >= startPort && pendPort <= endPort)
+		if op == "deny" && overlapsSSH {
+			if srcClean != "" {
+				clientOut, _, _ := m.execViaPool(ctx, h, `printf "%s" "${SSH_CLIENT%% *}"`)
+				if clientIP, aErr := netip.ParseAddr(strings.TrimSpace(string(clientOut))); aErr == nil && srcPrefix.Contains(clientIP) {
+					return cur, safety.NewBlockedError("ssh_firewall_lockout", fmt.Sprintf("禁止从来源网段 %s（包含当前客户端 IP %s）封禁 SSH 登录端口 %d，以防主机失联", srcClean, clientIP.String(), h.Port))
+				}
+			}
 			return cur, safety.NewBlockedError("ssh_firewall_lockout", fmt.Sprintf("禁止封禁当前 SSH 登录端口 %d，以防主机锁死", h.Port))
 		}
 		if cur.Backend == "ufw" {
-			if proto == "both" {
+			if srcClean != "" {
+				var parts []string
+				for _, pr := range protos {
+					parts = append(parts, fmt.Sprintf("sudo ufw %s from %s to any port %s proto %s", op, shellQuotePOSIX(srcClean), shellQuotePOSIX(ps), pr))
+				}
+				cmd = strings.Join(parts, " && ")
+			} else if proto == "both" {
 				cmd = fmt.Sprintf("sudo ufw %s %s", op, ps)
 			} else {
 				cmd = fmt.Sprintf("sudo ufw %s %s/%s", op, ps, proto)
 			}
 		} else {
 			fwRange := strings.ReplaceAll(ps, ":", "-")
-			flag := "--add-port"
-			if op == "deny" {
-				flag = "--remove-port"
+			family := "ipv4"
+			if isV6 {
+				family = "ipv6"
 			}
-			if proto == "both" {
-				cmd = fmt.Sprintf("sudo firewall-cmd --permanent %s=%s/tcp && sudo firewall-cmd --permanent %s=%s/udp && sudo firewall-cmd --reload", flag, fwRange, flag, fwRange)
+			var cmds []string
+			if op == "allow" && srcClean == "" {
+				for _, pr := range protos {
+					cmds = append(cmds, fmt.Sprintf("sudo firewall-cmd --permanent --add-port=%s/%s", shellQuotePOSIX(fwRange), pr))
+				}
 			} else {
-				cmd = fmt.Sprintf("sudo firewall-cmd --permanent %s=%s/%s && sudo firewall-cmd --reload", flag, fwRange, proto)
+				verdict := "accept"
+				if op == "deny" {
+					verdict = "reject"
+				}
+				for _, pr := range protos {
+					rule := buildFirewalldRichRule(family, srcClean, pr, fwRange, verdict)
+					cmds = append(cmds, fmt.Sprintf("sudo firewall-cmd --permanent --add-rich-rule=%s", shellQuotePOSIX(rule)))
+				}
 			}
+			cmds = append(cmds, "sudo firewall-cmd --reload")
+			cmd = strings.Join(cmds, " && ")
 		}
 
 	case "delete":
-		if cur.Backend == "ufw" {
-			for _, r := range cur.Rules {
-				if r.Number == ruleNum && r.SSHGuard {
-					return cur, safety.NewBlockedError("ssh_firewall_lockout", "禁止删除当前 SSH 登录端口的放行规则")
+		ps := strings.TrimSpace(portSpec)
+		expAct := strings.ToUpper(strings.TrimSpace(expectedAction))
+		expRaw := strings.TrimSpace(expectedRawRule)
+		var targetRule *FirewallRuleItem
+		if ruleNum > 0 {
+			for i := range cur.Rules {
+				if cur.Rules[i].Number == ruleNum {
+					targetRule = &cur.Rules[i]
+					break
 				}
 			}
-			if ruleNum <= 0 {
-				return cur, safety.NewInvalidError("请指定有效的规则编号")
+			if targetRule == nil {
+				return cur, safety.NewInvalidError(fmt.Sprintf("未找到编号为 %d 的实时防火墙规则", ruleNum))
 			}
-			cmd = fmt.Sprintf("sudo ufw --force delete %d", ruleNum)
-		} else {
-			ps := strings.TrimSpace(portSpec)
-			if ps == strconv.Itoa(h.Port)+"/tcp" {
+			if ps != "" && !firewallRuleTargetMatches(ps, rawProto, targetRule.Target) {
+				return cur, safety.NewBlockedError("firewall_rule_changed", "防火墙规则列表已发生变化，请刷新后重试")
+			}
+			if rawSrc != "" && normalizeFirewallRuleFrom(rawSrc) != normalizeFirewallRuleFrom(targetRule.From) {
+				return cur, safety.NewBlockedError("firewall_rule_changed", "防火墙规则列表已发生变化，请刷新后重试")
+			}
+		} else if cur.Backend == "ufw" {
+			return cur, safety.NewInvalidError("请指定有效的规则编号")
+		} else if expRaw != "" {
+			for i := range cur.Rules {
+				if strings.TrimSpace(cur.Rules[i].RawRule) == expRaw {
+					targetRule = &cur.Rules[i]
+					break
+				}
+			}
+			if targetRule == nil {
+				return cur, safety.NewBlockedError("firewall_rule_changed", "防火墙规则列表已发生变化，请刷新后重试")
+			}
+		} else if ps == "" {
+			return cur, safety.NewInvalidError("请指定要删除的规则编号或端口")
+		}
+
+		if targetRule != nil {
+			if expAct != "" && !strings.EqualFold(strings.TrimSpace(targetRule.Action), expAct) {
+				return cur, safety.NewBlockedError("firewall_rule_changed", "防火墙规则动作已发生变化，请刷新后重试")
+			}
+			if expRaw != "" && strings.TrimSpace(targetRule.RawRule) != expRaw {
+				return cur, safety.NewBlockedError("firewall_rule_changed", "防火墙规则内容已发生变化，请刷新后重试")
+			}
+			if targetRule.SSHGuard {
 				return cur, safety.NewBlockedError("ssh_firewall_lockout", "禁止删除当前 SSH 登录端口的放行规则")
 			}
-			fwSpec := strings.ReplaceAll(ps, ":", "-")
-			cmd = fmt.Sprintf("sudo firewall-cmd --permanent --remove-port=%s && sudo firewall-cmd --reload", shellQuotePOSIX(fwSpec))
+		}
+
+		checkTarget := ps
+		if targetRule != nil {
+			checkTarget = targetRule.Target
+		}
+		portOnly := strings.ReplaceAll(strings.SplitN(checkTarget, "/", 2)[0], "-", ":")
+		pendPort := m.pendingHardeningPort(h.ID)
+		if _, sp, ep, rErr := validatePortRangeSpec(portOnly); rErr == nil {
+			if (h.Port >= sp && h.Port <= ep) || (pendPort > 0 && pendPort >= sp && pendPort <= ep) {
+				return cur, safety.NewBlockedError("ssh_firewall_lockout", "禁止删除当前 SSH 登录端口的放行规则")
+			}
+		} else if strings.HasPrefix(checkTarget, strconv.Itoa(h.Port)+"/") || checkTarget == strconv.Itoa(h.Port) {
+			return cur, safety.NewBlockedError("ssh_firewall_lockout", "禁止删除当前 SSH 登录端口的放行规则")
+		}
+
+		if cur.Backend == "ufw" {
+			cmd = fmt.Sprintf(
+				`live=$( (sudo ufw status numbered 2>/dev/null || ufw status numbered 2>/dev/null) | awk -v n=%d '$0 ~ "^\\[[ \t]*" n "\\]"{sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit}'); `+
+					`[ -n "$live" ] || { printf 'BERTH_UFW_CHANGED\n'; exit 68; }; `+
+					`exp_raw=%s; exp_tgt=%s; exp_act=%s; exp_from=%s; `+
+					`if [ -n "$exp_raw" ] && [ "$live" != "$exp_raw" ]; then printf 'BERTH_UFW_CHANGED\t%%s\n' "$live"; exit 68; fi; `+
+					`case "$live" in *"$exp_tgt"*) ;; *) printf 'BERTH_UFW_CHANGED\t%%s\n' "$live"; exit 68;; esac; `+
+					`case "$live" in *"$exp_act"*) ;; *) printf 'BERTH_UFW_CHANGED\t%%s\n' "$live"; exit 68;; esac; `+
+					`if [ -n "$exp_from" ]; then case "$live" in *"$exp_from"*) ;; *) printf 'BERTH_UFW_CHANGED\t%%s\n' "$live"; exit 68;; esac; fi; `+
+					`sudo ufw --force delete %d`,
+				targetRule.Number,
+				shellQuotePOSIX(strings.TrimSpace(targetRule.RawRule)),
+				shellQuotePOSIX(strings.TrimSpace(targetRule.Target)),
+				shellQuotePOSIX(strings.TrimSpace(targetRule.Action)),
+				shellQuotePOSIX(strings.TrimSpace(targetRule.From)),
+				targetRule.Number,
+			)
+		} else {
+			fwSpec := strings.ReplaceAll(checkTarget, ":", "-")
+			if targetRule != nil && strings.HasPrefix(strings.TrimSpace(targetRule.RawRule), "rule ") {
+				cmd = fmt.Sprintf("sudo firewall-cmd --permanent --remove-rich-rule=%s && sudo firewall-cmd --reload", shellQuotePOSIX(strings.TrimSpace(targetRule.RawRule)))
+			} else if targetRule != nil && strings.HasPrefix(strings.TrimSpace(targetRule.RawRule), "port:") {
+				portTok := strings.TrimPrefix(strings.TrimSpace(targetRule.RawRule), "port:")
+				cmd = fmt.Sprintf("sudo firewall-cmd --permanent --remove-port=%s && sudo firewall-cmd --reload", shellQuotePOSIX(portTok))
+			} else if targetRule != nil && (targetRule.Action == "DENY" || normalizeFirewallRuleFrom(targetRule.From) != "") {
+				src := normalizeFirewallRuleFrom(targetRule.From)
+				family := "ipv4"
+				if src != "" {
+					if _, v6, _, sErr := validateFirewallSourceIP(src); sErr == nil && v6 {
+						family = "ipv6"
+					}
+				}
+				parts := strings.SplitN(fwSpec, "/", 2)
+				prName := "tcp"
+				if len(parts) == 2 && parts[1] != "" {
+					prName = parts[1]
+				}
+				verdict := "accept"
+				if targetRule.Action == "DENY" {
+					verdict = "reject"
+				}
+				rule := buildFirewalldRichRule(family, src, prName, parts[0], verdict)
+				cmd = fmt.Sprintf("sudo firewall-cmd --permanent --remove-rich-rule=%s && sudo firewall-cmd --reload", shellQuotePOSIX(rule))
+			} else if targetRule == nil && normalizeFirewallRuleFrom(rawSrc) != "" {
+				src := normalizeFirewallRuleFrom(rawSrc)
+				family := "ipv4"
+				if isV6 {
+					family = "ipv6"
+				}
+				parts := strings.SplitN(fwSpec, "/", 2)
+				prName := proto
+				if prName == "both" {
+					prName = "tcp"
+				}
+				if len(parts) == 2 && parts[1] != "" {
+					prName = parts[1]
+				}
+				rule := buildFirewalldRichRule(family, src, prName, parts[0], "accept")
+				cmd = fmt.Sprintf("sudo firewall-cmd --permanent --remove-rich-rule=%s && sudo firewall-cmd --reload", shellQuotePOSIX(rule))
+			} else {
+				cmd = fmt.Sprintf("sudo firewall-cmd --permanent --remove-port=%s && sudo firewall-cmd --reload", shellQuotePOSIX(fwSpec))
+			}
 		}
 
 	case "enable":
@@ -340,7 +703,11 @@ func (m *Manager) ApplyFirewallRule(ctx context.Context, idOrName, op, portSpec,
 	}
 
 	if out, code, rErr := m.execWithAutoSudo(ctx, h, cmd+" 2>&1"); rErr != nil || code != 0 {
-		return cur, fmt.Errorf("防火墙变更失败: %s", strings.TrimSpace(string(out)))
+		outStr := strings.TrimSpace(string(out))
+		if rErr == nil && strings.Contains(outStr, "BERTH_UFW_CHANGED") {
+			return cur, safety.NewBlockedError("firewall_rule_changed", "防火墙规则列表已发生变化，已中止删除，请刷新后重试")
+		}
+		return cur, fmt.Errorf("防火墙变更失败: %s", outStr)
 	}
 	return m.InspectRemoteFirewall(ctx, h.ID)
 }

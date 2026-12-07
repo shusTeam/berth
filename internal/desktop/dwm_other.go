@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package desktop
 
@@ -8,8 +8,6 @@ func systemPrefersDark() bool {
 	return false
 }
 
-func applyWindowDWM(_ *application.WebviewWindow, _ bool) bool {
+func ApplyWindowAppearance(_ *application.WebviewWindow, _ bool, _ string) bool {
 	return false
 }
-
-func (s *Service) attachWindowDWM(_ *application.WebviewWindow) {}

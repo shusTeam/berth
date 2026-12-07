@@ -17,6 +17,8 @@ import (
 	"berth/internal/projects"
 	"berth/internal/safety"
 	"berth/internal/telemetry"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type ApprovalRequest struct {
@@ -105,6 +107,7 @@ func (m *Manager) StartJob(ctx context.Context, spec JobSpec, fn func(ctx contex
 	for i, title := range spec.Steps {
 		steps = append(steps, StepRun{ID: fmt.Sprintf("step-%d", i+1), Title: title, Status: "pending"})
 	}
+	spanCtx, rootSpan := m.telemetry.StartFlow(ctx, spec.Title)
 	run := Run{
 		ID:         id,
 		ProjectID:  spec.ProjectID,
@@ -116,22 +119,30 @@ func (m *Manager) StartJob(ctx context.Context, spec JobSpec, fn func(ctx contex
 		Steps:      steps,
 		FailedStep: -1,
 		StartedAt:  time.Now().UTC(),
-		TraceID:    telemetry.TraceIDFromContext(ctx),
+		TraceID:    telemetry.TraceIDFromContext(spanCtx),
 	}
 	if err := m.save(run); err != nil {
+		telemetry.EndSpan(rootSpan, err)
 		m.mu.Unlock()
 		return Run{}, err
 	}
-	jobCtx, cancelJob := context.WithCancel(telemetry.ExtractTraceparent(m.ctx, telemetry.InjectTraceparent(ctx)))
+	jobCtx, cancelJob := context.WithCancel(telemetry.ExtractTraceparent(m.ctx, telemetry.InjectTraceparent(spanCtx)))
 	m.active[id] = run
 	m.cancels[id] = cancelJob
 	m.wg.Add(1)
 	m.mu.Unlock()
 	m.notify(run)
 
-	go func() {
-		defer m.wg.Done()
-		defer cancelJob()
+	go func(span trace.Span) {
+		var runErr error
+		spanEnded := false
+		defer func() {
+			if !spanEnded {
+				telemetry.EndSpan(span, runErr)
+			}
+			cancelJob()
+			m.wg.Done()
+		}()
 		_ = os.MkdirAll(filepath.Dir(m.path(id, ".jsonl")), 0o700)
 		logFile, _ := os.OpenFile(m.path(id, ".jsonl"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 		var enc *json.Encoder
@@ -140,7 +151,12 @@ func (m *Manager) StartJob(ctx context.Context, spec JobSpec, fn func(ctx contex
 			enc = json.NewEncoder(logFile)
 		}
 		ctl := &JobController{m: m, runID: id, encoder: enc}
-		res, journalID, undoable, runErr := fn(jobCtx, ctl)
+		var res any
+		var journalID string
+		var undoable bool
+		res, journalID, undoable, runErr = fn(jobCtx, ctl)
+		telemetry.EndSpan(span, runErr)
+		spanEnded = true
 
 		m.mu.Lock()
 		finalRun, exists := m.active[id]
@@ -195,7 +211,7 @@ func (m *Manager) StartJob(ctx context.Context, spec JobSpec, fn func(ctx contex
 		delete(m.cancels, id)
 		m.mu.Unlock()
 		m.notify(finalRun)
-	}()
+	}(rootSpan)
 	return publicRun(run), nil
 }
 

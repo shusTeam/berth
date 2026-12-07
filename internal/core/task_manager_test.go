@@ -6,6 +6,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +52,11 @@ func TestNormalizeCPUAndEMASmoothing(t *testing.T) {
 }
 
 func TestClassifyProcessCategory(t *testing.T) {
+	store, err := config.NewStore(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _ := store.Snapshot()
 	cases := []struct {
 		name string
 		exe  string
@@ -72,7 +79,7 @@ func TestClassifyProcessCategory(t *testing.T) {
 		{"spotify.exe", `C:\Users\dev\AppData\Roaming\Spotify\Spotify.exe`, "app"},
 	}
 	for _, tc := range cases {
-		if got := classifyProcessCategory(tc.name, tc.exe); got != tc.want {
+		if got := classifyProcessCategory(tc.name, tc.exe, snapshot.ProcessCategories); got != tc.want {
 			t.Errorf("classifyProcessCategory(%q, %q) = %q, want %q", tc.name, tc.exe, got, tc.want)
 		}
 	}
@@ -136,6 +143,13 @@ func TestTaskManagerFourSourceAttribution(t *testing.T) {
 		t.Fatalf("sampleTaskManager(P4) failed: %v", err)
 	}
 	self4 := findSelf(t, view4)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if self4.PPID != int32(os.Getppid()) || !sameTaskTestPath(self4.ExePath, selfExe) || !sameTaskTestPath(self4.Cwd, cwd) {
+		t.Fatalf("self process tree fields: ppid=%d exe=%q cwd=%q; want ppid=%d exe=%q cwd=%q", self4.PPID, self4.ExePath, self4.Cwd, os.Getppid(), selfExe, cwd)
+	}
 	if self4.Category != "project" || self4.ProjectID != "proj-cwd" {
 		t.Fatalf("Priority 4 expected project=proj-cwd category=project, got %+v", self4)
 	}
@@ -212,4 +226,20 @@ func TestTaskManagerFourSourceAttribution(t *testing.T) {
 	if len(self1.Ports) < 1 || self1.Ports[0] != 5173 && self1.Ports[0] != 8080 {
 		t.Fatalf("Priority 1 expected merged ports, got %+v", self1.Ports)
 	}
+}
+
+func sameTaskTestPath(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(a); err == nil {
+		a = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(b); err == nil {
+		b = resolved
+	}
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
 }

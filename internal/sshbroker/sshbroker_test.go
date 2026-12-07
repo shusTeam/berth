@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/binary"
 	"encoding/pem"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"berth/internal/safety"
+	"berth/internal/sshbroker/sshtest"
 	"berth/internal/telemetry"
 
 	gossh "golang.org/x/crypto/ssh"
@@ -61,100 +60,15 @@ func (tc *trackingCloser) Close() error {
 // startMockSSHServer spins up an in-process loopback SSH server supporting password and public-key auth.
 func startMockSSHServer(t *testing.T, acceptPass string, acceptPub gossh.PublicKey, failFirstExec bool) (host string, port int, stop func()) {
 	t.Helper()
-	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	srv, err := sshtest.Start(sshtest.Config{
+		AcceptPassword: acceptPass,
+		AcceptPubKey:   acceptPub,
+		FailFirstExec:  failFirstExec,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostSigner, err := gossh.NewSignerFromKey(hostPriv)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := &gossh.ServerConfig{
-		PasswordCallback: func(_ gossh.ConnMetadata, pass []byte) (*gossh.Permissions, error) {
-			if acceptPass != "" && string(pass) == acceptPass {
-				return &gossh.Permissions{}, nil
-			}
-			return nil, io.EOF
-		},
-		PublicKeyCallback: func(_ gossh.ConnMetadata, key gossh.PublicKey) (*gossh.Permissions, error) {
-			if acceptPub != nil && string(key.Marshal()) == string(acceptPub.Marshal()) {
-				return &gossh.Permissions{}, nil
-			}
-			return nil, io.EOF
-		},
-	}
-	cfg.AddHostKey(hostSigner)
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var execCount atomic.Int32
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			wg.Add(1)
-			go func(nc net.Conn) {
-				defer wg.Done()
-				defer nc.Close()
-				sc, chans, reqs, err := gossh.NewServerConn(nc, cfg)
-				if err != nil {
-					return
-				}
-				defer sc.Close()
-				go gossh.DiscardRequests(reqs)
-				for newChan := range chans {
-					if newChan.ChannelType() != "session" {
-						_ = newChan.Reject(gossh.UnknownChannelType, "unsupported")
-						continue
-					}
-					ch, chReqs, err := newChan.Accept()
-					if err != nil {
-						return
-					}
-					go func(channel gossh.Channel, in <-chan *gossh.Request) {
-						defer channel.Close()
-						for req := range in {
-							switch req.Type {
-							case "exec":
-								n := execCount.Add(1)
-								if failFirstExec && n == 1 {
-									// Drop underlying connection abruptly to simulate broken reused conn.
-									_ = req.Reply(true, nil)
-									_ = sc.Close()
-									return
-								}
-								_ = req.Reply(true, nil)
-								_, _ = channel.Write([]byte("ok\n"))
-								var status [4]byte
-								binary.BigEndian.PutUint32(status[:], 0)
-								_, _ = channel.SendRequest("exit-status", false, status[:])
-								return
-							default:
-								if req.WantReply {
-									_ = req.Reply(false, nil)
-								}
-							}
-						}
-					}(ch, chReqs)
-				}
-			}(conn)
-		}
-	}()
-
-	tcpAddr := ln.Addr().(*net.TCPAddr)
-	return "127.0.0.1", tcpAddr.Port, func() {
-		_ = ln.Close()
-		wg.Wait()
-	}
+	return srv.Host, srv.Port, func() { _ = srv.Close() }
 }
 
 func TestEvictClientDoesNotCorruptActiveChansAndClosesAgent(t *testing.T) {

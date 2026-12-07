@@ -214,7 +214,7 @@ func volumeCategoryCacheNeedsRefresh(doc volumeCategoryCacheDoc, disks []placeme
 }
 
 // maybeStartProgressiveVolumeScan 在后台低速渐进扫描所有大类根（防重入），每扫完一个根即更新大类缓存并通知前端。
-func (e *Engine) maybeStartProgressiveVolumeScan(disks []placement.DiskGauge, roots []placement.UsageRoot) {
+func (e *Engine) maybeStartProgressiveVolumeScan(disks []placement.DiskGauge, roots []placement.UsageRoot, dockerFallbackBytes uint64) {
 	if len(roots) == 0 || e.DataDir == "" {
 		return
 	}
@@ -229,7 +229,7 @@ func (e *Engine) maybeStartProgressiveVolumeScan(disks []placement.DiskGauge, ro
 		ctx, cancel := context.WithTimeout(context.Background(), volumeProgressiveScanTimeout)
 		defer cancel()
 
-		extra := append(detectDockerDiskUsage(disksCopy), measureSpecialSystemFiles(disksCopy)...)
+		extra := append(detectDockerDiskUsage(disksCopy, dockerFallbackBytes), measureSpecialSystemFiles(disksCopy)...)
 		var lastNotify time.Time
 		finalUsage := placement.MeasureVolumeUsageProgressive(ctx, rootsCopy, func(soFar []placement.VolumeUsage) {
 			combined := append(soFar, extra...)

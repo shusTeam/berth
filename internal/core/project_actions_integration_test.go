@@ -70,10 +70,7 @@ func TestConfiguredActionIPC(t *testing.T) {
 		actionConfig := fmt.Sprintf("schema=1\ntitle=%q\ncategory=%q\nprogram=%q\nargs=['release.js','{{env}}']\npreview_args=['--dry-run']\nresult_prefix='RELEASE_RESULT '\n[parameters.env]\nchoices=['pre','prod']\ndefault='pre'\n", id, category, node)
 		parameter := "env"
 		if id == "release-fixture" {
-			sample, err := os.ReadFile(filepath.Join("..", "..", "examples", "suiyuan", "release.toml"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			sample := []byte("schema = 1\ntitle = \"Release Demo\"\ncategory = \"release\"\nprogram = \"node\"\nargs = [\"./tools/repo-cli/src/index.mjs\", \"release\", \"ship\", \"--env\", \"{{environment}}\"]\npreview_args = [\"--dry-run\"]\nresult_prefix = \"RELEASE_RESULT \"\nprogress_prefix = \"[ship] \"\ntimeout_seconds = 3600\n\n[parameters.environment]\nchoices = [\"pre\", \"prod\"]\ndefault = \"pre\"\n")
 			actionConfig = strings.Replace(string(sample), "program = \"node\"", fmt.Sprintf("program = %q", node), 1)
 			parameter = "environment"
 		}
@@ -157,40 +154,90 @@ func TestConfiguredActionIPC(t *testing.T) {
 			t.Fatalf("run retried: %s %v", raw, err)
 		}
 		if id == "second-project" {
-			testWorktreeLifecycle(t, ctx, client, id)
+			testWorktreeLifecycle(t, ctx, client, id, root)
 		}
 	}
 }
 
-func testWorktreeLifecycle(t *testing.T, ctx context.Context, client *ipc.Client, project string) {
+func testWorktreeLifecycle(t *testing.T, ctx context.Context, client *ipc.Client, project, repoDir string) {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "linked checkout")
-	request := projects.WorktreeChange{ProjectID: project, Directory: dir, Confirm: safety.ConfirmToken{Confirmed: true}}
-	raw, _, err := client.Call(ctx, "project.worktree.add", request)
+	safety.SetTestTrashSink(t.TempDir())
+	t.Cleanup(func() { safety.SetTestTrashSink("") })
+
+	// Configure a bare remote and push initial commit so clean worktree removal satisfies AGENTS.md.
+	bareDir := filepath.Join(t.TempDir(), "remote.git")
+	for _, item := range []struct {
+		dir  string
+		args []string
+	}{
+		{filepath.Dir(bareDir), []string{"init", "--bare", bareDir}},
+		{repoDir, []string{"remote", "add", "origin", bareDir}},
+		{repoDir, []string{"push", "-u", "origin", "HEAD"}},
+	} {
+		cmd := exec.Command("git", item.args...)
+		cmd.Dir = item.dir
+		cmd.Env = safety.CleanGitEnv()
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s %v", item.args, out, err)
+		}
+	}
+
+	createReq := map[string]any{
+		"target":        project,
+		"slug":          "linked-checkout",
+		"branch":        "feat/linked-checkout",
+		"create_branch": true,
+		"confirm":       safety.ConfirmToken{Confirmed: true},
+	}
+	raw, _, err := client.Call(ctx, "worktree.create", createReq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var trees []projects.Worktree
+	var created projects.WorktreeInfo
+	if err := json.Unmarshal(raw, &created); err != nil || created.Path == "" || !created.Managed {
+		t.Fatalf("worktree create %s: %v", raw, err)
+	}
+
+	raw, _, err = client.Call(ctx, "worktree.list", map[string]string{"target": project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trees []projects.WorktreeInfo
 	if err := json.Unmarshal(raw, &trees); err != nil || len(trees) != 2 {
 		t.Fatalf("worktree list %s: %v", raw, err)
 	}
-	request.WorktreeID = trees[1].ID
-	if err := os.WriteFile(filepath.Join(dir, "uncommitted.txt"), []byte("backup fixture"), 0600); err != nil {
+
+	uncommitted := filepath.Join(created.Path, "uncommitted.txt")
+	if err := os.WriteFile(uncommitted, []byte("dirty fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := client.Call(ctx, "project.worktree.archive", request); err != nil {
+	if _, _, err := client.Call(ctx, "worktree.remove", map[string]any{
+		"target":  project,
+		"path":    created.Path,
+		"force":   false,
+		"confirm": safety.ConfirmToken{Confirmed: true},
+	}); err == nil {
+		t.Fatalf("expected dirty worktree removal without force to be blocked")
+	}
+	if _, _, err := client.Call(ctx, "worktree.remove", map[string]any{
+		"target":  project,
+		"path":    created.Path,
+		"force":   true,
+		"confirm": safety.ConfirmToken{Confirmed: true},
+	}); safety.ExitCodeOf(err) != safety.ExitBlocked {
+		t.Fatalf("expected dirty worktree removal even with force=true to be blocked, got %v", err)
+	}
+
+	if err := os.Remove(uncommitted); err != nil {
 		t.Fatal(err)
 	}
-	raw, _, err = client.Call(ctx, "project.backups", map[string]string{"project_id": project})
-	if err != nil {
+	if _, _, err := client.Call(ctx, "worktree.remove", map[string]any{
+		"target":        project,
+		"path":          created.Path,
+		"delete_branch": true,
+		"force":         true,
+		"confirm":       safety.ConfirmToken{Confirmed: true},
+	}); err != nil {
 		t.Fatal(err)
-	}
-	var backups []ProjectBackup
-	if err := json.Unmarshal(raw, &backups); err != nil || len(backups) != 1 {
-		t.Fatalf("worktree backup %s: %v", raw, err)
-	}
-	content, err := os.ReadFile(filepath.Join(backups[0].Path, "uncommitted.txt"))
-	if err != nil || string(content) != "backup fixture" {
-		t.Fatalf("archive did not preserve the working files: %v", err)
 	}
 }

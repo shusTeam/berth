@@ -100,7 +100,7 @@ func TestAuditRuntimeItemCarriesSuggestedTarget(t *testing.T) {
 	}
 	var runtimeItem *PlacementItem
 	for i := range aud.Items {
-		if aud.Items[i].Kind == "runtime" && strings.EqualFold(filepath.Clean(aud.Items[i].CurrentPath), filepath.Clean(uvDir)) {
+		if aud.Items[i].Kind == "runtime" && strings.EqualFold(resolveRealPath(aud.Items[i].CurrentPath), resolveRealPath(uvDir)) {
 			runtimeItem = &aud.Items[i]
 		}
 	}

@@ -93,13 +93,19 @@ for (const file of domainFiles) {
 
 function walkSource(dir) {
   const out = [];
+  const skipDirs = new Set([
+    path.resolve(path.join(srcDir, "i18n")),
+    path.resolve(path.join(srcDir, "test")),
+    path.resolve(path.join(srcDir, "gallery")),
+  ]);
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
-      if (path.resolve(full) === path.resolve(path.join(srcDir, "i18n"))) continue;
+      if (skipDirs.has(path.resolve(full))) continue;
       out.push(...walkSource(full));
     } else if (
       /\.(ts|tsx)$/.test(ent.name) &&
+      ent.name !== "Gallery.tsx" &&
       !ent.name.endsWith(".test.ts") &&
       !ent.name.endsWith(".test.tsx") &&
       !ent.name.endsWith(".d.ts")

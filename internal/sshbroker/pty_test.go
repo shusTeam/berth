@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"berth/internal/safety"
+	"berth/internal/sshbroker/sshtest"
 	"berth/internal/telemetry"
 
 	gossh "golang.org/x/crypto/ssh"
@@ -173,103 +174,6 @@ func startMockPTYSSHServer(t *testing.T, acceptPass string) (host string, port i
 		_ = ln.Close()
 		wg.Wait()
 	}
-}
-
-func startMockJumpSSHServer(t *testing.T, acceptPass string) (host string, port int, stop func()) {
-	t.Helper()
-	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hostSigner, err := gossh.NewSignerFromKey(hostPriv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := &gossh.ServerConfig{
-		PasswordCallback: func(_ gossh.ConnMetadata, pass []byte) (*gossh.Permissions, error) {
-			if string(pass) == acceptPass {
-				return &gossh.Permissions{}, nil
-			}
-			return nil, io.EOF
-		},
-	}
-	cfg.AddHostKey(hostSigner)
-
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			wg.Add(1)
-			go func(nc net.Conn) {
-				defer wg.Done()
-				defer nc.Close()
-				sc, chans, reqs, err := gossh.NewServerConn(nc, cfg)
-				if err != nil {
-					return
-				}
-				defer sc.Close()
-				go gossh.DiscardRequests(reqs)
-
-				for newChan := range chans {
-					if newChan.ChannelType() != "direct-tcpip" {
-						_ = newChan.Reject(gossh.UnknownChannelType, "unsupported")
-						continue
-					}
-					var payload struct {
-						DestHost string
-						DestPort uint32
-						OrigHost string
-						OrigPort uint32
-					}
-					if err := gossh.Unmarshal(newChan.ExtraData(), &payload); err != nil {
-						_ = newChan.Reject(gossh.ConnectionFailed, err.Error())
-						continue
-					}
-					targetConn, dErr := net.DialTimeout("tcp", net.JoinHostPort(payload.DestHost, itoaPort(int(payload.DestPort))), 3*time.Second)
-					if dErr != nil {
-						_ = newChan.Reject(gossh.ConnectionFailed, dErr.Error())
-						continue
-					}
-					ch, chReqs, aErr := newChan.Accept()
-					if aErr != nil {
-						_ = targetConn.Close()
-						continue
-					}
-					go gossh.DiscardRequests(chReqs)
-					go func() {
-						defer ch.Close()
-						defer targetConn.Close()
-						_, _ = io.Copy(targetConn, ch)
-					}()
-					go func() {
-						defer ch.Close()
-						defer targetConn.Close()
-						_, _ = io.Copy(ch, targetConn)
-					}()
-				}
-			}(conn)
-		}
-	}()
-
-	tcpAddr := ln.Addr().(*net.TCPAddr)
-	return "127.0.0.1", tcpAddr.Port, func() {
-		_ = ln.Close()
-		wg.Wait()
-	}
-}
-
-func itoaPort(p int) string {
-	return strconv.Itoa(p)
 }
 
 func trustTwoHosts(t *testing.T, home, h1 string, p1 int, h2 string, p2 int) {
@@ -565,10 +469,19 @@ Host bad-jump
 	}
 	defer tel.Shutdown(ctx)
 
-	jumpHost, jumpPort, stopJump := startMockJumpSSHServer(t, "jump-pw")
-	defer stopJump()
 	targetHost, targetPort, _, stopTarget := startMockPTYSSHServer(t, "target-pw")
 	defer stopTarget()
+	targetAddr := net.JoinHostPort(targetHost, strconv.Itoa(targetPort))
+	jumpSrv, err := sshtest.Start(sshtest.Config{
+		AcceptPassword:        "jump-pw",
+		AllowTCPForwarding:    true,
+		AllowedForwardTargets: []string{targetAddr},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = jumpSrv.Close() }()
+	jumpHost, jumpPort := jumpSrv.Host, jumpSrv.Port
 
 	mgr := NewManager(dataDir, tel, &memSecretStore{})
 	defer mgr.Close()

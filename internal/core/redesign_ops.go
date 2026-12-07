@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
@@ -17,7 +16,6 @@ import (
 	"berth/internal/placement"
 	"berth/internal/projects"
 	"berth/internal/safety"
-	"berth/internal/sshbroker"
 	bsync "berth/internal/sync"
 	"berth/internal/telemetry"
 )
@@ -124,7 +122,7 @@ func (e *Engine) computeStorageWithMode(ctx context.Context, deep bool, _ bool, 
 	} else {
 		usage = placement.MeasureVolumeUsage(ctx, roots)
 	}
-	usage = append(usage, detectDockerDiskUsage(base.Placement.Disks)...)
+	usage = append(usage, detectDockerDiskUsage(base.Placement.Disks, dockerInventoryBytes(base.Docker))...)
 	usage = append(usage, measureSpecialSystemFiles(base.Placement.Disks)...)
 	if filterMount == "" || filterMount == "全部卷" {
 		base.VolumeUsage = usage
@@ -167,13 +165,40 @@ func (e *Engine) LaunchOpener(openerID, projectID, targetPath string, line int, 
 		chosen = pref.Defaults["editor"]
 	}
 	var spec *config.OpenerView
+	wantedKind := ""
 	for i := range views {
 		if views[i].ID == chosen {
-			spec = &views[i]
+			wantedKind = views[i].Kind
+			if views[i].Ready {
+				spec = &views[i]
+			} else {
+				for _, pl := range views[i].Platforms {
+					if pl == runtime.GOOS {
+						spec = &views[i]
+						break
+					}
+				}
+			}
 			break
 		}
 	}
+	if spec == nil && wantedKind == "" {
+		for _, k := range []string{"terminal", "editor", "ssh", "database", "browser"} {
+			if pref.Defaults[k] == chosen {
+				wantedKind = k
+				break
+			}
+		}
+	}
 	if spec == nil {
+		for i := range views {
+			if views[i].Ready && (wantedKind == "" || views[i].Kind == wantedKind) {
+				spec = &views[i]
+				break
+			}
+		}
+	}
+	if spec == nil && wantedKind == "" {
 		for i := range views {
 			if views[i].Ready {
 				spec = &views[i]
@@ -284,8 +309,7 @@ func (e *Engine) RunRemoteRecipe(ctx context.Context, hostID, recipeID, customCo
 	if err != nil {
 		return actionrun.Run{}, err
 	}
-	needConfirm := recipeID != "" || h.RequireConfirm || h.EnvTag == "prod"
-	if needConfirm && !e.SSH.HasActiveApprovalFor(h.ID) {
+	if !e.SSH.HasActiveApprovalFor(h.ID) {
 		if err := safety.RequireConfirmed(tok, "执行远程主机命令或运维配方"); err != nil {
 			return actionrun.Run{}, err
 		}
@@ -510,8 +534,8 @@ func (e *Engine) ExecSSHCommand(ctx context.Context, hostID, command string, asy
 	if trimmedCmd == "" {
 		return nil, safety.NewInvalidError("请提供要执行的远程命令")
 	}
-	if (h.RequireConfirm || h.EnvTag == "prod") && !e.SSH.HasActiveApprovalFor(h.ID) && !tok.Confirmed {
-		if requestApproval && e.Actions != nil {
+	if !e.SSH.HasActiveApprovalFor(h.ID) && !tok.Confirmed {
+		if (h.RequireConfirm || h.EnvTag == "prod") && requestApproval && e.Actions != nil {
 			req := e.Actions.EnqueueApproval(actionrun.ApprovalRequest{
 				Who:       "Agent CLI",
 				ProjectID: h.ProjectID,
@@ -527,7 +551,7 @@ func (e *Engine) ExecSSHCommand(ctx context.Context, hostID, command string, asy
 			}
 			return req, safety.NewBlockedError("ssh_approval_queued", fmt.Sprintf("受保护主机 %s 需人工批准，已加入待审批队列 (id=%s)；请让用户在 Berth 界面批准本会话后再执行", h.Name, req.ID))
 		}
-		return nil, safety.RequireConfirmed(tok, fmt.Sprintf("在受保护远程主机 %s (%s) 上执行命令", h.Name, h.Host))
+		return nil, safety.RequireConfirmed(tok, fmt.Sprintf("在远程主机 %s (%s) 上执行命令", h.Name, h.Host))
 	}
 	confirmedTok := safety.ConfirmToken{Confirmed: true}
 	if asyncMode {
@@ -637,623 +661,6 @@ func (e *Engine) DeleteProjectLifecycle(ctx context.Context, opts DeleteProjectO
 		e.Sampler.Invalidate("fleet", "runtime", "storage")
 		return map[string]any{"deleted": opts.ProjectID, "remote_deleted": opts.DeleteRemote}, journalID, opts.TrashLocal && !opts.DeleteRemote, nil
 	})
-}
-
-func (e *Engine) handleRedesignRPC(ctx context.Context, method string, raw json.RawMessage) (any, error) {
-	switch method {
-	case "jobs.cancel":
-		var p struct {
-			RunID string `json:"run_id"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, e.Actions.Cancel(p.RunID)
-	case "jobs.approvals":
-		return e.Actions.ListApprovals(), nil
-	case "jobs.approval.resolve":
-		var p struct {
-			ID             string              `json:"id"`
-			Approved       bool                `json:"approved"`
-			SessionMinutes int                 `json:"session_minutes"`
-			Confirm        safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := safety.RequireConfirmed(p.Confirm, "处理待审批操作"); err != nil {
-			return nil, err
-		}
-		req, ok := e.Actions.ResolveApproval(p.ID)
-		if !ok {
-			return nil, safety.NewInvalidError("未找到待确认项")
-		}
-		if !p.Approved {
-			return map[string]any{"resolved": p.ID, "approved": false}, nil
-		}
-		if p.SessionMinutes > 0 {
-			scope := "agent"
-			if req.HostID != "" {
-				scope = "host:" + req.HostID
-			}
-			_, _ = e.SSH.GrantSessionApproval(p.SessionMinutes, scope, p.Confirm)
-		}
-		return e.RunRemoteRecipe(ctx, req.HostID, "", req.Command, nil, p.Confirm)
-	case "space.deep_scan":
-		var p struct {
-			Mount string `json:"mount"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		return e.StartDeepVolumeScan(ctx, p.Mount)
-	case "ssh.pool_stats":
-		return e.SSH.Stats(), nil
-	case "ssh.inspect":
-		var p struct {
-			ID    string `json:"id"`
-			Probe bool   `json:"probe"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if p.Probe {
-			_, _ = e.SSH.ProbeHost(ctx, p.ID)
-		}
-		return e.SSH.Inspect(p.ID)
-	case "ssh.probe":
-		var p struct {
-			ID  string `json:"id"`
-			All bool   `json:"all"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if p.All || strings.TrimSpace(p.ID) == "" {
-			return e.SSH.ProbeDueHosts(ctx, 0, false), nil
-		}
-		return e.SSH.ProbeHost(ctx, p.ID)
-	case "ssh.probes":
-		return e.SSH.CachedProbes(), nil
-	case "ssh.discover":
-		return e.SSH.DiscoverConfigHosts()
-	case "ssh.import_config":
-		var p struct {
-			Alias   string              `json:"alias"`
-			All     bool                `json:"all"`
-			EnvTag  string              `json:"env_tag"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		saved, err := e.SSH.ImportConfigHosts(ctx, p.Alias, p.All, p.EnvTag, p.Confirm)
-		if err == nil && e.Sampler != nil {
-			e.Sampler.Invalidate("ssh")
-		}
-		return saved, err
-	case "ssh.note":
-		var p struct {
-			ID      string              `json:"id"`
-			Note    string              `json:"note"`
-			Append  bool                `json:"append"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		saved, err := e.SSH.UpdateNote(ctx, p.ID, p.Note, p.Append, p.Confirm)
-		if err == nil && e.Sampler != nil {
-			e.Sampler.Invalidate("ssh")
-		}
-		return saved, err
-	case "ssh.trust":
-		var p struct {
-			ID      string              `json:"id"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.SSH.TrustHostKey(ctx, p.ID, p.Confirm); err != nil {
-			return nil, err
-		}
-		return map[string]any{"trusted": p.ID}, nil
-	case "ssh.session.grant":
-		var p struct {
-			Minutes int                 `json:"minutes"`
-			Scope   string              `json:"scope"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.GrantSessionApproval(p.Minutes, p.Scope, p.Confirm)
-	case "ssh.session.revoke":
-		var p struct {
-			Scope string `json:"scope"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		return e.SSH.RevokeSessionApproval(p.Scope), nil
-	case "ssh.deploy_key":
-		var p struct {
-			ID      string              `json:"id"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		saved, err := e.SSH.GenerateAndDeployEd25519(ctx, p.ID, p.Confirm)
-		if err == nil && e.Sampler != nil {
-			e.Sampler.Invalidate("ssh")
-		}
-		return saved, err
-	case "ssh.recipes.list":
-		snap, _ := e.Config.Snapshot()
-		if snap == nil || snap.RemoteRecipes == nil {
-			return []config.RemoteRecipeSpec{}, nil
-		}
-		return snap.RemoteRecipes, nil
-	case "ssh.recipe.run":
-		var p struct {
-			HostID  string              `json:"host_id"`
-			Recipe  string              `json:"recipe_id"`
-			Command string              `json:"command"`
-			Params  map[string]string   `json:"params"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.RunRemoteRecipe(ctx, p.HostID, p.Recipe, p.Command, p.Params, p.Confirm)
-	case "ssh.recipe.rollback":
-		var p struct {
-			HostID  string              `json:"host_id"`
-			Recipe  string              `json:"recipe_id"`
-			Params  map[string]string   `json:"params"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.RollbackRemoteRecipe(ctx, p.HostID, p.Recipe, p.Params, p.Confirm)
-	case "ssh.sftp.ls":
-		var p struct {
-			ID   string `json:"id"`
-			Path string `json:"path"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.ListDir(ctx, p.ID, p.Path)
-	case "ssh.sftp.read":
-		var p struct {
-			ID       string `json:"id"`
-			Path     string `json:"path"`
-			MaxBytes int64  `json:"max_bytes"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.ReadRemoteFile(ctx, p.ID, p.Path, p.MaxBytes)
-	case "ssh.sftp.write":
-		var p struct {
-			ID      string              `json:"id"`
-			Path    string              `json:"path"`
-			Content string              `json:"content"`
-			Backup  bool                `json:"backup"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.WriteRemoteFile(ctx, p.ID, p.Path, []byte(p.Content), p.Backup, p.Confirm)
-	case "ssh.sftp.upload":
-		var p struct {
-			ID         string              `json:"id"`
-			LocalPath  string              `json:"local_path"`
-			RemotePath string              `json:"remote_path"`
-			Backup     bool                `json:"backup"`
-			Confirm    safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.UploadFile(ctx, p.ID, p.LocalPath, p.RemotePath, p.Backup, p.Confirm)
-	case "ssh.sftp.download":
-		var p struct {
-			ID         string              `json:"id"`
-			RemotePath string              `json:"remote_path"`
-			LocalPath  string              `json:"local_path"`
-			Confirm    safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.DownloadFile(ctx, p.ID, p.RemotePath, p.LocalPath, p.Confirm)
-	case "ssh.sftp.mkdir":
-		var p struct {
-			ID      string              `json:"id"`
-			Path    string              `json:"path"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		created, err := e.SSH.MkdirRemote(ctx, p.ID, p.Path, p.Confirm)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": p.ID, "path": created}, nil
-	case "ssh.sftp.rename":
-		var p struct {
-			ID      string              `json:"id"`
-			OldPath string              `json:"old_path"`
-			NewPath string              `json:"new_path"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		dst, err := e.SSH.RenameRemote(ctx, p.ID, p.OldPath, p.NewPath, p.Confirm)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": p.ID, "path": dst}, nil
-	case "ssh.sftp.remove":
-		var p struct {
-			ID      string              `json:"id"`
-			Path    string              `json:"path"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.SSH.RemoveRemote(ctx, p.ID, p.Path, p.Confirm); err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": p.ID, "removed": p.Path}, nil
-	case "ssh.sftp.chmod":
-		var p struct {
-			ID      string              `json:"id"`
-			Path    string              `json:"path"`
-			Mode    string              `json:"mode"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.SSH.ChmodRemote(ctx, p.ID, p.Path, p.Mode, p.Confirm); err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": p.ID, "path": p.Path, "mode": p.Mode}, nil
-	case "ssh.push_run":
-		var p struct {
-			ID          string              `json:"id"`
-			LocalPath   string              `json:"local_path"`
-			RemoteDest  string              `json:"remote_dest"`
-			PostCommand string              `json:"post_command"`
-			Confirm     safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.PushAndRunRemoteScript(ctx, p.ID, p.LocalPath, p.RemoteDest, p.PostCommand, p.Confirm)
-	case "ssh.harden.suggest_port":
-		var p struct {
-			ID string `json:"id"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		port, err := e.SSH.SuggestUnusedHighPort(ctx, p.ID)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": p.ID, "suggested_port": port}, nil
-	case "ssh.harden.apply":
-		var p struct {
-			HostID          string              `json:"host_id"`
-			DisablePassword bool                `json:"disable_password"`
-			NewPort         int                 `json:"new_port"`
-			Confirm         safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		res, err := e.SSH.ApplySSHHardening(ctx, sshbroker.SSHHardeningOptions{
-			HostID:          p.HostID,
-			DisablePassword: p.DisablePassword,
-			NewPort:         p.NewPort,
-		}, p.Confirm)
-		if err == nil && e.Sampler != nil {
-			e.Sampler.Invalidate("ssh")
-		}
-		return res, err
-	case "ssh.harden.finalize":
-		var p struct {
-			HostID          string              `json:"host_id"`
-			NewPort         int                 `json:"new_port"`
-			DisablePassword bool                `json:"disable_password"`
-			Confirm         safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		res, err := e.SSH.FinalizeSSHHardening(ctx, p.HostID, p.NewPort, p.DisablePassword, p.Confirm)
-		if err == nil && e.Sampler != nil {
-			e.Sampler.Invalidate("ssh")
-		}
-		return res, err
-	case "ssh.harden.revert":
-		var p struct {
-			HostID  string              `json:"host_id"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		res, err := e.SSH.RevertSSHHardening(ctx, p.HostID, p.Confirm)
-		if err == nil && e.Sampler != nil {
-			e.Sampler.Invalidate("ssh")
-		}
-		return res, err
-	case "ssh.sudo.save":
-		var p struct {
-			ID       string              `json:"id"`
-			Password string              `json:"password"`
-			Confirm  safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.SSH.SaveSudoPassword(ctx, p.ID, p.Password, p.Confirm); err != nil {
-			return nil, err
-		}
-		return map[string]any{"id": p.ID, "saved": p.Password != ""}, nil
-	case "ssh.tunnel.list":
-		return e.SSH.ListTunnels(), nil
-	case "ssh.tunnel.start":
-		var p struct {
-			HostID     string              `json:"host_id"`
-			LocalPort  int                 `json:"local_port"`
-			RemoteHost string              `json:"remote_host"`
-			RemotePort int                 `json:"remote_port"`
-			Label      string              `json:"label"`
-			Confirm    safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.SSH.StartTunnel(ctx, sshbroker.TunnelSpec{
-			HostID:     p.HostID,
-			LocalPort:  p.LocalPort,
-			RemoteHost: p.RemoteHost,
-			RemotePort: p.RemotePort,
-			Label:      p.Label,
-		}, p.Confirm)
-	case "ssh.tunnel.stop":
-		var p struct {
-			ID string `json:"id"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.SSH.StopTunnel(p.ID); err != nil {
-			return nil, err
-		}
-		return map[string]any{"stopped": p.ID}, nil
-	case "ssh.keys.list":
-		return e.SSH.ListManagedKeys()
-	case "ssh.known_hosts.list":
-		return e.SSH.ListKnownHostsEntries()
-	case "ssh.known_hosts.remove":
-		var p struct {
-			LineNumber  int                 `json:"line_number"`
-			Fingerprint string              `json:"fingerprint"`
-			Confirm     safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.SSH.RemoveKnownHostEntry(ctx, p.LineNumber, p.Fingerprint, p.Confirm); err != nil {
-			return nil, err
-		}
-		return map[string]any{"removed_line": p.LineNumber}, nil
-	case "openers.list":
-		views, pref := e.Config.OpenersOverview()
-		return OpenersOverview{Openers: views, Preference: pref}, nil
-	case "openers.save":
-		var p struct {
-			Preference config.OpenersPreference `json:"preference"`
-			Custom     []config.OpenerSpec      `json:"custom,omitempty"`
-			Confirm    safety.ConfirmToken      `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.Config.SaveOpenersPreference(ctx, p.Preference, p.Custom, p.Confirm); err != nil {
-			return nil, err
-		}
-		views, pref := e.Config.OpenersOverview()
-		return OpenersOverview{Openers: views, Preference: pref}, nil
-	case "openers.launch":
-		var p struct {
-			OpenerID  string `json:"opener_id"`
-			ProjectID string `json:"project_id"`
-			Path      string `json:"path"`
-			Line      int    `json:"line"`
-			HostID    string `json:"host_id"`
-			URL       string `json:"url"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, e.LaunchOpener(p.OpenerID, p.ProjectID, p.Path, p.Line, p.HostID, p.URL)
-	case "activity.policy.get":
-		snap, _ := e.Config.Snapshot()
-		if snap == nil {
-			return config.EffectiveActivityPolicy{}, nil
-		}
-		return snap.Activity, nil
-	case "activity.policy.save":
-		var p struct {
-			Policy  config.ActivityPolicySpec `json:"policy"`
-			Confirm safety.ConfirmToken       `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.Config.SaveActivityPolicy(ctx, p.Policy, p.Confirm); err != nil {
-			return nil, err
-		}
-		snap, _ := e.Config.Snapshot()
-		return snap.Activity, nil
-	case "process.ignore.set":
-		var p struct {
-			Patterns []string            `json:"patterns"`
-			Confirm  safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := e.Config.SetIgnoredPatterns(ctx, p.Patterns, p.Confirm); err != nil {
-			return nil, err
-		}
-		e.Sampler.Invalidate("runtime")
-		snap, _ := e.Config.Snapshot()
-		return snap.Processes.IgnoredPatterns, nil
-	case "projects.archive":
-		var p struct {
-			ProjectID string              `json:"project_id"`
-			Archived  bool                `json:"archived"`
-			Confirm   safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if err := safety.RequireConfirmed(p.Confirm, "更新项目归档状态"); err != nil {
-			return nil, err
-		}
-		if _, err := e.Projects.EnsureRegistered(ctx, p.ProjectID, "", p.Confirm); err != nil {
-			return nil, err
-		}
-		if p.Archived {
-			_ = e.Supervisor.StopProject(ctx, p.ProjectID, p.Confirm)
-		}
-		if err := e.Config.SetProjectArchived(ctx, p.ProjectID, p.Archived, p.Confirm); err != nil {
-			return nil, err
-		}
-		e.Sampler.Invalidate("fleet", "runtime")
-		return map[string]any{"project_id": p.ProjectID, "archived": p.Archived}, nil
-	case "projects.delete_lifecycle":
-		var p DeleteProjectOptions
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.DeleteProjectLifecycle(ctx, p)
-	case "github.repos":
-		var p struct {
-			Owner string `json:"owner"`
-			Limit int    `json:"limit"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		return e.Sync.ListManagedRepos(ctx, p.Owner, p.Limit)
-	case "github.starred":
-		var p struct {
-			Limit int `json:"limit"`
-		}
-		_ = json.Unmarshal(raw, &p)
-		return e.Sync.ListStarredRepos(ctx, p.Limit)
-	case "github.readme":
-		var p struct {
-			Repo string `json:"repo"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.Sync.GetRepoReadme(ctx, p.Repo)
-	case "worktree.list":
-		var p struct {
-			Target string `json:"target"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.ListProjectWorktrees(ctx, p.Target)
-	case "worktree.create":
-		var p struct {
-			Target       string              `json:"target"`
-			Slug         string              `json:"slug"`
-			Branch       string              `json:"branch"`
-			BaseRef      string              `json:"base_ref"`
-			CreateBranch bool                `json:"create_branch"`
-			Confirm      safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return e.CreateProjectWorktree(ctx, p.Target, projects.CreateWorktreeOptions{
-			Slug:         p.Slug,
-			Branch:       p.Branch,
-			BaseRef:      p.BaseRef,
-			CreateBranch: p.CreateBranch,
-		}, p.Confirm)
-	case "worktree.remove":
-		var p struct {
-			Target       string              `json:"target"`
-			Path         string              `json:"path"`
-			DeleteBranch bool                `json:"delete_branch"`
-			Force        bool                `json:"force"`
-			Confirm      safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, e.RemoveProjectWorktree(ctx, p.Target, p.Path, p.DeleteBranch, p.Force, p.Confirm)
-	case "worktree.detach":
-		var p struct {
-			Path    string              `json:"path"`
-			Dir     string              `json:"dir"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, e.DetachProjectWorktreeSharedDir(ctx, p.Path, p.Dir, p.Confirm)
-	case "worktree.prune":
-		var p struct {
-			Target  string              `json:"target"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, e.PruneProjectWorktrees(ctx, p.Target, p.Confirm)
-	case "github.repo.mutate":
-		var p struct {
-			Repo    string              `json:"repo"`
-			Op      string              `json:"op"`
-			Value   string              `json:"value"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]bool{"ok": true}, e.Sync.MutateRemoteRepo(ctx, p.Repo, p.Op, p.Value, p.Confirm)
-	case "github.scope.refresh":
-		var p struct {
-			Revoke  bool                `json:"revoke"`
-			Confirm safety.ConfirmToken `json:"confirm"`
-		}
-		if err := dec(raw, &p); err != nil {
-			return nil, err
-		}
-		if p.Revoke {
-			return bsync.DeviceFlowSession{Status: "authorized"}, e.Sync.RevokeDeleteScope(ctx, p.Confirm)
-		}
-		return e.Sync.StartGitHubDeviceFlow(ctx, bsync.DeviceFlowDeleteScope, p.Confirm)
-	default:
-		return sshbroker.PoolStats{}, safety.NewInvalidError("未知操作: " + method)
-	}
 }
 
 func (e *Engine) StarredRepos(ctx context.Context, limit int) ([]bsync.StarredRepoItem, error) {

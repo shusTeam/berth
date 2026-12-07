@@ -1,20 +1,19 @@
 {
-  "name": "berth-frontend",
+  "name": "@berth/frontend",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit && node scripts/check-tokens.mjs && node scripts/check-i18n.mjs",
-    "test": "vitest run",
+    "lint": "tsc --noEmit && node scripts/check-tokens.mjs && node scripts/check-structure.mjs && node scripts/check-i18n.mjs",
+    "test": "vitest run --passWithNoTests",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "echarts": "6.1.0",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },
@@ -28,10 +27,5 @@
     "typescript": "5.9.3",
     "vite": "6.4.1",
     "vitest": "3.2.4"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }

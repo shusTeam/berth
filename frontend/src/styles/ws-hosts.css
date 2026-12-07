@@ -1,0 +1,1052 @@
+/* 工作区样式 · 远程主机（ADR 0048 原生材质 / 器物化读数） */
+
+.hs-view-fill {
+  container-type: inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  padding: var(--space-3) var(--page-gutter) var(--page-gutter);
+  background: var(--mat-sheet);
+}
+
+.hs-toolbar-item {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* 主机独立窗口：内容左右边缘对齐 --page-gutter（右侧含窗口缩放 grip 的外层让位）。 */
+.hs-hostwin .activity-window-body {
+  gap: 0;
+  padding: 0;
+}
+
+.hs-hostwin .project-window-tab-scroll {
+  gap: var(--space-3);
+  margin-inline-end: 0;
+  padding: var(--space-3) calc(var(--page-gutter) - var(--win-resize-gutter)) calc(var(--page-gutter) - var(--win-resize-gutter)) var(--page-gutter);
+}
+
+.hs-hostwin .project-window-tab-scroll > .workspace-stack {
+  gap: var(--space-3);
+}
+
+/* 工具栏贴边通栏：抵消容器内边距，控件落在自身 --page-gutter 刻度上。 */
+.hs-hostwin .workspace-stack > .ui-toolbar {
+  margin-inline-start: calc(-1 * var(--page-gutter));
+  margin-inline-end: calc(-1 * (var(--page-gutter) - var(--win-resize-gutter)));
+}
+
+/* 概览页顶部机身面板与性能图：贴边，去检查器内边距。 */
+.hs-overview-face .ui-device-face {
+  margin: 0;
+}
+
+.hs-inspector-perf.hs-overview-perf {
+  padding: 0;
+  border-bottom: 0;
+}
+
+/* 概览页 InspectorSection 贴边：去掉检查器内边距，内容与表格同边界对齐。 */
+.hs-hostwin .ui-inspector-section {
+  padding-inline: 0;
+}
+
+.hs-hostwin .ui-inspector-section .toolbar-row {
+  padding-block: var(--space-1);
+}
+
+/* InspectorSection meta 槽位内联动作组。 */
+.hs-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hs-racks {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+  padding-bottom: var(--space-5);
+}
+
+.hs-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.hs-rack-icon {
+  position: relative;
+  display: block;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+  border: var(--stroke-1) solid var(--color-faint);
+  border-radius: var(--stroke-1);
+}
+
+.hs-rack-icon::before,
+.hs-rack-icon::after {
+  content: "";
+  position: absolute;
+  right: var(--stroke-1);
+  left: var(--stroke-1);
+  height: var(--stroke-1);
+  background: var(--color-faint);
+}
+
+.hs-rack-icon::before {
+  top: var(--space-1);
+}
+
+.hs-rack-icon::after {
+  bottom: var(--space-1);
+}
+
+.hs-leds-wrap {
+  display: grid;
+  grid-template-rows: var(--led-size) var(--icon-2xs);
+  gap: var(--space-1);
+  justify-items: center;
+  min-width: 0;
+}
+
+.hs-host-plate {
+  display: grid;
+  grid-template-rows: var(--icon-box) var(--icon-xs);
+  gap: 0;
+  align-items: center;
+  min-width: 0;
+}
+
+.hs-host-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hs-host-name-row strong {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-body);
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-host-address {
+  overflow: hidden;
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-due,
+.hs-due-empty {
+  display: block;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-due[data-tone="warn"] {
+  color: var(--color-warn);
+  font-weight: var(--weight-strong);
+}
+
+.hs-due[data-tone="danger"] {
+  color: var(--color-danger);
+  font-weight: var(--weight-strong);
+}
+
+/* 空机柜：虚线槽位只展示真实扫描到的 SSH config 候选，其余保持空槽。 */
+.hs-empty-rack-wrap {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  min-height: 0;
+}
+
+.hs-empty-rack {
+  display: grid;
+  gap: var(--space-2);
+  width: min(100%, var(--dialog-wide-w));
+  padding: var(--space-3);
+  border: var(--stroke-1) solid var(--mat-border-hairline);
+  border-radius: var(--radius-sm);
+  corner-shape: squircle;
+  background: var(--color-panel);
+}
+
+.hs-empty-slot {
+  display: grid;
+  grid-template-columns: var(--hs-rack-led-w) minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  align-items: center;
+  height: var(--rack-unit-h);
+  padding: 0 calc(var(--space-3) + var(--space-3) - var(--stroke-1));
+  border: var(--stroke-1) dashed var(--mat-border-hover);
+  border-radius: var(--radius-xs);
+  color: var(--color-faint);
+}
+
+.hs-empty-slot:empty {
+  background: transparent;
+}
+
+.hs-empty-slot-fill {
+  border-style: solid;
+  background: color-mix(in srgb, var(--color-accent) 3%, var(--color-panel));
+}
+
+.hs-empty-leds {
+  display: grid;
+  grid-auto-flow: column;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.hs-empty-leds i {
+  width: var(--led-size);
+  height: var(--led-size);
+  border-radius: var(--radius-pill);
+  background: var(--mat-led-off);
+}
+
+/* 添加 / 导入对话框 */
+.hs-paste-command {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.hs-paste-note {
+  color: var(--color-muted);
+  font-size: var(--font-caption);
+}
+
+.hs-host-form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.hs-host-form-nested {
+  padding-top: var(--space-2);
+}
+
+.hs-form-inline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.hs-form-inline > .ui-input-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hs-form-note {
+  color: var(--color-warn);
+  font-size: var(--font-caption);
+  white-space: nowrap;
+}
+
+.hs-key-paste {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: var(--stroke-1) dashed var(--mat-border-hover);
+  border-radius: var(--radius-xs);
+  background: var(--mat-sunken);
+}
+
+.hs-key-paste-content {
+  min-height: calc(var(--rack-unit-h) + var(--space-7));
+  font-family: var(--font-mono);
+}
+
+.hs-form-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: var(--space-2);
+}
+
+.hs-dialog-meta {
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+  white-space: nowrap;
+}
+
+.hs-import-keycell {
+  display: block;
+  overflow: hidden;
+  color: var(--color-muted);
+  font-size: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 主机检查器 */
+.hs-inspector-face {
+  padding: calc(var(--space-4) + var(--space-1) - var(--stroke-1)) calc(var(--space-4) + var(--space-1) - var(--stroke-1)) 0;
+}
+
+.hs-inspector-tabs-bar {
+  padding: var(--space-2) calc(var(--space-4) + var(--space-1) - var(--stroke-1));
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-inspector-tabs-flat {
+  padding-inline: 0;
+}
+
+.hs-inspector-perf {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 var(--space-5);
+  padding: 0 calc(var(--space-4) + var(--space-1) - var(--stroke-1));
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-unknown-line {
+  min-height: var(--ctrl-h);
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+}
+
+/* 监控墙：每台主机一个机架单元面板头，下方只呈现真实样本支持的 CPU / 内存曲线。 */
+.hs-monitor-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ssh-monitor-min-w)), 1fr));
+  gap: var(--space-4);
+  align-content: start;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-bottom: var(--space-5);
+}
+
+.hs-monitor-wall > .ui-column-header {
+  display: none;
+}
+
+.hs-monitor-unit {
+  overflow: hidden;
+  border: var(--stroke-1) solid var(--mat-border-hairline);
+  border-radius: var(--radius-sm);
+  corner-shape: squircle;
+  background: var(--color-panel);
+}
+
+.hs-monitor-unit .ui-rack-unit {
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+  cursor: default;
+}
+
+.hs-monitor-unit[data-tone="danger"] {
+  border-color: color-mix(in srgb, var(--color-danger) 31%, var(--mat-border-hairline));
+}
+
+.hs-monitor-unit[data-tone="warn"] {
+  border-color: color-mix(in srgb, var(--color-warn) 31%, var(--mat-border-hairline));
+}
+
+.hs-monitor-namecell {
+  display: grid;
+  grid-template-columns: var(--hs-rack-led-w) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.hs-monitor-graphs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding: 0 calc(var(--space-3) + var(--space-3) - var(--stroke-1)) var(--space-1);
+}
+
+.hs-monitor-titleblock {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+.hs-monitor-spec {
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: var(--font-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-monitor-vitals {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--ctrl-h);
+  padding: 0 calc(var(--space-3) + var(--space-3) - var(--stroke-1));
+  overflow: hidden;
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hs-monitor-vitals strong {
+  margin-left: auto;
+  color: var(--color-danger);
+  font-family: var(--font-sans);
+  font-weight: var(--weight-strong);
+}
+
+.hs-monitor-unit .ui-rack-unit[data-selected="true"] {
+  box-shadow: inset 0 0 0 var(--stroke-1) var(--color-accent);
+}
+
+/* 批量配方 */
+.hs-batch-host-list {
+  gap: var(--space-1);
+}
+
+.hs-batch-host-row {
+  justify-content: space-between;
+}
+
+/* SSH  legacy 运维面板去内联样式 utility：只承载布局/排版，不改变既有数据流。 */
+.hs-row-between {
+  justify-content: space-between;
+}
+
+.hs-row-end {
+  justify-content: flex-end;
+}
+
+.hs-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.hs-gap-1 {
+  gap: var(--space-1);
+}
+
+.hs-gap-2 {
+  gap: var(--space-2);
+}
+
+.hs-gap-3 {
+  gap: var(--space-3);
+}
+
+.hs-mono {
+  font-family: var(--font-mono);
+}
+
+.hs-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hs-log-limit {
+  max-height: var(--chart-h-sm);
+}
+
+.hs-note-scroll {
+  margin: 0;
+  max-height: var(--ssh-note-max-h);
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.hs-col-status {
+  width: var(--col-status);
+  flex: none;
+}
+
+.hs-inline-offset {
+  margin-left: var(--space-2);
+}
+
+.hs-panel-pad {
+  padding: var(--space-4);
+}
+
+.hs-pane-headbar {
+  padding: var(--space-1) var(--space-3);
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-panel-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.hs-muted-line {
+  color: var(--color-muted);
+}
+
+.hs-body-text {
+  font-size: var(--font-body);
+}
+
+/* 机柜按自身容器宽度阶梯收列，模板变量同时驱动列头、分组头与数据行。 */
+@container (max-width: 861px) {
+  .hs-library {
+    --hs-rack-template: var(--hs-rack-template-mid);
+  }
+
+  .hs-library .ui-column-header > :nth-child(5),
+  .hs-library .ui-rack-unit > :nth-child(5) {
+    display: none;
+  }
+}
+
+@container (max-width: 641px) {
+  .hs-library {
+    --hs-rack-template: var(--hs-rack-template-compact);
+  }
+
+  .hs-library .ui-column-header > :nth-child(4),
+  .hs-library .ui-column-header > :nth-child(5),
+  .hs-library .ui-column-header > :nth-child(6),
+  .hs-library .ui-rack-unit > :nth-child(4),
+  .hs-library .ui-rack-unit > :nth-child(5),
+  .hs-library .ui-rack-unit > :nth-child(6) {
+    display: none;
+  }
+
+  .hs-inspector-perf,
+  .hs-monitor-graphs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (max-width: 521px) {
+  .hs-view-fill {
+    padding-inline: var(--space-3);
+  }
+
+  .hs-host-address {
+    font-size: calc(var(--font-caption) - var(--stroke-1) - var(--stroke-1));
+  }
+}
+
+/* 低功耗档沿用全局 render 模式的动效收敛；主机读数与状态灯不额外禁用。 */
+
+/* 主机库工具栏搜索框：窄视口下不允许被压到连占位符都看不清，次要项优先进「更多」。 */
+.hs-library .ui-toolbar-items > .ui-search-field {
+  min-width: var(--toolbar-search-basis);
+}
+
+/* 详情页签 DataTable 单元格内排版 */
+.hs-cell-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.hs-cell-stack {
+  display: grid;
+  gap: 0;
+  min-width: 0;
+}
+
+/* 双行堆叠单元格（名称+描述）超出固定行高时会侵入相邻行，
+   含堆叠单元格的行按内容撑高、单行内容仍落回标准行高。 */
+.ui-table-row:has(.hs-cell-stack),
+.ui-table-row:has(.hs-cell-num-stack) {
+  height: auto;
+  min-height: var(--table-row-h);
+  padding-block: var(--space-1);
+}
+
+.ui-table[data-compact="true"] .ui-table-row:has(.hs-cell-stack),
+.ui-table[data-compact="true"] .ui-table-row:has(.hs-cell-num-stack) {
+  min-height: var(--table-row-compact-h);
+}
+
+.hs-cell-num-stack {
+  display: grid;
+  gap: 0;
+  justify-items: end;
+  min-width: 0;
+}
+
+.hs-num[data-tone="warn"] {
+  color: var(--color-warn);
+  font-weight: var(--weight-strong);
+}
+
+.hs-num[data-tone="danger"] {
+  color: var(--color-danger);
+  font-weight: var(--weight-strong);
+}
+
+.hs-param-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 站点向导内联勾选项行高对齐控件。 */
+.hs-form-inline-ctrl {
+  min-height: var(--ctrl-md);
+}
+
+.hs-inline-flex {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* 自 app.css 迁入的 hosts 区规则（原 ssh-/host- 前缀统一为 hs-）。 */
+.sunken-groove .hs-form-footer {
+  padding: var(--space-2) var(--space-4) var(--space-3);
+  border-top: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4) var(--space-5);
+  align-items: start;
+}
+
+.hs-form-grid > .hs-form-span {
+  grid-column: 1 / -1;
+}
+
+.hs-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.hs-form-label {
+  color: var(--color-muted);
+  font-size: var(--font-body);
+  font-weight: var(--weight-strong);
+}
+
+.hs-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.hs-terminal-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-canvas);
+  border: var(--stroke-1) solid var(--color-border);
+  border-radius: var(--radius-md);
+  corner-shape: squircle;
+  min-height: var(--ssh-term-min-h);
+}
+
+.hs-terminal-shell-detached {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-2);
+}
+
+.hs-terminal-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.hs-terminal-viewport {
+  flex: 1;
+  min-height: var(--ssh-term-min-h);
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-canvas);
+  padding: var(--space-2);
+  box-sizing: border-box;
+}
+
+.hs-terminal-shell-detached .hs-terminal-viewport {
+  min-height: 0;
+}
+
+.hs-terminal-viewport .xterm {
+  height: 100%;
+}
+
+@container workspace (min-width: 1121px) {
+  .hs-form-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .hs-form-grid > .hs-form-span {
+    grid-column: 1 / -1;
+  }
+}
+
+.hs-status-pill {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.hs-workbench-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: var(--ssh-wb-min-h);
+  background: var(--color-panel);
+  border: var(--stroke-1) solid var(--mat-border-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.hs-workbench-shell:not([data-detached="true"]) {
+  height: clamp(var(--ssh-wb-min-h), calc(100vh - var(--stage-col-min)), var(--ssh-wb-max-h));
+  max-height: var(--ssh-wb-max-h);
+}
+
+.hs-workbench-shell[data-detached="true"] {
+  flex: 1 1 auto;
+  height: 100%;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.hs-workbench-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--ctrl-lg);
+  padding: var(--space-2) var(--space-3);
+  background: var(--mat-sunken);
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-workbench-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.hs-workbench-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--ssh-wb-tab-h);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-md);
+  border: var(--stroke-1) solid transparent;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--font-body);
+  cursor: default;
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+
+.hs-workbench-tab:hover {
+  background: var(--mat-hover);
+  color: var(--color-text);
+}
+
+.hs-workbench-tab[data-active="true"] {
+  background: var(--color-panel);
+  border-color: var(--mat-border-hairline);
+  color: var(--color-text);
+  font-weight: var(--weight-medium);
+}
+
+.hs-workbench-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.hs-workbench-tab-close .ui-icon-btn {
+  width: var(--ctrl-2xs);
+  height: var(--ctrl-2xs);
+  color: var(--color-muted);
+}
+
+.hs-workbench-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.hs-workbench-body[data-side-open="true"] {
+  grid-template-columns: minmax(0, 1fr) var(--ssh-wb-side-w);
+}
+
+.hs-workbench-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--stroke-1);
+  background: var(--mat-border-hairline);
+  min-width: 0;
+  min-height: var(--ssh-term-min-h);
+}
+
+.hs-workbench-panes[data-split="horizontal"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.hs-workbench-panes[data-split="vertical"] {
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.hs-workbench-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-panel);
+}
+
+.hs-workbench-pane[data-focused="true"] {
+  box-shadow: inset 0 var(--stroke-3) 0 var(--color-accent);
+}
+
+.hs-workbench-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--color-panel);
+  border-left: var(--stroke-1) solid var(--mat-border-hairline);
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.hs-workbench-side .hs-sftp-list {
+  max-height: var(--ssh-sftp-side-max-h);
+  overscroll-behavior-y: contain;
+}
+
+.hs-workbench-sftp-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-3);
+}
+.hs-dual-sftp-root {
+  min-height: 0;
+}
+
+.hs-dual-sftp-root[data-detached="true"] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.hs-dual-sftp {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: stretch;
+  min-height: var(--ssh-sftp-pane-min-h);
+}
+
+.hs-dual-sftp-root[data-detached="true"] .hs-dual-sftp {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.hs-sftp-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: var(--ssh-sftp-pane-min-h);
+  height: clamp(var(--ssh-sftp-pane-min-h), calc(100vh - var(--chart-h-sm)), var(--ssh-sftp-pane-max-h));
+  max-height: var(--ssh-sftp-pane-max-h);
+  background: var(--color-panel);
+  border: var(--stroke-1) solid var(--mat-border-hairline);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.hs-dual-sftp-root[data-detached="true"] .hs-sftp-pane {
+  min-height: 0;
+  height: 100%;
+  max-height: none;
+}
+
+.hs-sftp-pane[data-drop-over="true"] {
+  border-color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 4%, var(--color-panel));
+}
+
+.hs-sftp-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--mat-sunken);
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-sftp-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  min-height: 0;
+}
+
+.hs-sftp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--ctrl-md);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+  cursor: default;
+  user-select: none;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+
+.hs-sftp-row:hover {
+  background: var(--mat-hover);
+}
+
+.hs-sftp-row[data-selected="true"] {
+  background: var(--color-accent-soft);
+}
+
+.hs-sftp-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hs-sftp-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.hs-sftp-bridge {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+
+/* 安全加固：贴边检查器行（状态灯 + 一行标题 + 行尾操作），展开向导贴边跟随。 */
+.hs-harden {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: var(--stroke-1) solid var(--mat-border-hairline);
+  border-bottom: var(--stroke-1) solid var(--mat-border-hairline);
+}
+
+.hs-harden-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--ctrl-h);
+  min-width: 0;
+}
+
+.hs-harden-title {
+  min-width: 0;
+  color: var(--color-text);
+  font-size: var(--font-body);
+  font-weight: var(--weight-strong);
+}
+.hs-keepalive-layer[data-hidden="true"] {
+  display: none;
+}
+
+@container workspace (max-width: 761px) {
+.hs-dual-sftp,
+.hs-workbench-body[data-side-open="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+.hs-sftp-bridge {
+    flex-direction: row;
+    justify-content: center;
+  }
+
+.hs-workbench-side {
+    border-left: 0;
+    border-top: var(--stroke-1) solid var(--mat-border-hairline);
+  }
+}
+
+@container workspace (max-width: 841px) {
+.hs-workbench-body[data-side-open="true"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+.hs-workbench-side {
+    border-left: 0;
+    border-top: var(--stroke-1) solid var(--mat-border-hairline);
+  }
+
+.hs-dual-sftp {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+.hs-sftp-bridge {
+    flex-direction: row;
+    justify-content: center;
+  }
+}

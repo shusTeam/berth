@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"path/filepath"
@@ -38,7 +39,7 @@ func TestDockerPortAttributionReplacesForwarderAndMarksDrift(t *testing.T) {
 					Schema:    1,
 					ID:        "sub2api-panel",
 					Name:      "Sub2API Panel",
-					LocalPath: `C:\develop\sub2api-panel`,
+					LocalPath: `C:\workspace\sub2api-panel`,
 					Gate: config.ProjectGateSpec{
 						PreviewURL:        "http://127.0.0.1:28741/",
 						DisallowPortDrift: true,
@@ -98,7 +99,7 @@ func TestOpenContractPortPromotesToStartingBeforeContainerScanCatchesUp(t *testi
 					Schema:    1,
 					ID:        "sub2api-panel",
 					Name:      "Sub2API Panel",
-					LocalPath: `C:\develop\sub2api-panel`,
+					LocalPath: `C:\workspace\sub2api-panel`,
 					Gate: config.ProjectGateSpec{
 						PreviewURL: "http://127.0.0.1:28741/",
 						BoundContainers: []config.BoundContainerSpec{
@@ -170,5 +171,54 @@ func TestAllocatePortRefusesSilentAutoIncrementWhenOccupied(t *testing.T) {
 	_ = safety.ReadJSON(allocPath, &after)
 	if after.Allocations["demo:web"] != occupiedPort {
 		t.Fatalf("ports.json was overwritten on conflict: %s", fmt.Sprintf("%+v", after))
+	}
+}
+
+type mockDockerContainerSource struct {
+	fail bool
+	list []docker.ContainerView
+}
+
+func (m *mockDockerContainerSource) InspectContainers(_ context.Context, _ string) ([]docker.ContainerView, docker.DaemonIdentity, error) {
+	if m.fail {
+		return nil, docker.DaemonIdentity{}, fmt.Errorf("docker unavailable")
+	}
+	return m.list, docker.DaemonIdentity{Context: "default", DaemonID: "d-1"}, nil
+}
+
+func TestFetchDockerContainersFreshBypassesErrorBackoff(t *testing.T) {
+	dataDir := t.TempDir()
+	tel, err := telemetry.NewManager(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tel.Shutdown(t.Context())
+	cfg, err := config.NewStore(dataDir, tel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.Close()
+	src := &mockDockerContainerSource{fail: true}
+	mgr, err := NewManager(dataDir, cfg, tel, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	mgr.SetDockerInspector(src)
+
+	// 1. 后台采样失败，进入 dockerErrorBackoff 窗口
+	if got := mgr.fetchDockerContainers(t.Context(), false); len(got) != 0 {
+		t.Fatalf("expected empty list on initial error, got %+v", got)
+	}
+
+	// 2. Docker 恢复或切换 context 后：后台非 fresh 读取仍在退避内返回空，而实时门禁 fresh=true 立即查得新容器
+	src.fail = false
+	src.list = []docker.ContainerView{{ID: "c-live-1", Name: "live-svc", Running: true}}
+	if gotBg := mgr.fetchDockerContainers(t.Context(), false); len(gotBg) != 0 {
+		t.Fatalf("expected background read within error backoff to stay empty, got %+v", gotBg)
+	}
+	gotFresh := mgr.fetchDockerContainers(t.Context(), true)
+	if len(gotFresh) != 1 || gotFresh[0].ID != "c-live-1" {
+		t.Fatalf("expected fresh gate read to bypass error backoff and return c-live-1, got %+v", gotFresh)
 	}
 }

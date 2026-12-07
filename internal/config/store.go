@@ -59,6 +59,7 @@ type Store struct {
 	dataDir string
 	tel     *telemetry.Manager
 
+	writeMu     sync.Mutex
 	reloadMu    sync.Mutex
 	mu          sync.RWMutex
 	active      *Snapshot
@@ -257,7 +258,19 @@ func (s *Store) ImportRules(ctx context.Context, targetLayer LayerName, filename
 		return "", retErr
 	}
 	dst := filepath.Join(s.dataDir, string(targetLayer), filename)
-	_, err := safety.RunJournaled(ctx, s.dataDir, "导入规则", telemetry.TraceIDFromContext(ctx), tok, buildFileWriteSteps("config_file", dst, rawTOML))
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	lock, err := safety.AcquireLock(s.dataDir)
+	if err != nil {
+		retErr = err
+		return "", err
+	}
+	defer lock.Release()
+	if err := s.validateCandidateBytes(dst, rawTOML); err != nil {
+		retErr = err
+		return "", err
+	}
+	_, err = safety.RunJournaledLocked(ctx, s.dataDir, "导入规则", telemetry.TraceIDFromContext(ctx), buildFileWriteSteps("config_file", dst, rawTOML))
 	if err != nil {
 		retErr = err
 		return "", err
@@ -306,7 +319,19 @@ func (s *Store) ImportProject(ctx context.Context, targetLayer LayerName, rawTOM
 		retErr = err
 		return ProjectFile{}, "", err
 	}
-	_, err = safety.RunJournaled(ctx, s.dataDir, "导入项目", telemetry.TraceIDFromContext(ctx), tok, buildFileWriteSteps("config_file", dst, encoded))
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	lock, err := safety.AcquireLock(s.dataDir)
+	if err != nil {
+		retErr = err
+		return ProjectFile{}, "", err
+	}
+	defer lock.Release()
+	if err := s.validateCandidateBytes(dst, encoded); err != nil {
+		retErr = err
+		return ProjectFile{}, "", err
+	}
+	_, err = safety.RunJournaledLocked(ctx, s.dataDir, "导入项目", telemetry.TraceIDFromContext(ctx), buildFileWriteSteps("config_file", dst, encoded))
 	if err != nil {
 		retErr = err
 		return ProjectFile{}, "", err
@@ -383,6 +408,15 @@ func (s *Store) UpdateScanRoots(ctx context.Context, addRoot, removeRoot string,
 	}
 
 	dst := filepath.Join(s.dataDir, string(LayerManaged), "workspace.toml")
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	lock, err := safety.AcquireLock(s.dataDir)
+	if err != nil {
+		retErr = err
+		return nil, err
+	}
+	defer lock.Release()
+
 	type managedWorkspaceDoc struct {
 		Schema    int                     `toml:"schema"`
 		Workspace managedWorkspaceOverlay `toml:"workspace"`
@@ -406,13 +440,102 @@ func (s *Store) UpdateScanRoots(ctx context.Context, addRoot, removeRoot string,
 		retErr = err
 		return nil, err
 	}
-	if _, err := safety.RunJournaled(ctx, s.dataDir, "更新扫描目录", telemetry.TraceIDFromContext(ctx), tok, buildFileWriteSteps("config_file", dst, encoded)); err != nil {
+	if err := s.validateCandidateManagedBytes("workspace.toml", encoded); err != nil {
+		retErr = err
+		return nil, err
+	}
+	if _, err := safety.RunJournaledLocked(ctx, s.dataDir, "更新扫描目录", telemetry.TraceIDFromContext(ctx), buildFileWriteSteps("config_file", dst, encoded)); err != nil {
 		retErr = err
 		return nil, err
 	}
 	updatedSnap, _, rErr := s.Reload(ctx)
 	retErr = rErr
 	return EffectiveScanRoots(updatedSnap), retErr
+}
+
+func validateMonitorThresholds(t monitor.Thresholds) error {
+	pctFields := []struct {
+		name string
+		val  float64
+	}{
+		{"CPU 告警阈值", t.CPUWarnPct},
+		{"CPU 危险阈值", t.CPUDangerPct},
+		{"内存告警阈值", t.MemWarnPct},
+		{"内存危险阈值", t.MemDangerPct},
+		{"GPU 告警阈值", t.GPUWarnPct},
+		{"电池低电量提醒", t.BatteryWarnPct},
+		{"电池极低电量告警", t.BatteryDangerPct},
+		{"自占 CPU 上限", t.SelfCPUMaxPct},
+	}
+	for _, f := range pctFields {
+		if !(f.val >= 0 && f.val <= 100) {
+			return safety.NewInvalidError(fmt.Sprintf("%s 必须在 0 到 100 之间", f.name))
+		}
+	}
+	for _, f := range []struct {
+		name string
+		val  float64
+	}{
+		{"温度告警阈值", t.TempWarnC},
+		{"温度危险阈值", t.TempDangerC},
+	} {
+		if !(f.val >= 0 && f.val <= 130) {
+			return safety.NewInvalidError(fmt.Sprintf("%s 必须在 0 到 130°C 之间", f.name))
+		}
+	}
+	if t.CPUWarnPct > 0 && t.CPUDangerPct > 0 && t.CPUWarnPct > t.CPUDangerPct {
+		return safety.NewInvalidError("CPU 告警阈值不能高于危险阈值")
+	}
+	if t.MemWarnPct > 0 && t.MemDangerPct > 0 && t.MemWarnPct > t.MemDangerPct {
+		return safety.NewInvalidError("内存告警阈值不能高于危险阈值")
+	}
+	if t.TempWarnC > 0 && t.TempDangerC > 0 && t.TempWarnC > t.TempDangerC {
+		return safety.NewInvalidError("温度告警阈值不能高于危险阈值")
+	}
+	if t.BatteryDangerPct > 0 && t.BatteryWarnPct > 0 && t.BatteryDangerPct > t.BatteryWarnPct {
+		return safety.NewInvalidError("电池极低电量告警不能高于低电量提醒")
+	}
+	return nil
+}
+
+// SaveMonitorThresholds persists monitor alert thresholds to managed/monitor.toml via the journaled writer.
+func (s *Store) SaveMonitorThresholds(ctx context.Context, next monitor.Thresholds, tok safety.ConfirmToken) (monitor.Thresholds, error) {
+	ctx, span := s.tel.StartFlow(ctx, "更新设备监视告警阈值")
+	var retErr error
+	defer func() { telemetry.EndSpan(span, retErr) }()
+
+	if err := safety.RequireConfirmed(tok, "更新设备监视告警阈值"); err != nil {
+		retErr = err
+		return monitor.Thresholds{}, err
+	}
+	if err := validateMonitorThresholds(next); err != nil {
+		retErr = err
+		return monitor.Thresholds{}, err
+	}
+	type managedMonitorDoc struct {
+		Schema  int                `toml:"schema"`
+		Monitor monitor.Thresholds `toml:"monitor"`
+	}
+	doc := managedMonitorDoc{Schema: 1, Monitor: next}
+	encoded, err := toml.Marshal(doc)
+	if err != nil {
+		retErr = err
+		return monitor.Thresholds{}, err
+	}
+	dst := filepath.Join(s.dataDir, string(LayerManaged), "monitor.toml")
+	if _, err := safety.RunJournaled(ctx, s.dataDir, "更新设备监视告警阈值", telemetry.TraceIDFromContext(ctx), tok, buildFileWriteSteps("config_file", dst, encoded)); err != nil {
+		retErr = err
+		return monitor.Thresholds{}, err
+	}
+	updatedSnap, _, rErr := s.Reload(ctx)
+	retErr = rErr
+	merged := monitor.DefaultThresholds()
+	if updatedSnap != nil {
+		merged = merged.Merge(updatedSnap.Monitor)
+	} else {
+		merged = merged.Merge(next)
+	}
+	return merged, retErr
 }
 
 func ExportJSONSchema(kind string) ([]byte, error) {
@@ -430,9 +553,37 @@ func ExportJSONSchema(kind string) ([]byte, error) {
 }
 
 type fileWritePayload struct {
-	Path    string `json:"path"`
-	Existed bool   `json:"existed"`
-	Before  []byte `json:"before,omitempty"`
+	DataDir    string `json:"data_dir,omitempty"`
+	Path       string `json:"path"`
+	Existed    bool   `json:"existed"`
+	Before     []byte `json:"before,omitempty"`
+	PostSHA256 string `json:"post_sha256,omitempty"`
+}
+
+func inferDataDirFromConfigPath(filePath string) string {
+	clean := filepath.Clean(strings.TrimSpace(filePath))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	dir := filepath.Dir(clean)
+	for cur := dir; ; {
+		base := strings.ToLower(filepath.Base(cur))
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		if base == string(LayerManaged) || base == string(LayerLocal) || base == string(LayerUser) || base == string(LayerSync) {
+			return parent
+		}
+		if base == "projects" {
+			grandBase := strings.ToLower(filepath.Base(parent))
+			if grandBase != string(LayerManaged) && grandBase != string(LayerLocal) && grandBase != string(LayerUser) && grandBase != string(LayerSync) {
+				return parent
+			}
+		}
+		cur = parent
+	}
+	return ""
 }
 
 func init() {
@@ -441,11 +592,38 @@ func init() {
 		if err := json.Unmarshal(raw, &p); err != nil {
 			return err
 		}
+		if p.PostSHA256 != "" {
+			curRaw, err := os.ReadFile(p.Path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return safety.NewBlockedError("config_diverged", "配置文件已被后续操作修改，无法安全回滚旧快照")
+				}
+				return err
+			}
+			sum := sha256.Sum256(curRaw)
+			if !strings.EqualFold(hex.EncodeToString(sum[:]), p.PostSHA256) {
+				return safety.NewBlockedError("config_diverged", "配置文件已被后续操作修改，无法安全回滚旧快照")
+			}
+		}
+		dataDir := strings.TrimSpace(p.DataDir)
+		if dataDir == "" {
+			dataDir = inferDataDirFromConfigPath(p.Path)
+		}
 		if !p.Existed {
+			if dataDir != "" {
+				if vErr := (&Store{dataDir: dataDir}).validateCandidateBytes(p.Path, nil); vErr != nil {
+					return safety.NewBlockedError("config_diverged", fmt.Sprintf("回滚后叠加配置无效，已拦截回滚: %v", vErr))
+				}
+			}
 			if err := os.Remove(p.Path); err != nil && !os.IsNotExist(err) {
 				return err
 			}
 			return nil
+		}
+		if dataDir != "" {
+			if vErr := (&Store{dataDir: dataDir}).validateCandidateBytes(p.Path, p.Before); vErr != nil {
+				return safety.NewBlockedError("config_diverged", fmt.Sprintf("回滚后叠加配置无效，已拦截回滚: %v", vErr))
+			}
 		}
 		return safety.WriteFileAtomic(p.Path, p.Before, 0o600)
 	})
@@ -454,7 +632,14 @@ func init() {
 func buildFileWriteSteps(kind, dst string, next []byte) []safety.TxStep {
 	prev, err := os.ReadFile(dst)
 	existed := err == nil
-	payload := fileWritePayload{Path: dst, Existed: existed, Before: prev}
+	sum := sha256.Sum256(next)
+	payload := fileWritePayload{
+		DataDir:    inferDataDirFromConfigPath(dst),
+		Path:       dst,
+		Existed:    existed,
+		Before:     prev,
+		PostSHA256: hex.EncodeToString(sum[:]),
+	}
 	return []safety.TxStep{
 		{
 			Kind:    kind,
@@ -487,20 +672,20 @@ type managedProjectGateOverlay struct {
 }
 
 type managedProjectOverlay struct {
-	Schema       int                        `toml:"schema"`
-	ID           string                     `toml:"id"`
-	Name         string                     `toml:"name"`
-	RemoteURL    string                     `toml:"remote_url,omitempty"`
-	LocalPath    string                     `toml:"local_path,omitempty"`
-	Kind         string                     `toml:"kind,omitempty"`
-	Logo         *string                    `toml:"logo,omitempty"`
-	LogoDeclined *bool                      `toml:"logo_declined,omitempty"`
-	Starred      *bool                      `toml:"starred,omitempty"`
-	Archived     *bool                      `toml:"archived,omitempty"`
-	ToolVersions map[string]string          `toml:"tool_versions,omitempty"`
-	Services     map[string]ServiceSpec     `toml:"services,omitempty"`
-	Gate         *managedProjectGateOverlay `toml:"gate,omitempty"`
-	Worktree     *ProjectWorktreeSpec       `toml:"worktree,omitempty"`
+	Schema       int                         `toml:"schema"`
+	ID           string                      `toml:"id"`
+	Name         string                      `toml:"name"`
+	RemoteURL    string                      `toml:"remote_url,omitempty"`
+	LocalPath    string                      `toml:"local_path,omitempty"`
+	Kind         string                      `toml:"kind,omitempty"`
+	Logo         *string                     `toml:"logo,omitempty"`
+	LogoDeclined *bool                       `toml:"logo_declined,omitempty"`
+	Starred      *bool                       `toml:"starred,omitempty"`
+	Archived     *bool                       `toml:"archived,omitempty"`
+	ToolVersions map[string]string           `toml:"tool_versions,omitempty"`
+	Services     map[string]ServiceSpecPatch `toml:"services,omitempty"`
+	Gate         *managedProjectGateOverlay  `toml:"gate,omitempty"`
+	Worktree     *ProjectWorktreeSpec        `toml:"worktree,omitempty"`
 }
 
 type managedWorkspaceOverlay struct {
@@ -521,11 +706,103 @@ type projectGatePresence struct {
 }
 
 type projectPresence struct {
-	Logo         *string             `toml:"logo"`
-	LogoDeclined *bool               `toml:"logo_declined"`
-	Starred      *bool               `toml:"starred"`
-	Archived     *bool               `toml:"archived"`
-	Gate         projectGatePresence `toml:"gate"`
+	Logo         *string                     `toml:"logo"`
+	LogoDeclined *bool                       `toml:"logo_declined"`
+	Starred      *bool                       `toml:"starred"`
+	Archived     *bool                       `toml:"archived"`
+	Services     map[string]ServiceSpecPatch `toml:"services"`
+	Gate         projectGatePresence         `toml:"gate"`
+}
+
+func cloneStringSlicePtr(in *[]string) *[]string {
+	if in == nil {
+		return nil
+	}
+	cp := append([]string(nil), *in...)
+	return &cp
+}
+
+func cloneStringMapPtr(in *map[string]string) *map[string]string {
+	if in == nil {
+		return nil
+	}
+	cp := make(map[string]string, len(*in))
+	for k, v := range *in {
+		cp[k] = v
+	}
+	return &cp
+}
+
+func mergeServicePatch(acc, next ServiceSpecPatch) ServiceSpecPatch {
+	if next.Disabled != nil {
+		v := *next.Disabled
+		acc.Disabled = &v
+	}
+	if next.Command != nil {
+		v := *next.Command
+		acc.Command = &v
+	}
+	if next.SetupCommand != nil {
+		acc.SetupCommand = cloneStringSlicePtr(next.SetupCommand)
+	}
+	if next.WorkingSubdir != nil {
+		v := *next.WorkingSubdir
+		acc.WorkingSubdir = &v
+	}
+	if next.Port != nil {
+		v := *next.Port
+		acc.Port = &v
+	}
+	if next.FixedPort != nil {
+		v := *next.FixedPort
+		acc.FixedPort = &v
+	}
+	if next.PortBand != nil {
+		v := *next.PortBand
+		acc.PortBand = &v
+	}
+	if next.PortEnv != nil {
+		v := *next.PortEnv
+		acc.PortEnv = &v
+	}
+	if next.DependsOn != nil {
+		acc.DependsOn = cloneStringSlicePtr(next.DependsOn)
+	}
+	if next.ReadyHTTP != nil {
+		v := *next.ReadyHTTP
+		acc.ReadyHTTP = &v
+	}
+	if next.ReadyTCP != nil {
+		v := *next.ReadyTCP
+		acc.ReadyTCP = &v
+	}
+	if next.NoActivate != nil {
+		v := *next.NoActivate
+		acc.NoActivate = &v
+	}
+	if next.AutoRestart != nil {
+		v := *next.AutoRestart
+		acc.AutoRestart = &v
+	}
+	if next.Autostart != nil {
+		v := *next.Autostart
+		acc.Autostart = &v
+	}
+	if next.ShutdownCommand != nil {
+		v := *next.ShutdownCommand
+		acc.ShutdownCommand = &v
+	}
+	if next.ShutdownTimeout != nil {
+		v := *next.ShutdownTimeout
+		acc.ShutdownTimeout = &v
+	}
+	if next.Env != nil {
+		acc.Env = cloneStringMapPtr(next.Env)
+	}
+	if next.SecretRefs != nil {
+		acc.SecretRefs = cloneStringMapPtr(next.SecretRefs)
+	}
+	return acc
 }
 
 func (p *projectPresence) merge(next projectPresence) {
@@ -544,6 +821,14 @@ func (p *projectPresence) merge(next projectPresence) {
 	if next.Archived != nil {
 		v := *next.Archived
 		p.Archived = &v
+	}
+	if len(next.Services) > 0 {
+		if p.Services == nil {
+			p.Services = map[string]ServiceSpecPatch{}
+		}
+		for svcName, patch := range next.Services {
+			p.Services[svcName] = mergeServicePatch(p.Services[svcName], patch)
+		}
 	}
 	if next.Gate.DisallowPortDrift != nil {
 		v := *next.Gate.DisallowPortDrift
@@ -572,7 +857,106 @@ type layeredRules struct {
 	pres  rulesPresence
 }
 
-func (s *Store) loadAll(_ context.Context) (*Snapshot, []ConfigDiagnostic) {
+type candidateOverride struct {
+	path string
+	raw  []byte
+}
+
+func normalizeConfigPathKey(p string) string {
+	clean := filepath.Clean(strings.TrimSpace(p))
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(clean)
+	}
+	return clean
+}
+
+func (s *Store) validateCandidateManagedBytes(relPath string, raw []byte) error {
+	cleanRel := filepath.Clean(strings.TrimSpace(relPath))
+	if cleanRel == "" || cleanRel == "." || filepath.IsAbs(cleanRel) || strings.HasPrefix(cleanRel, "..") {
+		return safety.NewInvalidError("无效受管配置相对路径: " + relPath)
+	}
+	return s.validateCandidateBytes(filepath.Join(s.dataDir, string(LayerManaged), cleanRel), raw)
+}
+
+func (s *Store) validateCandidateBytes(absPath string, raw []byte) error {
+	ctx := context.Background()
+	_, baselineDiags := s.loadAllWithOverrides(ctx, nil)
+	key := normalizeConfigPathKey(absPath)
+	_, candidateDiags := s.loadAllWithOverrides(ctx, map[string]candidateOverride{
+		key: {path: absPath, raw: raw},
+	})
+	if len(candidateDiags) == 0 {
+		return nil
+	}
+	baseCounts := make(map[string]int, len(baselineDiags))
+	for _, d := range baselineDiags {
+		dk := fmt.Sprintf("%s|%s|%d|%d|%s", d.Layer, normalizeConfigPathKey(d.File), d.Line, d.Column, d.Message)
+		baseCounts[dk]++
+	}
+	var introduced []ConfigDiagnostic
+	for _, d := range candidateDiags {
+		if normalizeConfigPathKey(d.File) == key {
+			introduced = append(introduced, d)
+			continue
+		}
+		dk := fmt.Sprintf("%s|%s|%d|%d|%s", d.Layer, normalizeConfigPathKey(d.File), d.Line, d.Column, d.Message)
+		if baseCounts[dk] > 0 {
+			baseCounts[dk]--
+			continue
+		}
+		introduced = append(introduced, d)
+	}
+	if len(introduced) > 0 {
+		return safety.NewInvalidError(formatDiagnostics(introduced))
+	}
+	return nil
+}
+
+func (s *Store) loadAll(ctx context.Context) (*Snapshot, []ConfigDiagnostic) {
+	return s.loadAllWithOverrides(ctx, nil)
+}
+
+func (s *Store) loadAllWithOverrides(_ context.Context, overrides map[string]candidateOverride) (*Snapshot, []ConfigDiagnostic) {
+	readFile := func(path string) ([]byte, error) {
+		if len(overrides) > 0 {
+			if ov, ok := overrides[normalizeConfigPathKey(path)]; ok {
+				if ov.raw == nil {
+					return nil, os.ErrNotExist
+				}
+				return ov.raw, nil
+			}
+		}
+		return os.ReadFile(path)
+	}
+	listDirTOML := func(dir string) []string {
+		files := listTopTOMLFiles(dir)
+		if len(overrides) == 0 {
+			return files
+		}
+		dirKey := normalizeConfigPathKey(dir)
+		seen := make(map[string]bool, len(files)+len(overrides))
+		out := make([]string, 0, len(files)+len(overrides))
+		for _, f := range files {
+			k := normalizeConfigPathKey(f)
+			if ov, ok := overrides[k]; ok && ov.raw == nil {
+				continue
+			}
+			seen[k] = true
+			out = append(out, f)
+		}
+		for k, ov := range overrides {
+			if ov.raw == nil || seen[k] {
+				continue
+			}
+			if normalizeConfigPathKey(filepath.Dir(ov.path)) == dirKey && strings.HasSuffix(strings.ToLower(ov.path), ".toml") {
+				seen[k] = true
+				out = append(out, ov.path)
+			}
+		}
+		sort.Strings(out)
+		return out
+	}
+
 	var diags []ConfigDiagnostic
 	var ruleLayers []layeredRules
 
@@ -600,15 +984,15 @@ func (s *Store) loadAll(_ context.Context) (*Snapshot, []ConfigDiagnostic) {
 		{LayerLocal, filepath.Join(s.dataDir, "local")},
 	}
 	for _, ld := range layerDirs {
-		files := listTopTOMLFiles(ld.dir)
+		files := listDirTOML(ld.dir)
 		for _, f := range files {
 			if isModuleConfig(ld.layer, f) {
-				if raw, rErr := os.ReadFile(f); rErr == nil {
+				if raw, rErr := readFile(f); rErr == nil {
 					diags = append(diags, validateSSHManagedFile(ld.layer, f, raw)...)
 				}
 				continue
 			}
-			raw, rErr := os.ReadFile(f)
+			raw, rErr := readFile(f)
 			if rErr != nil {
 				diags = append(diags, ConfigDiagnostic{Layer: ld.layer, File: f, Line: 1, Message: rErr.Error()})
 				continue
@@ -640,8 +1024,8 @@ func (s *Store) loadAll(_ context.Context) (*Snapshot, []ConfigDiagnostic) {
 	projChains := map[string][]LayerValue{}
 
 	for _, pd := range projDirs {
-		for _, f := range listTopTOMLFiles(pd.dir) {
-			raw, rErr := os.ReadFile(f)
+		for _, f := range listDirTOML(pd.dir) {
+			raw, rErr := readFile(f)
 			if rErr != nil {
 				diags = append(diags, ConfigDiagnostic{Layer: pd.layer, File: f, Line: 1, Message: rErr.Error()})
 				continue
@@ -681,7 +1065,7 @@ func (s *Store) loadAll(_ context.Context) (*Snapshot, []ConfigDiagnostic) {
 			continue
 		}
 		repoProjFile := filepath.Join(rp.Project.LocalPath, ".berth", "project.toml")
-		raw, rErr := os.ReadFile(repoProjFile)
+		raw, rErr := readFile(repoProjFile)
 		if os.IsNotExist(rErr) {
 			continue
 		}
@@ -704,6 +1088,28 @@ func (s *Store) loadAll(_ context.Context) (*Snapshot, []ConfigDiagnostic) {
 		projects[id] = rp
 		projChains[id] = append([]LayerValue{{Layer: LayerRepo, File: repoProjFile, Value: repoPF.Name}}, projChains[id]...)
 	}
+	for id, rp := range projects {
+		if len(rp.Project.Services) == 0 {
+			continue
+		}
+		filtered := make(map[string]ServiceSpec, len(rp.Project.Services))
+		for svcName, svc := range rp.Project.Services {
+			if svc.Disabled {
+				continue
+			}
+			if strings.TrimSpace(svc.Command) == "" {
+				diags = append(diags, ConfigDiagnostic{Layer: rp.SourceLayer, File: rp.SourceFile, Line: 1, Column: 1, Message: fmt.Sprintf("服务 %s 缺少启动 command", svcName)})
+				continue
+			}
+			if svc.FixedPort && svc.Port <= 0 {
+				diags = append(diags, ConfigDiagnostic{Layer: rp.SourceLayer, File: rp.SourceFile, Line: 1, Column: 1, Message: fmt.Sprintf("层叠加后服务 %s 启用 fixed_port 时必须指定有效 port", svcName)})
+				continue
+			}
+			filtered[svcName] = svc
+		}
+		rp.Project.Services = filtered
+		projects[id] = rp
+	}
 	extensions := loadProjectExtensions(s.dataDir, projects, &diags)
 
 	snap := mergeRuleLayers(ruleLayers)
@@ -723,19 +1129,76 @@ func (s *Store) loadAll(_ context.Context) (*Snapshot, []ConfigDiagnostic) {
 	return snap, diags
 }
 
+func applyServicePatch(base ServiceSpec, patch ServiceSpecPatch) ServiceSpec {
+	out := base
+	if patch.Disabled != nil {
+		out.Disabled = *patch.Disabled
+	}
+	if patch.Command != nil {
+		out.Command = *patch.Command
+	}
+	if patch.SetupCommand != nil {
+		out.SetupCommand = append([]string(nil), *patch.SetupCommand...)
+	}
+	if patch.WorkingSubdir != nil {
+		out.WorkingSubdir = *patch.WorkingSubdir
+	}
+	if patch.Port != nil {
+		out.Port = *patch.Port
+	}
+	if patch.FixedPort != nil {
+		out.FixedPort = *patch.FixedPort
+	}
+	if patch.PortBand != nil {
+		out.PortBand = *patch.PortBand
+	}
+	if patch.PortEnv != nil {
+		out.PortEnv = *patch.PortEnv
+	}
+	if patch.DependsOn != nil {
+		out.DependsOn = append([]string(nil), *patch.DependsOn...)
+	}
+	if patch.ReadyHTTP != nil {
+		out.ReadyHTTP = *patch.ReadyHTTP
+	}
+	if patch.ReadyTCP != nil {
+		out.ReadyTCP = *patch.ReadyTCP
+	}
+	if patch.NoActivate != nil {
+		out.NoActivate = *patch.NoActivate
+	}
+	if patch.AutoRestart != nil {
+		out.AutoRestart = *patch.AutoRestart
+	}
+	if patch.Autostart != nil {
+		out.Autostart = *patch.Autostart
+	}
+	if patch.ShutdownCommand != nil {
+		out.ShutdownCommand = *patch.ShutdownCommand
+	}
+	if patch.ShutdownTimeout != nil {
+		out.ShutdownTimeout = *patch.ShutdownTimeout
+	}
+	if patch.Env != nil {
+		cp := make(map[string]string, len(*patch.Env))
+		for ek, ev := range *patch.Env {
+			cp[ek] = ev
+		}
+		out.Env = cp
+	}
+	if patch.SecretRefs != nil {
+		cp := make(map[string]string, len(*patch.SecretRefs))
+		for sk, sv := range *patch.SecretRefs {
+			cp[sk] = sv
+		}
+		out.SecretRefs = cp
+	}
+	return out
+}
+
 func mergeProject(base, next ProjectFile, nextPres projectPresence, hasBase bool) ProjectFile {
 	if !hasBase {
-		out := next
-		if len(out.Services) > 0 {
-			filtered := make(map[string]ServiceSpec, len(out.Services))
-			for k, v := range out.Services {
-				if !v.Disabled {
-					filtered[k] = v
-				}
-			}
-			out.Services = filtered
-		}
-		return out
+		return next
 	}
 	out := base
 	if next.Name != "" {
@@ -783,8 +1246,10 @@ func mergeProject(base, next ProjectFile, nextPres projectPresence, hasBase bool
 			out.Services = map[string]ServiceSpec{}
 		}
 		for k, v := range next.Services {
-			if v.Disabled {
-				delete(out.Services, k)
+			sPres, hasPres := nextPres.Services[k]
+			prevSvc, hasPrevSvc := out.Services[k]
+			if hasPrevSvc && hasPres {
+				out.Services[k] = applyServicePatch(prevSvc, sPres)
 				continue
 			}
 			out.Services[k] = v
@@ -797,6 +1262,9 @@ func mergeProject(base, next ProjectFile, nextPres projectPresence, hasBase bool
 
 func mergeProjectWorktree(base, next ProjectWorktreeSpec) ProjectWorktreeSpec {
 	out := base
+	if next.StateForks != nil {
+		out.StateForks = append([]WorktreeStateForkSpec{}, next.StateForks...)
+	}
 	if strings.TrimSpace(next.RootDir) != "" {
 		out.RootDir = strings.TrimSpace(next.RootDir)
 	}
@@ -927,6 +1395,8 @@ func mergeRuleLayers(layers []layeredRules) *Snapshot {
 	cleanOrder := []string{}
 	swMap := map[string]SoftwareStopRule{}
 	swOrder := []string{}
+	presetMap := map[string]AgentPresetSpec{}
+	var presetOrder []string
 	agentMap := map[string]AgentCommandSpec{}
 	agentOrder := []string{}
 	openerMap := map[string]OpenerSpec{}
@@ -941,6 +1411,16 @@ func mergeRuleLayers(layers []layeredRules) *Snapshot {
 	stackTplOrder := []string{}
 
 	for _, l := range layers {
+		for _, preset := range l.rules.AgentPresets {
+			if _, exists := presetMap[preset.ID]; !exists {
+				presetOrder = append(presetOrder, preset.ID)
+			}
+			presetMap[preset.ID] = preset
+			record("agent_presets."+preset.ID, l.layer, l.file, preset.Label)
+		}
+		snap.ProcessCategories.merge(l.rules.ProcessCategories, func(key string, patterns []string) {
+			record(key, l.layer, l.file, patterns)
+		})
 		ws := l.rules.Workspace
 		if l.pres.Workspace.ScanRootsWindows != nil {
 			snap.Workspace.ScanRootsWindows = append([]string{}, (*l.pres.Workspace.ScanRootsWindows)...)
@@ -1151,6 +1631,9 @@ func mergeRuleLayers(layers []layeredRules) *Snapshot {
 	for _, id := range swOrder {
 		snap.Software = append(snap.Software, swMap[id])
 	}
+	for _, id := range presetOrder {
+		snap.AgentPresets = append(snap.AgentPresets, presetMap[id])
+	}
 	for _, id := range agentOrder {
 		snap.Agents = append(snap.Agents, agentMap[id])
 	}
@@ -1228,6 +1711,9 @@ func decodeRulesTOML(layer LayerName, file string, raw []byte, out *RulesFile) [
 	if out.Schema != 1 {
 		return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: "每个 TOML 配置文件开头必须声明 schema = 1"}}
 	}
+	if err := validateAgentRules(out); err != nil {
+		return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: err.Error()}}
+	}
 	for _, sw := range out.SoftwareStop {
 		if !allowedSoftwareActions[sw.Action] {
 			return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: fmt.Sprintf("不支持的软件停机动作 %q（仅允许受控动作枚举）", sw.Action)}}
@@ -1258,17 +1744,23 @@ func decodeProjectTOML(layer LayerName, file string, raw []byte, out *ProjectFil
 	if strings.TrimSpace(out.Name) == "" {
 		return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: "项目配置必须提供 name 字段"}}
 	}
+	var pres projectPresence
+	_ = toml.Unmarshal(raw, &pres)
 	for svcName, svc := range out.Services {
+		sPres := pres.Services[svcName]
 		if svc.Disabled {
 			continue
 		}
-		if strings.TrimSpace(svc.Command) == "" {
+		if sPres.Command != nil && strings.TrimSpace(*sPres.Command) == "" {
+			return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: fmt.Sprintf("服务 %s 缺少启动 command", svcName)}}
+		}
+		if strings.TrimSpace(svc.Command) == "" && layer != LayerManaged && layer != LayerLocal {
 			return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: fmt.Sprintf("服务 %s 缺少启动 command", svcName)}}
 		}
 		if svc.Port < 0 || svc.Port > 65535 {
 			return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: fmt.Sprintf("服务 %s 端口超出有效范围: %d", svcName, svc.Port)}}
 		}
-		if svc.FixedPort && svc.Port <= 0 {
+		if svc.FixedPort && svc.Port <= 0 && layer != LayerManaged && layer != LayerLocal {
 			return []ConfigDiagnostic{{Layer: layer, File: file, Line: 1, Column: 1, Message: fmt.Sprintf("服务 %s 启用 fixed_port 时必须指定有效 port", svcName)}}
 		}
 	}

@@ -61,8 +61,8 @@ func (sc *SamplingCoordinator) monitorLayout() monitor.Layout {
 func (sc *SamplingCoordinator) MonitorSnapshot() monitor.Snapshot {
 	sc.mu.RLock()
 	var s monitor.Snapshot
-	if len(sc.trends) > 0 {
-		last := sc.trends[len(sc.trends)-1]
+	if sc.vital.Timestamp > 0 {
+		last := sc.vital
 		s.SampledAt = time.Unix(last.Timestamp, 0).UTC().Format(time.RFC3339)
 		s.CPUPercent, s.MemPercent = last.CPUPercent, last.MemPercent
 		s.NetRxBps, s.NetTxBps = last.NetRecvBps, last.NetSentBps
@@ -71,6 +71,11 @@ func (sc *SamplingCoordinator) MonitorSnapshot() monitor.Snapshot {
 	rt := sc.rtSnap
 	read := sc.mon.sensors
 	s.Self = sc.mon.selfUsage
+	if sc.batteryPct != nil {
+		v := *sc.batteryPct
+		s.BatteryPercent = &v
+	}
+	s.BatteryCharging = sc.batteryCharging
 	sc.mu.RUnlock()
 
 	if rt != nil {
@@ -121,11 +126,19 @@ func (sc *SamplingCoordinator) MonitorSnapshot() monitor.Snapshot {
 // MonitorLines is the two-row status text every surface draws.
 func (sc *SamplingCoordinator) MonitorLines() ([2][]monitor.Segment, monitor.Snapshot) {
 	s := sc.MonitorSnapshot()
-	return sc.monitorLayout().Lines(s), s
+	return sc.MonitorLinesFrom(s), s
+}
+
+func (sc *SamplingCoordinator) MonitorLinesFrom(s monitor.Snapshot) [2][]monitor.Segment {
+	return sc.monitorLayout().Lines(s)
 }
 
 func (sc *SamplingCoordinator) notifyMonitor() {
-	lines, s := sc.MonitorLines()
+	sc.notifyMonitorWith(sc.MonitorSnapshot())
+}
+
+func (sc *SamplingCoordinator) notifyMonitorWith(s monitor.Snapshot) {
+	lines := sc.MonitorLinesFrom(s)
 	key := monitor.JoinSegments(lines[0]) + "\n" + monitor.JoinSegments(lines[1]) + "\n" + string(s.Overall)
 	for _, row := range lines {
 		for _, segment := range row {
@@ -142,6 +155,16 @@ func (sc *SamplingCoordinator) notifyMonitor() {
 	if changed {
 		notify(s)
 	}
+}
+
+// RefreshMonitor invalidates monitor draw caches and pushes updated readings after threshold or layout edits.
+func (sc *SamplingCoordinator) RefreshMonitor() {
+	sc.mu.Lock()
+	sc.lastTrayText = "\x00"
+	sc.mon.lastKey = ""
+	sc.mu.Unlock()
+	sc.pushTrayLabel()
+	sc.notifyMonitor()
 }
 
 // sampleSelf tracks Berth's own cost and drops to the slowest sampling tier
@@ -180,10 +203,19 @@ func (sc *SamplingCoordinator) sampleSelf(now time.Time, budgetPct float64) {
 // TopProcesses is on demand only: it walks every process, so callers ask for
 // it while a card or the process page is open.
 func (sc *SamplingCoordinator) TopProcesses(ctx context.Context, limit int) (out []monitor.TopProcess) {
-	ctx, span := sc.eng.Telemetry.StartFlow(ctx, "采集设备监视")
-	defer func() { telemetry.EndSpan(span, nil) }()
-	procs, err := process.ProcessesWithContext(ctx)
+	ctx, span := sc.eng.Telemetry.StartFlowIfActive(ctx, "采集设备监视")
+	var retErr error
+	defer func() {
+		if span != nil && span.IsRecording() {
+			telemetry.EndSpan(span, retErr)
+		} else if retErr != nil && sc.eng != nil && sc.eng.Telemetry != nil {
+			_, errSpan := sc.eng.Telemetry.StartFlow(context.Background(), "采集设备监视")
+			telemetry.EndSpan(errSpan, retErr)
+		}
+	}()
+	procs, err := sc.eng.listProcesses(ctx)
 	if err != nil {
+		retErr = err
 		return nil
 	}
 	now := time.Now()
@@ -233,6 +265,7 @@ func (sc *SamplingCoordinator) TopProcesses(ctx context.Context, limit int) (out
 			}
 		}
 	}
+	sc.attachTopCulprits(out)
 	return out
 }
 
@@ -249,9 +282,7 @@ func (e *Engine) MonitorView(ctx context.Context, top int) MonitorView {
 	view := MonitorView{Snapshot: snap, Lines: lines}
 	if top > 0 {
 		view.Top = e.Sampler.TopProcesses(ctx, min(top, 20))
-		e.Sampler.mu.RLock()
-		view.Trends = append([]VitalTrendPoint(nil), e.Sampler.trends...)
-		e.Sampler.mu.RUnlock()
+		view.Trends = e.Sampler.recentTrends()
 	}
 	return view
 }

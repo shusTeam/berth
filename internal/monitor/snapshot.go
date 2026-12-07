@@ -48,8 +48,10 @@ type Snapshot struct {
 	DiskReadBps  float64 `json:"disk_read_bps"`
 	DiskWriteBps float64 `json:"disk_write_bps"`
 
-	SSDFreeGB *float64 `json:"ssd_free_gb"`
-	MinFreeGB float64  `json:"min_free_gb"`
+	SSDFreeGB       *float64 `json:"ssd_free_gb"`
+	MinFreeGB       float64  `json:"min_free_gb"`
+	BatteryPercent  *float64 `json:"battery_pct"`
+	BatteryCharging bool     `json:"battery_charging,omitempty"`
 
 	// DevKnown is false until the first process and port scan has finished.
 	DevKnown         bool   `json:"dev_known"`
@@ -72,18 +74,31 @@ type Snapshot struct {
 }
 
 type Thresholds struct {
-	CPUWarnPct    float64 `toml:"cpu_warn_pct,omitempty" json:"cpu_warn_pct,omitempty"`
-	CPUDangerPct  float64 `toml:"cpu_danger_pct,omitempty" json:"cpu_danger_pct,omitempty"`
-	MemWarnPct    float64 `toml:"mem_warn_pct,omitempty" json:"mem_warn_pct,omitempty"`
-	MemDangerPct  float64 `toml:"mem_danger_pct,omitempty" json:"mem_danger_pct,omitempty"`
-	TempWarnC     float64 `toml:"temp_warn_c,omitempty" json:"temp_warn_c,omitempty"`
-	TempDangerC   float64 `toml:"temp_danger_c,omitempty" json:"temp_danger_c,omitempty"`
-	GPUWarnPct    float64 `toml:"gpu_warn_pct,omitempty" json:"gpu_warn_pct,omitempty"`
-	SelfCPUMaxPct float64 `toml:"self_cpu_max_pct,omitempty" json:"self_cpu_max_pct,omitempty"`
+	CPUWarnPct       float64 `toml:"cpu_warn_pct,omitempty" json:"cpu_warn_pct,omitempty"`
+	CPUDangerPct     float64 `toml:"cpu_danger_pct,omitempty" json:"cpu_danger_pct,omitempty"`
+	MemWarnPct       float64 `toml:"mem_warn_pct,omitempty" json:"mem_warn_pct,omitempty"`
+	MemDangerPct     float64 `toml:"mem_danger_pct,omitempty" json:"mem_danger_pct,omitempty"`
+	TempWarnC        float64 `toml:"temp_warn_c,omitempty" json:"temp_warn_c,omitempty"`
+	TempDangerC      float64 `toml:"temp_danger_c,omitempty" json:"temp_danger_c,omitempty"`
+	GPUWarnPct       float64 `toml:"gpu_warn_pct,omitempty" json:"gpu_warn_pct,omitempty"`
+	BatteryWarnPct   float64 `toml:"battery_warn_pct,omitempty" json:"battery_warn_pct,omitempty"`
+	BatteryDangerPct float64 `toml:"battery_danger_pct,omitempty" json:"battery_danger_pct,omitempty"`
+	SelfCPUMaxPct    float64 `toml:"self_cpu_max_pct,omitempty" json:"self_cpu_max_pct,omitempty"`
 }
 
 func DefaultThresholds() Thresholds {
-	return Thresholds{CPUWarnPct: 85, CPUDangerPct: 95, MemWarnPct: 85, MemDangerPct: 93, TempWarnC: 80, TempDangerC: 90, GPUWarnPct: 95, SelfCPUMaxPct: 3}
+	return Thresholds{
+		CPUWarnPct:       85,
+		CPUDangerPct:     95,
+		MemWarnPct:       85,
+		MemDangerPct:     93,
+		TempWarnC:        80,
+		TempDangerC:      90,
+		GPUWarnPct:       95,
+		BatteryWarnPct:   20,
+		BatteryDangerPct: 10,
+		SelfCPUMaxPct:    3,
+	}
 }
 
 // Merge overlays the non-zero fields of next.
@@ -92,7 +107,9 @@ func (t Thresholds) Merge(next Thresholds) Thresholds {
 		{&t.CPUWarnPct, &next.CPUWarnPct}, {&t.CPUDangerPct, &next.CPUDangerPct},
 		{&t.MemWarnPct, &next.MemWarnPct}, {&t.MemDangerPct, &next.MemDangerPct},
 		{&t.TempWarnC, &next.TempWarnC}, {&t.TempDangerC, &next.TempDangerC},
-		{&t.GPUWarnPct, &next.GPUWarnPct}, {&t.SelfCPUMaxPct, &next.SelfCPUMaxPct},
+		{&t.GPUWarnPct, &next.GPUWarnPct},
+		{&t.BatteryWarnPct, &next.BatteryWarnPct}, {&t.BatteryDangerPct, &next.BatteryDangerPct},
+		{&t.SelfCPUMaxPct, &next.SelfCPUMaxPct},
 	} {
 		if *pair.src > 0 {
 			*pair.dst = *pair.src
@@ -146,6 +163,18 @@ func Evaluate(s *Snapshot, t Thresholds) {
 		levels["ssd"] = LevelOK
 		if s.MinFreeGB > 0 && *s.SSDFreeGB < s.MinFreeGB {
 			levels["ssd"] = LevelWarn
+		}
+	}
+	levels["battery"] = LevelUnknown
+	if s.BatteryPercent != nil {
+		levels["battery"] = LevelOK
+		if !s.BatteryCharging {
+			switch {
+			case t.BatteryDangerPct > 0 && *s.BatteryPercent <= t.BatteryDangerPct:
+				levels["battery"] = LevelDanger
+			case t.BatteryWarnPct > 0 && *s.BatteryPercent <= t.BatteryWarnPct:
+				levels["battery"] = LevelWarn
+			}
 		}
 	}
 	levels["services"], levels["wild"] = LevelUnknown, LevelUnknown

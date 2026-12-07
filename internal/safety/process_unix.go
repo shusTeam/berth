@@ -2,7 +2,30 @@
 
 package safety
 
-import "syscall"
+import (
+	"os"
+	"syscall"
+
+	"github.com/shirou/gopsutil/v4/process"
+)
+
+func IsCriticalProcess(pid int32) (bool, error) {
+	if pid <= 4 || pid == int32(os.Getpid()) {
+		return true, nil
+	}
+	p, err := process.NewProcess(pid)
+	if err != nil {
+		return false, err
+	}
+	uids, err := p.Uids()
+	if err != nil {
+		return false, err
+	}
+	if len(uids) == 0 {
+		return false, NewBlockedError("criticality_unverified", "无法读取进程所有者")
+	}
+	return uids[0] == 0, nil
+}
 
 func sendGracefulStopSingle(pid int32) error {
 	if err := checkProcessKillGuard(pid); err != nil {

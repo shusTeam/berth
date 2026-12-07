@@ -186,6 +186,15 @@ func (c canvas) drawMetricIcon(kind string, ox, oy, sizePx int, col color.NRGBA,
 			strokeSeg(r, a1, b1, a2, b2, hw)
 			cx, cy := pt(8.0, 6.0)
 			circle(r, cx, cy, 0.85*s)
+		case "battery":
+			x, y := pt(1.8, 3.3)
+			strokeRectOutline(r, x, y, 7.6*s, 5.4*s, hw)
+			a1, b1 := pt(9.9, 4.9)
+			a2, b2 := pt(9.9, 7.1)
+			strokeSeg(r, a1, b1, a2, b2, hw*1.05)
+			f1, g1 := pt(3.3, 4.8)
+			f2, g2 := pt(3.3, 7.2)
+			strokeSeg(r, f1, g1, f2, g2, hw*1.1)
 		case "services":
 			p1x, p1y := pt(2.0, 4.4)
 			p2x, p2y := pt(6.0, 2.2)

@@ -411,15 +411,126 @@ fi
 	return b.String()
 }
 
+// CheckBackupPolicyConfirm 核验保存或删除备份策略所需的所有涉及主机授权。
+func (m *Manager) CheckBackupPolicyConfirm(policy BackupPolicy, tok safety.ConfirmToken) error {
+	srcID := strings.TrimSpace(policy.SourceHostID)
+	if srcID == "" {
+		return safety.NewInvalidError("请选择源主机")
+	}
+	srcHost, err := m.findHost(srcID)
+	if err != nil {
+		return fmt.Errorf("源主机不存在: %w", err)
+	}
+	if err := m.requireHostConfirm(srcHost, tok, "保存远程主机定时增量备份策略"); err != nil {
+		return err
+	}
+	if policy.TargetKind != "local_vault" {
+		dstID := strings.TrimSpace(policy.TargetHostID)
+		if dstID == "" {
+			if policy.TargetKind == "remote_host" {
+				return safety.NewInvalidError("远端备份机模式必须选择目标备份主机")
+			}
+			return nil
+		}
+		dstHost, err := m.findHost(dstID)
+		if err != nil {
+			return fmt.Errorf("备份目标主机不存在: %w", err)
+		}
+		if err := m.requireHostConfirm(dstHost, tok, "保存远程主机定时增量备份策略"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckBackupRunConfirm 核验立即执行指定备份策略所需的所有涉及主机授权。
+func (m *Manager) CheckBackupRunConfirm(policyID string, tok safety.ConfirmToken) error {
+	p, err := m.findBackupPolicy(policyID)
+	if err != nil {
+		return err
+	}
+	srcHost, err := m.findHost(p.SourceHostID)
+	if err != nil {
+		return err
+	}
+	if err := m.requireHostConfirm(srcHost, tok, "立即执行远程主机备份"); err != nil {
+		return err
+	}
+	if p.TargetKind != "local_vault" && strings.TrimSpace(p.TargetHostID) != "" {
+		dstHost, err := m.findHost(p.TargetHostID)
+		if err != nil {
+			return err
+		}
+		if err := m.requireHostConfirm(dstHost, tok, "立即执行远程主机备份"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckBackupRestoreConfirm 核验从快照恢复数据所需的所有涉及主机授权（来源备份主机与写入目标主机均须放行）。
+func (m *Manager) CheckBackupRestoreConfirm(policyID, targetHostID string, tok safety.ConfirmToken) error {
+	p, err := m.findBackupPolicy(policyID)
+	if err != nil {
+		return err
+	}
+	restoreTo := strings.TrimSpace(targetHostID)
+	if restoreTo == "" {
+		restoreTo = p.SourceHostID
+	}
+	targetHost, err := m.findHost(restoreTo)
+	if err != nil {
+		return err
+	}
+	if err := m.requireHostConfirm(targetHost, tok, "从快照恢复远程主机数据"); err != nil {
+		return err
+	}
+	if p.TargetKind == "local_vault" {
+		if srcHost, sErr := m.findHost(p.SourceHostID); sErr != nil {
+			return sErr
+		} else if srcHost.ID != targetHost.ID {
+			if err := m.requireHostConfirm(srcHost, tok, "从快照恢复远程主机数据"); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if strings.TrimSpace(p.TargetHostID) != "" {
+		backupHost, err := m.findHost(p.TargetHostID)
+		if err != nil {
+			return err
+		}
+		if err := m.requireHostConfirm(backupHost, tok, "从快照恢复远程主机数据"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckMigrationConfirm 核验跨主机迁移所需的源主机与目标主机双端授权。
+func (m *Manager) CheckMigrationConfirm(spec MigrationSpec, tok safety.ConfirmToken) error {
+	srcHost, err := m.findHost(spec.SourceHostID)
+	if err != nil {
+		return fmt.Errorf("源主机无效: %w", err)
+	}
+	dstHost, err := m.findHost(spec.TargetHostID)
+	if err != nil {
+		return fmt.Errorf("目标主机无效: %w", err)
+	}
+	if err := m.requireHostConfirm(srcHost, tok, "执行跨主机零停机迁移"); err != nil {
+		return err
+	}
+	if err := m.requireHostConfirm(dstHost, tok, "执行跨主机零停机迁移"); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (m *Manager) SaveBackupPolicy(ctx context.Context, policy BackupPolicy, tok safety.ConfirmToken) (BackupPolicy, error) {
 	ctx, span := m.tel.StartFlow(ctx, "保存主机备份策略")
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "保存远程主机定时增量备份策略"); err != nil {
-		retErr = err
-		return BackupPolicy{}, err
-	}
 	norm, err := normalizeBackupPolicy(policy, m.dataDir)
 	if err != nil {
 		retErr = err
@@ -440,6 +551,10 @@ func (m *Manager) SaveBackupPolicy(ctx context.Context, policy BackupPolicy, tok
 			return BackupPolicy{}, fmt.Errorf("备份目标主机不存在: %w", err)
 		}
 		norm.TargetHostID = dstHost.ID
+	}
+	if err := m.CheckBackupPolicyConfirm(norm, tok); err != nil {
+		retErr = err
+		return BackupPolicy{}, err
 	}
 
 	m.backupMu.Lock()
@@ -480,7 +595,7 @@ func (m *Manager) SaveBackupPolicy(ctx context.Context, policy BackupPolicy, tok
 	if prevErr == nil {
 		backupPayload.BeforeBase64 = base64.StdEncoding.EncodeToString(prev)
 	}
-	_, err = safety.RunJournaled(ctx, m.dataDir, "保存主机备份策略 "+norm.Title, telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{
+	_, err = safety.RunJournaled(ctx, m.dataDir, "保存主机备份策略 "+norm.Title, telemetry.TraceIDFromContext(ctx), safety.ConfirmToken{Confirmed: true}, []safety.TxStep{{
 		Kind:    "ssh_backups_file",
 		Target:  filePath,
 		Summary: "写入 managed/ssh-backups.toml 策略 " + norm.ID,
@@ -659,9 +774,30 @@ func (m *Manager) DeleteBackupPolicy(ctx context.Context, policyID string, tok s
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "删除远程主机定时备份策略"); err != nil {
+	existingPolicy, pErr := m.findBackupPolicy(policyID)
+	if pErr != nil {
+		retErr = safety.NewInvalidError("找不到备份策略: " + policyID)
+		return retErr
+	}
+	if srcHost, sErr := m.findHost(existingPolicy.SourceHostID); sErr == nil {
+		if err := m.requireHostConfirm(srcHost, tok, "删除远程主机定时备份策略"); err != nil {
+			retErr = err
+			return err
+		}
+	} else if err := safety.RequireConfirmed(tok, "删除远程主机定时备份策略"); err != nil {
 		retErr = err
 		return err
+	}
+	if existingPolicy.TargetKind != "local_vault" && strings.TrimSpace(existingPolicy.TargetHostID) != "" {
+		if dstHost, dErr := m.findHost(existingPolicy.TargetHostID); dErr == nil {
+			if err := m.requireHostConfirm(dstHost, tok, "删除远程主机定时备份策略"); err != nil {
+				retErr = err
+				return err
+			}
+		} else if err := safety.RequireConfirmed(tok, "删除远程主机定时备份策略"); err != nil {
+			retErr = err
+			return err
+		}
 	}
 	m.backupMu.Lock()
 	doc, err := m.loadBackupsFile()
@@ -699,7 +835,7 @@ func (m *Manager) DeleteBackupPolicy(ctx context.Context, policyID string, tok s
 	if prevErr == nil {
 		payload.BeforeBase64 = base64.StdEncoding.EncodeToString(prev)
 	}
-	_, err = safety.RunJournaled(ctx, m.dataDir, "删除主机备份策略 "+removed.Title, telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{
+	_, err = safety.RunJournaled(ctx, m.dataDir, "删除主机备份策略 "+removed.Title, telemetry.TraceIDFromContext(ctx), safety.ConfirmToken{Confirmed: true}, []safety.TxStep{{
 		Kind:    "ssh_backups_file",
 		Target:  filePath,
 		Summary: "移除 managed/ssh-backups.toml 策略 " + removed.ID,
@@ -808,7 +944,7 @@ func (m *Manager) RunBackupNow(ctx context.Context, policyID string, tok safety.
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "立即执行远程主机备份"); err != nil {
+	if err := m.CheckBackupRunConfirm(policyID, tok); err != nil {
 		retErr = err
 		return BackupRunResult{}, err
 	}
@@ -900,7 +1036,7 @@ func (m *Manager) RestoreBackupSnapshot(ctx context.Context, policyID, snapshotI
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "从快照恢复远程主机数据"); err != nil {
+	if err := m.CheckBackupRestoreConfirm(policyID, targetHostID, tok); err != nil {
 		retErr = err
 		return err
 	}

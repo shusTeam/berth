@@ -17,6 +17,7 @@ import (
 
 	"berth/internal/config"
 	"berth/internal/safety"
+	"berth/internal/sshbroker/sshtest"
 	"berth/internal/telemetry"
 
 	gossh "golang.org/x/crypto/ssh"
@@ -523,5 +524,230 @@ func TestBackupPolicyValidationAndLocalVaultPrune(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(vaultDir, "_blobs", shaNew[:2], shaNew)); err != nil {
 		t.Fatalf("expected newest blob preserved: %v", err)
+	}
+}
+
+func TestHostScopedConfirmationMultiHostAndSFTPTunnel(t *testing.T) {
+	ctx := context.Background()
+	tok := safety.ConfirmToken{Confirmed: true}
+	unconfirmed := safety.ConfirmToken{}
+
+	srcSrv, err := sshtest.Start(sshtest.Config{
+		AcceptPassword: "srcpw",
+		HostName:       "src-node",
+	})
+	if err != nil {
+		t.Fatalf("start src sshtest: %v", err)
+	}
+	defer func() { _ = srcSrv.Close() }()
+
+	dstSrv, err := sshtest.Start(sshtest.Config{
+		AcceptPassword: "dstpw",
+		HostName:       "dst-node",
+		HostTag:        "target",
+		ExecHandler: func(cmd string, _ string) (string, uint32) {
+			switch {
+			case strings.Contains(cmd, ".pub"):
+				return "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockBackupPullKeyData mock@dst\n", 0
+			case strings.Contains(cmd, "/etc/berth-backup/jobs/"):
+				return "BERTH_SNAP_DONE|20261203-010203|4096\n", 0
+			default:
+				return "ok\n", 0
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("start dst sshtest: %v", err)
+	}
+	defer func() { _ = dstSrv.Close() }()
+
+	dataDir := t.TempDir()
+	tel, err := telemetry.NewManager(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tel.Shutdown(ctx) }()
+
+	mgr := NewManager(dataDir, tel, &memSecretStore{})
+	defer mgr.Close()
+
+	home := t.TempDir()
+	mgr.homeDirFn = func() (string, error) { return home, nil }
+	khPath := filepath.Join(home, ".ssh", "known_hosts")
+	if err := os.MkdirAll(filepath.Dir(khPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(khPath, []byte(srcSrv.KnownHostsLine()+"\n"+dstSrv.KnownHostsLine()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srcHost, err := mgr.SaveHost(ctx, HostEntry{
+		Name: "src-prod", Host: srcSrv.Host, Port: srcSrv.Port, User: "root", AuthMode: "password", EnvTag: "prod",
+	}, "srcpw", tok)
+	if err != nil {
+		t.Fatalf("SaveHost src: %v", err)
+	}
+	dstHost, err := mgr.SaveHost(ctx, HostEntry{
+		Name: "dst-prod", Host: dstSrv.Host, Port: dstSrv.Port, User: "root", AuthMode: "password", EnvTag: "prod",
+	}, "dstpw", tok)
+	if err != nil {
+		t.Fatalf("SaveHost dst: %v", err)
+	}
+
+	// 1. GrantSessionApproval("hosts:...") validation & scoping.
+	for _, badScope := range []string{"hosts:", "hosts: ", "hosts:" + srcHost.ID + ",missing-host", "host:", "host:missing"} {
+		if _, gErr := mgr.GrantSessionApproval(15, badScope, tok); gErr == nil {
+			t.Fatalf("expected GrantSessionApproval(%q) to fail", badScope)
+		}
+		if mgr.HasActiveSessionApproval() || mgr.HasActiveApprovalFor(srcHost.ID) || mgr.HasActiveApprovalFor(dstHost.ID) {
+			t.Fatalf("invalid GrantSessionApproval(%q) leaked grant", badScope)
+		}
+	}
+
+	// 2. Grant source-only approval: local_vault works, cross-host backup/restore/migration MUST fail!
+	if _, gErr := mgr.GrantSessionApproval(15, "hosts:"+srcHost.ID, tok); gErr != nil {
+		t.Fatalf("GrantSessionApproval source only: %v", gErr)
+	}
+	if !mgr.HasActiveApprovalFor(srcHost.ID) || mgr.HasActiveApprovalFor(dstHost.ID) || mgr.HasActiveSessionApproval() {
+		t.Fatalf("expected source-only host grant without global grant")
+	}
+
+	// local_vault backup save & SFTP on approved srcHost succeed without Confirmed=true.
+	localPolicy, err := mgr.SaveBackupPolicy(ctx, BackupPolicy{
+		ID:           "local-src",
+		Title:        "Local Src",
+		SourceHostID: srcHost.ID,
+		TargetKind:   "local_vault",
+		TargetDir:    "@vault",
+		ExtraPaths:   []string{"/etc/nginx"},
+	}, unconfirmed)
+	if err != nil {
+		t.Fatalf("expected source-approved local_vault SaveBackupPolicy to succeed, got %v", err)
+	}
+	_ = localPolicy
+
+	if _, err := mgr.WriteRemoteFile(ctx, srcHost.ID, "/tmp/approved.txt", []byte("hi"), false, unconfirmed); err != nil {
+		t.Fatalf("expected host-approved WriteRemoteFile to succeed, got %v", err)
+	}
+	uploadSrc := filepath.Join(t.TempDir(), "up.txt")
+	_ = os.WriteFile(uploadSrc, []byte("upload-body"), 0o600)
+	if _, err := mgr.UploadFile(ctx, srcHost.ID, uploadSrc, "/tmp/up.txt", false, unconfirmed); err != nil {
+		t.Fatalf("expected host-approved UploadFile to succeed, got %v", err)
+	}
+	if _, err := mgr.MkdirRemote(ctx, srcHost.ID, "/tmp/sub", unconfirmed); err != nil {
+		t.Fatalf("expected host-approved MkdirRemote to succeed, got %v", err)
+	}
+	if _, err := mgr.RenameRemote(ctx, srcHost.ID, "/tmp/up.txt", "up2.txt", unconfirmed); err != nil {
+		t.Fatalf("expected host-approved RenameRemote to succeed, got %v", err)
+	}
+	if err := mgr.ChmodRemote(ctx, srcHost.ID, "/tmp/up2.txt", "0640", unconfirmed); err != nil {
+		t.Fatalf("expected host-approved ChmodRemote to succeed, got %v", err)
+	}
+	dlPath := filepath.Join(t.TempDir(), "approved.txt")
+	if _, err := mgr.DownloadFile(ctx, srcHost.ID, "/tmp/approved.txt", dlPath, unconfirmed); err != nil {
+		t.Fatalf("expected host-approved DownloadFile to succeed, got %v", err)
+	}
+	if err := mgr.RemoveRemote(ctx, srcHost.ID, "/tmp/approved.txt", unconfirmed); err != nil {
+		t.Fatalf("expected host-approved RemoveRemote to succeed, got %v", err)
+	}
+	// Unapproved dstHost MUST reject unconfirmed SFTP mutations.
+	if _, err := mgr.WriteRemoteFile(ctx, dstHost.ID, "/tmp/blocked.txt", []byte("no"), false, unconfirmed); err == nil {
+		t.Fatalf("expected unapproved WriteRemoteFile on dstHost to reject")
+	}
+	if _, err := mgr.DownloadFile(ctx, dstHost.ID, "/etc/nginx/nginx.conf", filepath.Join(t.TempDir(), "x"), unconfirmed); err == nil {
+		t.Fatalf("expected unapproved DownloadFile on dstHost to reject")
+	}
+	if err := mgr.RemoveRemote(ctx, dstHost.ID, "/etc/nginx/nginx.conf", unconfirmed); err == nil {
+		t.Fatalf("expected unapproved RemoveRemote on dstHost to reject")
+	}
+
+	// StartTunnel rejects unapproved dstHost, allows approved srcHost.
+	if _, err := mgr.StartTunnel(ctx, TunnelSpec{HostID: dstHost.ID, RemotePort: 80}, unconfirmed); err == nil {
+		t.Fatalf("expected StartTunnel on unapproved dstHost without Confirmed to fail")
+	}
+	tun, err := mgr.StartTunnel(ctx, TunnelSpec{HostID: srcHost.ID, RemotePort: 80}, unconfirmed)
+	if err != nil {
+		t.Fatalf("expected host-approved StartTunnel to succeed, got %v", err)
+	}
+	_ = mgr.StopTunnel(tun.ID)
+
+	// Cross-host backup policy save / run / restore / migration MUST reject source-only approval when confirmed=false!
+	crossSpec := BackupPolicy{
+		ID:           "cross-src-dst",
+		Title:        "Cross Src Dst",
+		SourceHostID: srcHost.ID,
+		TargetKind:   "remote_host",
+		TargetHostID: dstHost.ID,
+		TargetDir:    "/var/backups/berth/cross-src-dst",
+		ExtraPaths:   []string{"/etc/nginx"},
+	}
+	if err := mgr.CheckBackupPolicyConfirm(crossSpec, unconfirmed); err == nil {
+		t.Fatalf("expected CheckBackupPolicyConfirm to reject source-only approval")
+	}
+	if _, err := mgr.SaveBackupPolicy(ctx, crossSpec, unconfirmed); err == nil {
+		t.Fatalf("expected SaveBackupPolicy remote_host to reject source-only approval")
+	}
+
+	// Save cross-host policy explicitly with Confirmed=true, then verify source-only run/restore/migrate still reject unconfirmed!
+	if _, err := mgr.SaveBackupPolicy(ctx, crossSpec, tok); err != nil {
+		t.Fatalf("SaveBackupPolicy with Confirmed=true failed: %v", err)
+	}
+	if err := mgr.CheckBackupRunConfirm(crossSpec.ID, unconfirmed); err == nil {
+		t.Fatalf("expected CheckBackupRunConfirm to reject source-only approval")
+	}
+	if _, err := mgr.RunBackupNow(ctx, crossSpec.ID, unconfirmed, nil); err == nil {
+		t.Fatalf("expected RunBackupNow to reject source-only approval")
+	}
+	if err := mgr.CheckBackupRestoreConfirm(crossSpec.ID, dstHost.ID, unconfirmed); err == nil {
+		t.Fatalf("expected CheckBackupRestoreConfirm to reject source-only approval")
+	}
+	if err := mgr.RestoreBackupSnapshot(ctx, crossSpec.ID, "20261201-010203", dstHost.ID, unconfirmed, nil); err == nil {
+		t.Fatalf("expected RestoreBackupSnapshot to reject source-only approval")
+	}
+	migSpec := MigrationSpec{SourceHostID: srcHost.ID, TargetHostID: dstHost.ID, Mode: "site"}
+	if err := mgr.CheckMigrationConfirm(migSpec, unconfirmed); err == nil {
+		t.Fatalf("expected CheckMigrationConfirm to reject source-only approval")
+	}
+	if _, err := mgr.RunHostMigration(ctx, migSpec, unconfirmed, nil); err == nil {
+		t.Fatalf("expected RunHostMigration to reject source-only approval")
+	}
+
+	// 3. Grant dual-host approval via hosts:<src>,<dst>: confirm checks pass without touching global grant!
+	if _, gErr := mgr.GrantSessionApproval(15, "hosts:"+srcHost.ID+", "+dstHost.ID, tok); gErr != nil {
+		t.Fatalf("GrantSessionApproval dual hosts: %v", gErr)
+	}
+	if mgr.HasActiveSessionApproval() {
+		t.Fatalf("hosts: grant must NOT enable global session approval")
+	}
+	if err := mgr.CheckBackupPolicyConfirm(crossSpec, unconfirmed); err != nil {
+		t.Fatalf("expected dual-host CheckBackupPolicyConfirm to pass: %v", err)
+	}
+	if err := mgr.CheckBackupRunConfirm(crossSpec.ID, unconfirmed); err != nil {
+		t.Fatalf("expected dual-host CheckBackupRunConfirm to pass: %v", err)
+	}
+	if err := mgr.CheckBackupRestoreConfirm(crossSpec.ID, dstHost.ID, unconfirmed); err != nil {
+		t.Fatalf("expected dual-host CheckBackupRestoreConfirm to pass: %v", err)
+	}
+	if err := mgr.CheckMigrationConfirm(migSpec, unconfirmed); err != nil {
+		t.Fatalf("expected dual-host CheckMigrationConfirm to pass: %v", err)
+	}
+	if _, err := mgr.RunBackupNow(ctx, crossSpec.ID, unconfirmed, nil); err != nil {
+		t.Fatalf("expected dual-host RunBackupNow to pass over sshtest, got %v", err)
+	}
+
+	// Revoke one host via hosts: and confirm dual-host operations fail again.
+	mgr.RevokeSessionApproval("hosts:" + dstHost.ID)
+	if !mgr.HasActiveApprovalFor(srcHost.ID) || mgr.HasActiveApprovalFor(dstHost.ID) {
+		t.Fatalf("expected RevokeSessionApproval(hosts:dst) to keep src approved and revoke dst")
+	}
+	if err := mgr.CheckBackupRunConfirm(crossSpec.ID, unconfirmed); err == nil {
+		t.Fatalf("expected CheckBackupRunConfirm to reject after revoking dstHost")
+	}
+	if err := mgr.DeleteBackupPolicy(ctx, crossSpec.ID, unconfirmed); err == nil {
+		t.Fatalf("expected DeleteBackupPolicy to reject after revoking dstHost")
+	}
+	mgr.RevokeSessionApproval("hosts:" + srcHost.ID + "," + dstHost.ID)
+	if mgr.HasActiveApprovalFor(srcHost.ID) || mgr.HasActiveApprovalFor(dstHost.ID) {
+		t.Fatalf("expected both host grants cleared")
 	}
 }

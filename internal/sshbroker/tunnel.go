@@ -104,12 +104,12 @@ func (m *Manager) StartTunnel(ctx context.Context, spec TunnelSpec, tok safety.C
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
 
-	if err := safety.RequireConfirmed(tok, "开启 SSH 本地端口转发 (127.0.0.1)"); err != nil {
+	h, err := m.findHost(spec.HostID)
+	if err != nil {
 		retErr = err
 		return TunnelView{}, err
 	}
-	h, err := m.findHost(spec.HostID)
-	if err != nil {
+	if err := m.requireHostConfirm(h, tok, "开启 SSH 本地端口转发 (127.0.0.1)"); err != nil {
 		retErr = err
 		return TunnelView{}, err
 	}

@@ -5,17 +5,14 @@ env:
 
 tasks:
   frontend:install:
-    dir: frontend
     cmds:
       - pnpm install
 
   frontend:build:
-    dir: frontend
     cmds:
       - pnpm build
 
   frontend:check:
-    dir: frontend
     cmds:
       - pnpm lint
       - pnpm test
@@ -52,7 +49,7 @@ tasks:
     deps: [frontend:build]
     cmds:
       - go run ./scripts/sync_assets.go
-      - go build -o bin/berth ./cmd/berth-gui
+      - go build -tags production -o bin/berth ./cmd/berth-gui
 
   package:windows:
     desc: 构建 Windows 更新包与 NSIS 安装程序（传 VERSION=0.1.0-rc.1）
@@ -79,6 +76,11 @@ tasks:
     cmds:
       - python scripts/release_pack.py manifest --version {{.VERSION}} --dir dist
 
+  dev:
+    desc: 热更新开发环境（vite 5273 + 沙箱守护进程，CDP 9273，Go 改动自动重编重启，数据目录 bin/dev-data）
+    cmds:
+      - python scripts/dev_sandbox.py {{.CLI_ARGS}}
+
   build:sandbox:
     deps: [frontend:build]
     cmds:
@@ -91,6 +93,18 @@ tasks:
     cmds:
       - go test ./...
       - task: frontend:check
+
+  test:lane:
+    desc: 在隔离临时 BERTH_DATA_DIR 与沙箱夹具下通过 WebView2 CDP 顺序跑通 7 条全链路泳道
+    deps: [build:sandbox]
+    cmds:
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane5-layout-windows.spec.ts
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane5-native-operations.spec.ts
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane1-projects-git.spec.ts
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane2-runtime-docker.spec.ts
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane3-space-sync-rollback.spec.ts
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane4-ssh-dual-hosts.spec.ts
+      - pnpm --filter @berth/frontend exec playwright test -c playwright.lane.config.ts e2e/lane6-geometry.spec.ts
 
   verify:windows:vm:
     desc: 管理 Berth 的隔离 Windows 桌面验收虚拟机

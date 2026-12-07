@@ -1032,7 +1032,30 @@ func winPercentToDollar(s string) string {
 
 func normalizeKey(p string) string {
 	c := filepath.Clean(p)
-	if runtime.GOOS == "windows" {
+	if c != "" {
+		if resolved, err := filepath.EvalSymlinks(c); err == nil && resolved != "" {
+			c = resolved
+		} else if filepath.IsAbs(c) {
+			cur := c
+			var tail []string
+			for {
+				parent := filepath.Dir(cur)
+				if parent == cur {
+					break
+				}
+				tail = append(tail, filepath.Base(cur))
+				cur = parent
+				if resolvedAnc, aErr := filepath.EvalSymlinks(cur); aErr == nil && resolvedAnc != "" {
+					for i := len(tail) - 1; i >= 0; i-- {
+						resolvedAnc = filepath.Join(resolvedAnc, tail[i])
+					}
+					c = resolvedAnc
+					break
+				}
+			}
+		}
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		return strings.ToLower(c)
 	}
 	return c

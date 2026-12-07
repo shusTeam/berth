@@ -206,7 +206,7 @@ func (g *gateDockerRunner) Exec(_ context.Context, _ string, args []string, _ ti
 						"Labels": map[string]any{
 							"com.docker.compose.project":             "sub2api-panel",
 							"com.docker.compose.service":             "panel",
-							"com.docker.compose.project.working_dir": `C:\develop\sub2api-panel`,
+							"com.docker.compose.project.working_dir": `C:\workspace\sub2api-panel`,
 						},
 					},
 					"State": map[string]any{
@@ -291,7 +291,7 @@ func TestContainerPortExtractionGuardAndStepwiseControl(t *testing.T) {
 	if err != nil || len(list) != 2 {
 		t.Fatalf("InspectContainers failed: %v (%+v)", err, list)
 	}
-	if len(list[0].Ports) != 1 || list[0].Ports[0].HostPort != 28741 || list[0].WorkingDir != `C:\develop\sub2api-panel` {
+	if len(list[0].Ports) != 1 || list[0].Ports[0].HostPort != 28741 || list[0].WorkingDir != `C:\workspace\sub2api-panel` {
 		t.Fatalf("unexpected parsed container metadata: %+v", list[0])
 	}
 
@@ -317,5 +317,177 @@ func TestContainerPortExtractionGuardAndStepwiseControl(t *testing.T) {
 	logRes, err := mgr.ContainerLogs(ctx, "", "sub2api-panel-preview-interactions", 50, true)
 	if err != nil || logRes["since_start"] != true {
 		t.Fatalf("expected since_start logs ok, got %+v err=%v", logRes, err)
+	}
+}
+
+func TestResolveIdentityCachedAcrossContainers(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	fakeExe := filepath.Join(dataDir, "fake-docker.exe")
+	_ = os.WriteFile(fakeExe, []byte("bin"), 0o600)
+	tel, _ := telemetry.NewManager(dataDir)
+	defer tel.Shutdown(ctx)
+
+	runner := &fakeDockerRunner{
+		exe:       fakeExe,
+		imageTags: map[string][]string{},
+	}
+	mgr := NewManager(dataDir, tel, nil, runner)
+
+	for i := 0; i < 3; i++ {
+		inv, err := mgr.Containers(ctx, "")
+		if err != nil || !inv.Available {
+			t.Fatalf("Containers run %d failed: err=%v inv=%+v", i, err, inv)
+		}
+	}
+
+	ctxShowCmds := 0
+	inspectInfoCmds := 0
+	psCmds := 0
+	for _, cmd := range runner.commandsRun {
+		if strings.HasPrefix(cmd, "context show") {
+			ctxShowCmds++
+		}
+		if strings.HasPrefix(cmd, "context inspect") || strings.Contains(cmd, " info ") {
+			inspectInfoCmds++
+		}
+		if strings.Contains(cmd, " ps ") {
+			psCmds++
+		}
+	}
+	if ctxShowCmds != 3 {
+		t.Fatalf("expected 3 context show checks to detect context switches, got %d (%v)", ctxShowCmds, runner.commandsRun)
+	}
+	if inspectInfoCmds != 2 {
+		t.Fatalf("expected inspect/info identity commands only on first miss (2), got %d (%v)", inspectInfoCmds, runner.commandsRun)
+	}
+	if psCmds != 3 {
+		t.Fatalf("expected 3 ps calls across 3 Containers calls, got %d", psCmds)
+	}
+}
+
+type switchingContextRunner struct {
+	exe       string
+	curCtx    string
+	commands  []string
+}
+
+func (s *switchingContextRunner) LookPath() (string, error) { return s.exe, nil }
+
+func (s *switchingContextRunner) Exec(_ context.Context, _ string, args []string, _ time.Duration) (string, error) {
+	cmd := strings.Join(args, " ")
+	s.commands = append(s.commands, cmd)
+	if len(args) >= 2 && args[0] == "context" && args[1] == "show" {
+		return s.curCtx + "\n", nil
+	}
+	if len(args) >= 3 && args[0] == "context" && args[1] == "inspect" {
+		return `{"Host":"npipe:////./pipe/` + args[2] + `"}`, nil
+	}
+	if len(args) >= 3 && args[0] == "--context" && args[2] == "info" {
+		return `{"id":"daemon-` + args[1] + `","root":"/var/lib/docker-` + args[1] + `","os":"linux"}`, nil
+	}
+	if len(args) >= 3 && args[0] == "--context" && args[2] == "ps" {
+		return "", nil
+	}
+	return "", nil
+}
+
+func TestInspectContainersDetectsDefaultContextSwitchImmediately(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	fakeExe := filepath.Join(dataDir, "fake-docker.exe")
+	_ = os.WriteFile(fakeExe, []byte("bin"), 0o600)
+	tel, _ := telemetry.NewManager(dataDir)
+	defer tel.Shutdown(ctx)
+
+	runner := &switchingContextRunner{exe: fakeExe, curCtx: "ctx-a"}
+	mgr := NewManager(dataDir, tel, nil, runner)
+
+	_, id1, err := mgr.InspectContainers(ctx, "")
+	if err != nil {
+		t.Fatalf("InspectContainers #1 failed: %v", err)
+	}
+	if id1.Context != "ctx-a" || id1.DaemonID != "daemon-ctx-a" {
+		t.Fatalf("unexpected identity #1: %+v", id1)
+	}
+
+	// 未切换上下文时复查应复用 ctx-a 的 inspect/info 缓存
+	beforeSame := len(runner.commands)
+	_, id2, err := mgr.InspectContainers(ctx, "")
+	if err != nil {
+		t.Fatalf("InspectContainers #2 failed: %v", err)
+	}
+	if id2.DaemonID != "daemon-ctx-a" {
+		t.Fatalf("unexpected identity #2: %+v", id2)
+	}
+	for _, c := range runner.commands[beforeSame:] {
+		if strings.HasPrefix(c, "context inspect") || strings.Contains(c, " info ") {
+			t.Fatalf("expected inspect/info cache hit when active context unchanged, got %v", runner.commands[beforeSame:])
+		}
+	}
+
+	// 用户切换 Docker context 后，实时门禁 InspectContainers("") 与 Containers("") 均须立即切换到新守护进程 ctx-b
+	runner.curCtx = "ctx-b"
+	_, id3, err := mgr.InspectContainers(ctx, "")
+	if err != nil {
+		t.Fatalf("InspectContainers #3 after switch failed: %v", err)
+	}
+	if id3.Context != "ctx-b" || id3.DaemonID != "daemon-ctx-b" {
+		t.Fatalf("expected immediate switch to ctx-b, got %+v", id3)
+	}
+	invB, err := mgr.Containers(ctx, "")
+	if err != nil || !invB.Available || invB.Identity.Context != "ctx-b" || invB.Identity.DaemonID != "daemon-ctx-b" {
+		t.Fatalf("expected Containers after switch to resolve ctx-b, got err=%v inv=%+v", err, invB)
+	}
+}
+
+func TestResolveIdentityCacheIsolatedAndBypassedByWrites(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	fakeExe := filepath.Join(dataDir, "fake-docker.exe")
+	_ = os.WriteFile(fakeExe, []byte("bin"), 0o600)
+	tel, _ := telemetry.NewManager(dataDir)
+	defer tel.Shutdown(ctx)
+
+	const cid = "4444444444444444444444444444444444444444444444444444444444444444"
+	runner := &gateDockerRunner{
+		exe:     fakeExe,
+		running: map[string]bool{"2222222222222222222222222222222222222222222222222222222222222222": true},
+		started: map[string]string{},
+	}
+	_ = cid
+	mgr := NewManager(dataDir, tel, nil, runner)
+
+	// 1. 显式查询 alt-ctx 不能覆盖默认 "" 的身份缓存
+	if _, _, err := mgr.InspectContainers(ctx, "alt-ctx"); err != nil {
+		t.Fatalf("InspectContainers(alt-ctx) failed: %v", err)
+	}
+	if _, _, err := mgr.InspectContainers(ctx, ""); err != nil {
+		t.Fatalf("InspectContainers(\"\") failed: %v", err)
+	}
+	ctxShowCalls := 0
+	for _, c := range runner.calls {
+		if c == "context show" {
+			ctxShowCalls++
+		}
+	}
+	if ctxShowCalls != 1 {
+		t.Fatalf("expected default \"\" lookup after explicit context to call `context show` once, got %d (%v)", ctxShowCalls, runner.calls)
+	}
+
+	// 2. ControlContainer 写操作绕过只读身份缓存，始终实时核验目标引擎身份
+	beforeCalls := len(runner.calls)
+	tok := safety.ConfirmToken{Confirmed: true}
+	if _, err := mgr.ControlContainer(ctx, "alt-ctx", "sub2api-panel-preview-interactions", "stop", tok); err != nil {
+		t.Fatalf("ControlContainer(alt-ctx) failed: %v", err)
+	}
+	liveInspects := 0
+	for _, c := range runner.calls[beforeCalls:] {
+		if c == "context inspect alt-ctx --format {{json .Endpoints.docker}}" {
+			liveInspects++
+		}
+	}
+	if liveInspects < 1 {
+		t.Fatalf("expected ControlContainer write path to bypass identity cache and query live engine identity, calls=%v", runner.calls[beforeCalls:])
 	}
 }

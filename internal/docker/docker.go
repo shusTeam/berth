@@ -195,12 +195,21 @@ type CleanupPlanPayload struct {
 	ItemTags   map[string][]string `json:"item_tags,omitempty"`
 }
 
+type cachedDaemonIdentity struct {
+	identity  DaemonIdentity
+	expiresAt time.Time
+}
+
+const daemonIdentityTTL = 60 * time.Second
+
 type Manager struct {
-	dataDir string
-	tel     *telemetry.Manager
-	claims  TaskClaimChecker
-	guard   ContainerGuard
-	runner  Runner
+	dataDir        string
+	tel            *telemetry.Manager
+	claims         TaskClaimChecker
+	guard          ContainerGuard
+	runner         Runner
+	identityMu     sync.Mutex
+	cachedIdentity map[string]cachedDaemonIdentity
 }
 
 func NewManager(dataDir string, tel *telemetry.Manager, claims TaskClaimChecker, runner Runner) *Manager {
@@ -215,11 +224,15 @@ func (m *Manager) SetContainerGuard(guard ContainerGuard) {
 }
 
 func (m *Manager) InspectContainers(ctx context.Context, dockerCtx string) ([]ContainerView, DaemonIdentity, error) {
+	return m.inspectContainersWithCache(ctx, dockerCtx, true)
+}
+
+func (m *Manager) inspectContainersWithCache(ctx context.Context, dockerCtx string, allowCache bool) ([]ContainerView, DaemonIdentity, error) {
 	exe, err := m.runner.LookPath()
 	if err != nil || exe == "" {
 		return nil, DaemonIdentity{}, safety.NewInvalidError("本机未安装或未找到 Docker CLI")
 	}
-	id, err := m.resolveIdentity(ctx, exe, dockerCtx)
+	id, err := m.resolveIdentity(ctx, exe, dockerCtx, allowCache)
 	if err != nil {
 		return nil, DaemonIdentity{}, err
 	}
@@ -296,7 +309,7 @@ func (m *Manager) Containers(ctx context.Context, dockerCtx string) (Inventory, 
 	if err != nil || exe == "" {
 		return Inventory{Available: false, UnavailableReason: "本机未安装或未找到 Docker CLI"}, nil
 	}
-	id, err := m.resolveIdentity(ctx, exe, dockerCtx)
+	id, err := m.resolveIdentity(ctx, exe, dockerCtx, true)
 	if err != nil {
 		return Inventory{Available: false, UnavailableReason: err.Error()}, nil
 	}
@@ -308,6 +321,10 @@ func (m *Manager) Containers(ctx context.Context, dockerCtx string) (Inventory, 
 }
 
 func (m *Manager) Inspect(ctx context.Context, dockerCtx, cacheBuilder string) (Inventory, error) {
+	return m.inspectWithCache(ctx, dockerCtx, cacheBuilder, true)
+}
+
+func (m *Manager) inspectWithCache(ctx context.Context, dockerCtx, cacheBuilder string, allowCache bool) (Inventory, error) {
 	ctx, span := m.tel.StartFlow(ctx, "管理 Docker 资源")
 	var retErr error
 	defer func() { telemetry.EndSpan(span, retErr) }()
@@ -316,7 +333,7 @@ func (m *Manager) Inspect(ctx context.Context, dockerCtx, cacheBuilder string) (
 	if err != nil || exe == "" {
 		return Inventory{Available: false, UnavailableReason: "本机未安装或未找到 Docker CLI"}, nil
 	}
-	id, err := m.resolveIdentity(ctx, exe, dockerCtx)
+	id, err := m.resolveIdentity(ctx, exe, dockerCtx, allowCache)
 	if err != nil {
 		return Inventory{Available: false, UnavailableReason: err.Error()}, nil
 	}
@@ -475,7 +492,7 @@ func (m *Manager) PlanCleanup(ctx context.Context, dockerCtx, kind string, ids [
 		retErr = safety.NewInvalidError("必须明确指定不重复的完整对象 ID")
 		return nil, retErr
 	}
-	inv, err := m.Inspect(ctx, dockerCtx, "")
+	inv, err := m.inspectWithCache(ctx, dockerCtx, "", false)
 	if err != nil {
 		retErr = err
 		return nil, err
@@ -641,7 +658,7 @@ func (m *Manager) ApplyCleanup(ctx context.Context, dockerCtx string, plan *safe
 		return nil, retErr
 	}
 
-	inv, err := m.Inspect(ctx, dockerCtx, "")
+	inv, err := m.inspectWithCache(ctx, dockerCtx, "", false)
 	if err != nil || !inv.Available {
 		retErr = safety.NewBlockedError("daemon_unreachable", "重新核验 Docker 引擎失败")
 		return nil, retErr
@@ -695,7 +712,7 @@ func (m *Manager) ApplyCleanup(ctx context.Context, dockerCtx string, plan *safe
 	case "image":
 		for idx, iid := range payload.IDs {
 			if idx > 0 {
-				freshInv, fErr := m.Inspect(ctx, dockerCtx, "")
+				freshInv, fErr := m.inspectWithCache(ctx, dockerCtx, "", false)
 				if fErr != nil {
 					retErr = m.recordDockerFailure(planID, executed, fErr)
 					return nil, retErr
@@ -908,13 +925,71 @@ func (m *Manager) measureBuildCache(ctx context.Context, id DaemonIdentity, buil
 	return nil, safety.NewInvalidError("仅支持 engine 或 buildkit:<完整容器ID> 构建缓存计量")
 }
 
-func (m *Manager) resolveIdentity(ctx context.Context, exe, dockerCtx string) (DaemonIdentity, error) {
-	if dockerCtx == "" {
+func (m *Manager) resolveIdentity(ctx context.Context, exe, dockerCtx string, allowCache bool) (DaemonIdentity, error) {
+	lookupCached := func(key string) (DaemonIdentity, bool) {
+		now := time.Now()
+		m.identityMu.Lock()
+		defer m.identityMu.Unlock()
+		if m.cachedIdentity == nil {
+			return DaemonIdentity{}, false
+		}
+		if cached, ok := m.cachedIdentity[key]; ok && cached.expiresAt.After(now) && cached.identity.ExePath == exe {
+			return cached.identity, true
+		}
+		return DaemonIdentity{}, false
+	}
+
+	dockerHost := strings.TrimSpace(os.Getenv("DOCKER_HOST"))
+	if strings.TrimSpace(dockerCtx) == "" && dockerHost != "" {
+		hostKey := "host:" + dockerHost
+		if allowCache {
+			if id, ok := lookupCached(hostKey); ok {
+				return id, nil
+			}
+		}
+		infoRaw, err := m.runner.Exec(ctx, exe, []string{"info", "--format", `{"id":{{json .ID}},"root":{{json .DockerRootDir}},"os":{{json .OSType}}}`}, 15*time.Second)
+		if err == nil {
+			var info struct {
+				ID   string `json:"id"`
+				Root string `json:"root"`
+				OS   string `json:"os"`
+			}
+			if json.Unmarshal([]byte(infoRaw), &info) == nil && info.ID != "" {
+				var exeSize int64
+				if fi, sErr := os.Stat(exe); sErr == nil {
+					exeSize = fi.Size()
+				}
+				resolved := DaemonIdentity{
+					Context:  "",
+					Endpoint: dockerHost,
+					DaemonID: info.ID,
+					Root:     info.Root,
+					OS:       info.OS,
+					ExePath:  exe,
+					ExeSize:  exeSize,
+				}
+				m.identityMu.Lock()
+				if m.cachedIdentity == nil {
+					m.cachedIdentity = map[string]cachedDaemonIdentity{}
+				}
+				m.cachedIdentity[hostKey] = cachedDaemonIdentity{identity: resolved, expiresAt: time.Now().Add(daemonIdentityTTL)}
+				m.identityMu.Unlock()
+				return resolved, nil
+			}
+		}
+	}
+
+	if strings.TrimSpace(dockerCtx) == "" {
 		out, err := m.runner.Exec(ctx, exe, []string{"context", "show"}, 10*time.Second)
 		if err != nil {
 			return DaemonIdentity{}, err
 		}
 		dockerCtx = strings.TrimSpace(out)
+	}
+	if allowCache {
+		if id, ok := lookupCached(dockerCtx); ok {
+			return id, nil
+		}
 	}
 	if !ctxNameRe.MatchString(dockerCtx) {
 		return DaemonIdentity{}, safety.NewInvalidError("无效的 Docker context 名称")
@@ -944,7 +1019,7 @@ func (m *Manager) resolveIdentity(ctx context.Context, exe, dockerCtx string) (D
 	if fi, err := os.Stat(exe); err == nil {
 		exeSize = fi.Size()
 	}
-	return DaemonIdentity{
+	resolved := DaemonIdentity{
 		Context:  dockerCtx,
 		Endpoint: ep.Host,
 		DaemonID: info.ID,
@@ -952,12 +1027,43 @@ func (m *Manager) resolveIdentity(ctx context.Context, exe, dockerCtx string) (D
 		OS:       info.OS,
 		ExePath:  exe,
 		ExeSize:  exeSize,
-	}, nil
+	}
+	m.identityMu.Lock()
+	if m.cachedIdentity == nil {
+		m.cachedIdentity = map[string]cachedDaemonIdentity{}
+	}
+	expires := time.Now().Add(daemonIdentityTTL)
+	entry := cachedDaemonIdentity{identity: resolved, expiresAt: expires}
+	m.cachedIdentity[dockerCtx] = entry
+	m.identityMu.Unlock()
+	return resolved, nil
+}
+
+func (m *Manager) invalidateIdentity(dockerCtx string) {
+	m.identityMu.Lock()
+	defer m.identityMu.Unlock()
+	if m.cachedIdentity == nil {
+		return
+	}
+	delete(m.cachedIdentity, dockerCtx)
+	delete(m.cachedIdentity, "")
+	for k := range m.cachedIdentity {
+		if strings.HasPrefix(k, "host:") {
+			delete(m.cachedIdentity, k)
+		}
+	}
 }
 
 func (m *Manager) callScoped(ctx context.Context, id DaemonIdentity, timeout time.Duration, args ...string) (string, error) {
+	if strings.TrimSpace(id.Context) == "" {
+		return m.runner.Exec(ctx, id.ExePath, args, timeout)
+	}
 	full := append([]string{"--context", id.Context}, args...)
-	return m.runner.Exec(ctx, id.ExePath, full, timeout)
+	out, err := m.runner.Exec(ctx, id.ExePath, full, timeout)
+	if err != nil {
+		m.invalidateIdentity(id.Context)
+	}
+	return out, err
 }
 
 func (m *Manager) inspectBatch(ctx context.Context, id DaemonIdentity, kind string, ids []string) ([]map[string]any, error) {
@@ -1184,7 +1290,7 @@ func (m *Manager) ControlContainer(ctx context.Context, dockerCtx, ref, action s
 		retErr = err
 		return nil, err
 	}
-	containers, id, err := m.InspectContainers(ctx, dockerCtx)
+	containers, id, err := m.inspectContainersWithCache(ctx, dockerCtx, false)
 	if err != nil {
 		retErr = err
 		return nil, err
@@ -1254,7 +1360,7 @@ func (m *Manager) ControlContainer(ctx context.Context, dockerCtx, ref, action s
 		return nil, err
 	}
 	updated := target
-	if freshList, _, fErr := m.InspectContainers(ctx, dockerCtx); fErr == nil {
+	if freshList, _, fErr := m.inspectContainersWithCache(ctx, dockerCtx, false); fErr == nil {
 		if refreshed, rErr := resolveContainerByRef(freshList, target.ID); rErr == nil {
 			updated = refreshed
 		}
@@ -1276,7 +1382,7 @@ func (m *Manager) ControlContainer(ctx context.Context, dockerCtx, ref, action s
 }
 
 func (m *Manager) ContainerLogs(ctx context.Context, dockerCtx, ref string, tail int, sinceStart bool) (map[string]any, error) {
-	containers, id, err := m.InspectContainers(ctx, dockerCtx)
+	containers, id, err := m.inspectContainersWithCache(ctx, dockerCtx, false)
 	if err != nil {
 		return nil, err
 	}

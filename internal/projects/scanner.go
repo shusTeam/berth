@@ -390,8 +390,8 @@ func (m *Manager) ResolvePathAttribution(rawPath string) (projID, projName, proj
 		}
 	}
 
-	// 第 3 级：对非系统路径向上回溯 .git 或项目清单文件即时识别并缓存
-	if isSystemNonProjectPath(norm) {
+	// 第 3 级：对非系统路径与非 TCC 受保护隐私路径向上回溯 .git 或项目清单文件即时识别并缓存
+	if isSystemNonProjectPath(norm) || isProtectedUserPath(clean, snap) {
 		return "", "", "", false
 	}
 	if hit, ok := m.inferredCache.Load(norm); ok {
@@ -591,12 +591,61 @@ func isSystemNonProjectPath(norm string) bool {
 		}
 		return len(norm) <= 3
 	}
-	for _, pre := range []string{"/system", "/usr", "/bin", "/sbin", "/library", "/applications", "/private/var", "/tmp"} {
+	for _, pre := range []string{"/system", "/usr", "/bin", "/sbin", "/library", "/applications", "/private/var", "/private/tmp", "/tmp", "/dev", "/cores"} {
 		if strings.HasPrefix(norm, pre) {
 			return true
 		}
 	}
 	return norm == "/"
+}
+
+// isProtectedUserPath guards macOS TCC-protected directories (Desktop, Documents,
+// Downloads, Pictures, Containers, Volumes, etc.) during background process attribution
+// unless the path explicitly falls inside a user-configured scan_root.
+func isProtectedUserPath(clean string, snap *config.Snapshot) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	norm := normalizeKey(clean)
+	if snap != nil {
+		for _, rawRoot := range config.EffectiveScanRoots(snap) {
+			expanded := expandHomeAndEnv(rawRoot)
+			if expanded == "" {
+				continue
+			}
+			if isSameOrSubpath(normalizeKey(expanded), norm) {
+				return false
+			}
+		}
+	}
+	if strings.HasPrefix(norm, "/volumes/") {
+		return true
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	homeNorm := normalizeKey(home)
+	if !isSameOrSubpath(homeNorm, norm) {
+		return false
+	}
+	protectedSubs := []string{
+		"Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", ".Trash",
+		filepath.Join("Library", "Containers"),
+		filepath.Join("Library", "Group Containers"),
+		filepath.Join("Library", "Application Support", "AddressBook"),
+		filepath.Join("Library", "Calendars"),
+		filepath.Join("Library", "Reminders"),
+		filepath.Join("Library", "Mail"),
+		filepath.Join("Library", "Messages"),
+		filepath.Join("Library", "Safari"),
+	}
+	for _, sub := range protectedSubs {
+		if isSameOrSubpath(normalizeKey(filepath.Join(home, sub)), norm) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScanFolder 扫描用户或 Agent 指定的任意目录：自动区分「单个项目目录」与「含多个子项目的工作区父目录」。

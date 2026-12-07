@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 )
 
 type Envelope struct {
+	Schema   int    `json:"schema"`
 	OK       bool   `json:"ok"`
 	ExitCode int    `json:"exit_code"`
 	TraceID  string `json:"trace_id,omitempty"`
@@ -40,11 +42,15 @@ func RunWithIO(args []string, stdout, stderr io.Writer) int {
 	}
 	_ = stderr
 	if len(args) == 0 {
-		return writeOut(stdout, safety.ExitInvalid, "", nil, "请指定子命令（如 gate、status、up、down、logs、project、worktree、ssh、placement、cache、clean、docker、config、sync、restore、skill、journal、rollback）")
+		return writeOut(stdout, safety.ExitInvalid, "", nil, "请指定子命令（如 gate、status、up、down、logs、project、worktree、lease、ssh、placement、cache、clean、docker、config、sync、restore、skill、journal、rollback）")
 	}
 
 	sub := args[0]
 	rest := args[1:]
+
+	if sub == "schema" {
+		return writeSchema(stdout, stripGlobalJSONFlag(rest))
+	}
 
 	if sub == "skill" && (len(rest) == 0 || rest[0] == "--json") {
 		guide := skills.RenderSkillGuide()
@@ -107,7 +113,13 @@ func ensureConnectedDaemon(ctx context.Context, dataDir string) (*ipc.Client, er
 		_, _, pingErr := c.Call(pctx, "ping", nil)
 		cancel()
 		if pingErr == nil {
+			if vErr := verifyDaemonIdentity(ctx, c, dataDir); vErr != nil {
+				return nil, vErr
+			}
 			return c, nil
+		}
+		if safety.ExitCodeOf(pingErr) == safety.ExitBlocked {
+			return nil, pingErr
 		}
 	}
 
@@ -122,7 +134,13 @@ func ensureConnectedDaemon(ctx context.Context, dataDir string) (*ipc.Client, er
 			_, _, pingErr := c.Call(pctx, "ping", nil)
 			cancel()
 			if pingErr == nil {
+				if vErr := verifyDaemonIdentity(ctx, c, dataDir); vErr != nil {
+					return nil, vErr
+				}
 				return c, nil
+			}
+			if safety.ExitCodeOf(pingErr) == safety.ExitBlocked {
+				return nil, pingErr
 			}
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -150,6 +168,8 @@ func stripGlobalJSONFlag(args []string) []string {
 func buildRPCRequest(sub string, args []string) (string, any, error) {
 	args = stripGlobalJSONFlag(args)
 	switch sub {
+	case "inspect":
+		return buildInspectRPC(args)
 	case "task-manager":
 		return "runtime.tasks", nil, nil
 	case "action", "project-config":
@@ -223,6 +243,19 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 		return buildSSHRPC(args)
 
 	case "monitor":
+		if len(args) > 0 && args[0] == "history" {
+			fs := newFlagSet("monitor history")
+			window := fs.String("window", "10m", "")
+			series := fs.String("series", "", "")
+			if err := parsePermissive(fs, args[1:]); err != nil {
+				return "", nil, err
+			}
+			keys := []string{}
+			if *series != "" {
+				keys = splitCSV(*series)
+			}
+			return "monitor.history", map[string]any{"window": *window, "keys": keys}, nil
+		}
 		fs := newFlagSet("monitor")
 		top := fs.Int("top", 0, "")
 		if err := parsePermissive(fs, args); err != nil {
@@ -428,14 +461,9 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 
 	case "cache":
 		if len(args) == 0 {
-			return "cache.inspect", map[string]any{"measure": true}, nil
+			return "", nil, safety.NewInvalidError("用法: berth inspect cache [--measure] 或 berth cache <plan|apply>")
 		}
 		switch args[0] {
-		case "inspect":
-			fs := newFlagSet("cache inspect")
-			measure := fs.Bool("measure", false, "")
-			_ = parsePermissive(fs, args[1:])
-			return "cache.inspect", map[string]any{"measure": *measure}, nil
 		case "plan":
 			fs := newFlagSet("cache plan")
 			tool := fs.String("tool", "", "")
@@ -461,11 +489,6 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 		switch args[0] {
 		case "list":
 			return "projects.fleet", nil, nil
-		case "inspect":
-			if len(args) < 2 {
-				return "", nil, safety.NewInvalidError("用法: berth project inspect <dir>")
-			}
-			return "projects.inspect", map[string]any{"dir": args[1]}, nil
 		case "logo":
 			fs := newFlagSet("project logo")
 			decline := fs.Bool("decline", false, "")
@@ -644,15 +667,9 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 
 	case "docker":
 		if len(args) == 0 {
-			return "docker.inspect", nil, nil
+			return "", nil, safety.NewInvalidError("用法: berth inspect docker [--context 名称] 或 berth docker <plan|apply|control|logs>")
 		}
 		switch args[0] {
-		case "inspect":
-			fs := newFlagSet("docker inspect")
-			dctx := fs.String("context", "", "")
-			cb := fs.String("cache-builder", "", "")
-			_ = parsePermissive(fs, args[1:])
-			return "docker.inspect", map[string]any{"context": *dctx, "cache_builder": *cb}, nil
 		case "plan":
 			fs := newFlagSet("docker plan")
 			dctx := fs.String("context", "", "")
@@ -727,6 +744,9 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 		}
 
 	case "worktree":
+		if method, payload, err := buildWorktreeCarbonRPC(args); method != "" || err != nil {
+			return method, payload, err
+		}
 		if len(args) == 0 {
 			return "", nil, safety.NewInvalidError("用法: berth worktree <list|create|remove|detach|prune> <项目ID或目录> [参数]")
 		}
@@ -813,6 +833,8 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 		default:
 			return "", nil, safety.NewInvalidError("未知 worktree 子命令: " + sub)
 		}
+	case "lease":
+		return buildLeaseCarbonRPC(args)
 	case "gate":
 		if len(args) == 0 {
 			return "gate.check", map[string]any{"target": "", "strict": false}, nil
@@ -937,8 +959,8 @@ func buildRPCRequest(sub string, args []string) (string, any, error) {
 		}
 
 	case "git":
-		if len(args) == 0 {
-			return "", nil, safety.NewInvalidError("用法: berth git <inspect|repair|commit|pull|push|clone>")
+		if len(args) == 0 || !slices.Contains([]string{"repair", "commit", "pull", "push", "clone"}, args[0]) {
+			return "", nil, safety.NewInvalidError("用法: berth inspect git <dir> 或 berth git <repair|commit|pull|push|clone>")
 		}
 		fs := newFlagSet("git " + args[0])
 		dir := fs.String("dir", "", "")
@@ -1109,6 +1131,7 @@ func parseBoundContainerFlag(raw string) (config.BoundContainerSpec, error) {
 
 func writeOut(w io.Writer, code int, traceID string, result any, errMsg string) int {
 	env := Envelope{
+		Schema:   schemaVersion,
 		OK:       code == safety.ExitOK,
 		ExitCode: code,
 		TraceID:  traceID,

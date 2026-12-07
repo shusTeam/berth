@@ -1,0 +1,12 @@
+{
+  "name": "berth-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.17.1",
+  "scripts": {
+    "dev": "pnpm --filter @berth/frontend dev",
+    "typecheck": "pnpm --filter @berth/frontend typecheck",
+    "lint": "pnpm --filter @berth/frontend lint",
+    "test": "pnpm --filter @berth/frontend test",
+    "build": "pnpm --filter @berth/frontend build"
+  }
+}

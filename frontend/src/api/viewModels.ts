@@ -33,6 +33,27 @@ export interface SquarifiedRect extends TreemapNode {
   h: number;
 }
 
+function parseDockerSizeBytes(raw: string | undefined): number {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB)?\s*$/i.exec(raw ?? "");
+  if (!m) return 0;
+  const val = Number.parseFloat(m[1]);
+  if (!Number.isFinite(val) || val <= 0) return 0;
+  const unit = (m[2] ?? "B").toUpperCase();
+  const base = unit.endsWith("IB") ? 1024 : 1000;
+  switch (unit[0]) {
+    case "K":
+      return Math.round(val * base);
+    case "M":
+      return Math.round(val * base ** 2);
+    case "G":
+      return Math.round(val * base ** 3);
+    case "T":
+      return Math.round(val * base ** 4);
+    default:
+      return Math.round(val);
+  }
+}
+
 export function volumeSegments(disk: import("./types").DiskGauge, usage: import("./types").VolumeUsage[]) {
   const total = Math.max(0, disk.total_bytes ?? Math.round(disk.total_gb * 1024 ** 3));
   const free = Math.min(total, Math.max(0, disk.free_bytes ?? Math.round(disk.free_gb * 1024 ** 3)));
@@ -215,7 +236,7 @@ export function buildStorageTreemapNodes(raw: StorageWorkspaceRaw): TreemapNode[
   if (raw.docker.available) {
     if (raw.docker.build_cache && raw.docker.build_cache.total_bytes > 0) {
       const bc = raw.docker.build_cache;
-      const hasTaskLock = raw.tasks.some((item) => item.status === "active");
+      const hasTaskLock = raw.tasks.some((t) => t.status === "active");
       nodes.push({
         id: `buildcache:${bc.target}`,
         category: "docker-build-cache",
@@ -326,8 +347,8 @@ export interface RecycleItem {
   actionTarget: string;
 }
 
-export function getRecycleGroupLabel(key: RecycleGroupKey): string {
-  switch (key) {
+export function getRecycleGroupLabel(group: RecycleGroupKey): string {
+  switch (group) {
     case "cache":
       return t("common.recycle.group.cache");
     case "artifact":
@@ -338,18 +359,30 @@ export function getRecycleGroupLabel(key: RecycleGroupKey): string {
       return t("common.recycle.group.toolchain");
     case "backup":
       return t("common.recycle.group.backup");
+    default:
+      return group;
   }
 }
 
-export function getAllVolumesLabel(): string {
-  return t("common.allVolumes");
+export const ALL_VOLUMES_VALUE = "__all__";
+export function formatMountLabel(mount?: string): string {
+  return !mount || mount === ALL_VOLUMES_VALUE ? t("common.allVolumes") : mount;
 }
 
 export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): RecycleItem[] {
   if (!raw) return [];
   const out: RecycleItem[] = [];
-  const allVolumes = t("common.allVolumes");
-  const mountOf = (p?: string) => (p && p.length >= 2 && p[1] === ":" ? p.slice(0, 2).toUpperCase() : allVolumes);
+  const mountOf = (p?: string) => {
+    if (!p) return ALL_VOLUMES_VALUE;
+    if (p.length >= 2 && p[1] === ":") return p.slice(0, 2).toUpperCase();
+    if (p.startsWith("/Volumes/")) {
+      const rest = p.slice("/Volumes/".length);
+      const slash = rest.indexOf("/");
+      return slash > 0 ? `/Volumes/${rest.slice(0, slash)}` : `/Volumes/${rest}`;
+    }
+    if (p.startsWith("/")) return "/";
+    return ALL_VOLUMES_VALUE;
+  };
 
   for (const tc of raw.tool_caches) {
     if (!tc.available || tc.bytes <= 0) continue;
@@ -402,7 +435,7 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         grade: raw.docker.build_cache.in_use_count > 0 ? "skip" : "safe",
         title: t("common.recycle.dockerBuildCacheTitle", { count: raw.docker.build_cache.entry_count }),
         path: `Docker · ${raw.docker.build_cache.target}`,
-        mount: allVolumes,
+        mount: ALL_VOLUMES_VALUE,
         bytes: raw.docker.build_cache.reclaimable_bytes,
         note: t("common.recycle.buildkitCache"),
         actionKind: "docker-buildcache",
@@ -417,7 +450,7 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         grade: "safe",
         title: t("common.recycle.danglingImageTitle", { name: img.tags[0] ?? img.id.slice(0, 12) }),
         path: t("common.recycle.dockerImageStore"),
-        mount: allVolumes,
+        mount: ALL_VOLUMES_VALUE,
         bytes: img.logical_bytes,
         note: img.shared_hint ? t("common.recycle.sharedLayers") : t("common.recycle.noContainerRefs"),
         actionKind: "docker-image",
@@ -432,8 +465,8 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         grade: vol.declared_disposable ? "safe" : "warn",
         title: t("common.recycle.unmountedVolumeTitle", { id: vol.id.slice(0, 18) }),
         path: t("common.recycle.dockerVolumeDriver", { driver: vol.driver }),
-        mount: allVolumes,
-        bytes: 64 * 1024 * 1024,
+        mount: ALL_VOLUMES_VALUE,
+        bytes: parseDockerSizeBytes(vol.size),
         note: vol.declared_disposable ? t("common.recycle.declaredDisposable") : t("common.recycle.confirmNoBusinessData"),
         actionKind: "docker-volume",
         actionTarget: vol.id,
@@ -450,13 +483,11 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
         id: `tool:${tc.id}:${dup}`,
         group: "toolchain",
         grade: isActive ? "skip" : "warn",
-        title: isActive
-          ? t("common.recycle.toolchainActiveTitle", { id: tc.id })
-          : t("common.recycle.toolchainDupTitle", { id: tc.id }),
+        title: isActive ? t("common.recycle.toolchainActiveTitle", { id: tc.id }) : t("common.recycle.toolchainDupTitle", { id: tc.id }),
         path: dup,
         mount: mountOf(dup),
-        bytes: 120 * 1024 * 1024,
-        note: isActive ? t("common.recycle.toolchainActiveNote") : t("common.recycle.toolchainDupNote"),
+        bytes: 0,
+        note: isActive ? t("common.recycle.toolchainActiveNote") : t("common.v2.recycle.toolchainDupUnmeasuredNote"),
         actionKind: "artifact",
         actionTarget: dup,
       });
@@ -485,7 +516,6 @@ export function buildUnifiedRecycleItems(raw: StorageWorkspaceRaw | null): Recyc
 
 /** 将统一回收清单条目映射为 StorageTreemap 所需的节点列表（保持 id 一致以支持双向勾选联动）。 */
 export function buildRecycleTreemapNodes(items: RecycleItem[]): TreemapNode[] {
-  const allVolumes = t("common.allVolumes");
   const categoryOf = (item: RecycleItem): TreemapNode["category"] => {
     if (item.actionKind === "cache") return "tool-cache";
     if (item.actionKind === "docker-buildcache") return "docker-build-cache";
@@ -496,20 +526,20 @@ export function buildRecycleTreemapNodes(items: RecycleItem[]): TreemapNode[] {
   };
 
   return items
-    .filter((item) => item.bytes > 0)
+    .filter((item) => item.bytes > 0 || item.group === "toolchain")
     .map((item) => ({
       id: item.id,
       category: categoryOf(item),
       label: item.title,
       sublabel: item.path,
       bytes: item.bytes,
-      estimatedReclaimBytes: item.grade === "skip" ? 0 : item.bytes,
+      estimatedReclaimBytes: item.grade === "skip" ? 0 : item.bytes > 0 ? item.bytes : null,
       locked: item.grade === "skip",
       lockReason: item.grade === "skip" ? item.note : undefined,
       sharedLayer: false,
       disposableWarn: item.grade === "warn",
       actionTarget: item.actionTarget,
-      volumeMount: item.mount === allVolumes ? undefined : item.mount,
+      volumeMount: item.mount === ALL_VOLUMES_VALUE ? undefined : item.mount,
     }))
     .sort((a, b) => b.bytes - a.bytes);
 }
@@ -580,6 +610,7 @@ export const MONITOR_METRIC_META: Record<string, { label: string; group: "hardwa
   network: { get label() { return t("common.metric.network"); }, group: "hardware", pairRows: true },
   disk: { get label() { return t("common.metric.disk"); }, group: "hardware" },
   ssd: { get label() { return t("common.metric.ssd"); }, group: "hardware" },
+  battery: { get label() { return t("common.v2.metric.battery"); }, group: "hardware" },
   services: { get label() { return t("common.metric.services"); }, group: "dev" },
   wild: { get label() { return t("common.metric.wild"); }, group: "dev" },
   task: { get label() { return t("common.metric.task"); }, group: "dev" },
@@ -619,10 +650,18 @@ export function buildMonitorReadoutCards(m: import("./types").MonitorView | null
     { key: "gpu", label: "GPU", value: m?.gpu_pct != null ? `${Math.round(m.gpu_pct)}%` : unknown, stripValue: m?.gpu_pct != null ? `${Math.round(m.gpu_pct)}%` : "--", level: m?.levels.gpu ?? "unknown", ratio: m?.gpu_pct != null ? m.gpu_pct / 100 : null },
     { key: "memory", label: t("common.metric.memory"), value: m ? `${Math.round(m.mem_pct)}%` : unknown, stripValue: m ? `${Math.round(m.mem_pct)}%` : "--", level: m?.levels.memory ?? "unknown", ratio: m ? m.mem_pct / 100 : null },
     { key: "sensors", label: t("common.metric.sensors"), value: hottest !== null ? `${hottest}°C` : unknown, stripValue: hottest !== null ? `${hottest}°` : "--°", level: m?.levels.sensors ?? "unknown", ratio: hottest !== null ? Math.min(1, hottest / 100) : null },
-    { key: "fan", label: t("common.metric.fan"), value: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)} rpm` : unknown, stripValue: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)}` : "--", level: "ok", ratio: m?.fan_rpm != null ? Math.min(1, m.fan_rpm / 4000) : null },
-    { key: "network", label: t("common.metric.network"), value: m ? `↓${rx} ↑${tx}` : unknown, stripValue: `↓${rx} ↑${tx}`, level: "ok", ratio: null, sparkKind: "net" },
-    { key: "disk", label: t("common.metric.disk"), value: m ? `${dsk}/s` : unknown, stripValue: dsk, level: "ok", ratio: null, sparkKind: "disk" },
+    { key: "fan", label: t("common.metric.fan"), value: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)} rpm` : unknown, stripValue: m?.fan_rpm != null ? `${Math.round(m.fan_rpm)}` : "--", level: m?.fan_rpm != null ? (m.levels.fan ?? "ok") : "unknown", ratio: m?.fan_rpm != null ? Math.min(1, m.fan_rpm / 4000) : null },
+    { key: "network", label: t("common.metric.network"), value: m ? `↓${rx} ↑${tx}` : unknown, stripValue: `↓${rx} ↑${tx}`, level: m ? (m.levels.network ?? "ok") : "unknown", ratio: null, sparkKind: "net" },
+    { key: "disk", label: t("common.metric.disk"), value: m ? `${dsk}/s` : unknown, stripValue: dsk, level: m ? (m.levels.disk ?? "ok") : "unknown", ratio: null, sparkKind: "disk" },
     { key: "ssd", label: t("common.metric.ssd"), value: m?.ssd_free_gb != null ? `${Math.round(m.ssd_free_gb)} GB` : unknown, stripValue: m?.ssd_free_gb != null ? `${Math.round(m.ssd_free_gb)}G` : "--", level: m?.levels.ssd ?? "unknown", ratio: m?.ssd_free_gb != null ? Math.max(0.05, 1 - m.ssd_free_gb / Math.max(256, m.min_free_gb * 2)) : null },
+    {
+      key: "battery",
+      label: t("common.v2.metric.battery"),
+      value: m?.battery_pct != null ? `${Math.round(m.battery_pct)}%${m.battery_charging ? t("common.v2.metric.batteryChargingSuffix") : ""}` : t("common.v2.metric.noBattery"),
+      stripValue: m?.battery_pct != null ? `${Math.round(m.battery_pct)}%` : "--",
+      level: m?.levels.battery ?? "unknown",
+      ratio: m?.battery_pct != null ? m.battery_pct / 100 : null,
+    },
     {
       key: "services",
       label: t("common.metric.services"),

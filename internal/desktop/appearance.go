@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,7 +50,9 @@ type Appearance struct {
 	// StripMono keeps the macOS menu bar text in one colour even over a threshold.
 	StripMono bool `json:"strip_mono"`
 	// Locale selects the UI language: "system" | "zh-CN" | "en-US".
-	Locale string `json:"locale"`
+	Locale              string `json:"locale"`
+	RenderTier          string `json:"render_tier,omitempty"`
+	EffectiveRenderTier string `json:"effective_render_tier,omitempty"`
 }
 
 type StripStatus struct {
@@ -74,6 +77,14 @@ func (s *Service) wallpaperPath() string {
 }
 
 func (s *Service) appearance() Appearance {
+	s.appearanceMu.RLock()
+	if s.appearanceLoaded {
+		cached := s.appearanceCache
+		s.appearanceMu.RUnlock()
+		return cached
+	}
+	s.appearanceMu.RUnlock()
+
 	prefs := defaultAppearance()
 	err := safety.ReadJSON(s.appearancePath(), &prefs)
 	if prefs.StripRows == 0 {
@@ -87,15 +98,25 @@ func (s *Service) appearance() Appearance {
 	}
 	prefs.Locale = i18n.NormalizePref(prefs.Locale)
 	if err != nil || !validAppearance(prefs) {
-		return defaultAppearance()
+		prefs = defaultAppearance()
 	}
+
+	s.appearanceMu.Lock()
+	if !s.appearanceLoaded {
+		s.appearanceCache = prefs
+		s.appearanceLoaded = true
+	} else {
+		prefs = s.appearanceCache
+	}
+	s.appearanceMu.Unlock()
 	return prefs
 }
 
 func validAppearance(prefs Appearance) bool {
 	loc := prefs.Locale
 	validLocale := loc == "" || loc == i18n.PrefSystem || loc == i18n.LocaleZhCN || loc == i18n.LocaleEnUS
-	return validLocale &&
+	return validLocale && (prefs.RenderTier == "" || validRenderTier(prefs.RenderTier)) &&
+		(prefs.EffectiveRenderTier == "" || prefs.EffectiveRenderTier == "high" || prefs.EffectiveRenderTier == "low") &&
 		(prefs.Accent == "" || accentColor.MatchString(prefs.Accent)) &&
 		(prefs.TextSize == 90 || prefs.TextSize == 100 || prefs.TextSize == 110 || prefs.TextSize == 120) &&
 		prefs.Blur >= 0 && prefs.Blur <= 31 && prefs.Veil >= 35 && prefs.Veil <= 100 &&
@@ -105,6 +126,7 @@ func validAppearance(prefs Appearance) bool {
 
 func (s *Service) GetAppearance() Appearance {
 	prefs := s.appearance()
+	prefs.EffectiveRenderTier = s.effectiveRenderTier()
 	raw, err := os.ReadFile(s.wallpaperPath())
 	if err == nil && len(raw) > 0 && len(raw) <= 16<<20 {
 		mime := http.DetectContentType(raw)
@@ -115,30 +137,74 @@ func (s *Service) GetAppearance() Appearance {
 	return prefs
 }
 
-func (s *Service) SaveAppearance(prefs Appearance) (err error) {
-	const flow = "保存窗口外观"
-	ctx, span := s.engine.Telemetry.StartFlow(context.Background(), flow, attribute.Bool("window.pinned", prefs.Pinned), attribute.Int("window.text_size", prefs.TextSize))
+func (s *Service) updateAppearance(flow string, mutate func(cur Appearance) Appearance) (err error) {
+	ctx, span := s.startFlow(context.Background(), flow)
 	defer func() { telemetry.EndSpan(span, err) }()
+
+	s.appearanceWriteMu.Lock()
+	cur := s.appearance()
+	next := mutate(cur)
+	if strings.TrimSpace(next.Locale) == "" {
+		next.Locale = cur.Locale
+	} else {
+		next.Locale = i18n.NormalizePref(next.Locale)
+	}
 	prevLocale := i18n.CurrentLocale()
 	prevPref := i18n.CurrentPref()
-	if prefs.Locale == "" {
-		prefs.Locale = s.appearance().Locale
-	} else {
-		prefs.Locale = i18n.NormalizePref(prefs.Locale)
+	if wErr := s.writeAppearance(next); wErr != nil {
+		s.appearanceWriteMu.Unlock()
+		if s.engine != nil && s.engine.Telemetry != nil {
+			s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "error", nil)
+		}
+		return wErr
 	}
-	if err := s.writeAppearance(prefs); err != nil {
-		s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "error", nil)
-		return err
+	saved := s.appearance()
+	resolvedLocale := i18n.SetPref(saved.Locale)
+	localeChanged := prevPref != saved.Locale || prevLocale != resolvedLocale
+	// Emit inside appearanceWriteMu so event ordering matches committed state on disk.
+	s.emitAlways("appearance:changed", saved)
+	if localeChanged {
+		s.emitAlways("locale:changed", map[string]any{
+			"pref":      i18n.CurrentPref(),
+			"effective": i18n.CurrentLocale(),
+		})
 	}
-	next := s.appearance()
-	resolvedLocale := i18n.SetPref(next.Locale)
-	s.applyAppearance(next)
-	s.emitAlways("appearance:changed", next)
-	if prevPref != next.Locale || prevLocale != resolvedLocale {
-		s.notifyLocaleChanged()
+	s.appearanceWriteMu.Unlock()
+
+	if span != nil {
+		span.SetAttributes(attribute.Bool("window.pinned", saved.Pinned), attribute.Int("window.text_size", saved.TextSize))
 	}
-	s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "ok", map[string]string{"pinned": strconv.FormatBool(next.Pinned), "text_size": strconv.Itoa(next.TextSize), "locale": next.Locale})
+	s.applyAppearance(saved)
+	if cur.RenderTier != saved.RenderTier {
+		tier := s.effectiveRenderTier()
+		s.appearanceMu.Lock()
+		s.lastEffectiveRenderTier = tier
+		s.appearanceMu.Unlock()
+		s.syncWindowRenderTier()
+	}
+	if localeChanged {
+		s.runLocaleSideEffects()
+	}
+	if s.engine != nil && s.engine.Telemetry != nil {
+		s.engine.Telemetry.Audit(ctx, flow, "saved", "main", "ok", map[string]string{
+			"pinned":    strconv.FormatBool(saved.Pinned),
+			"text_size": strconv.Itoa(saved.TextSize),
+			"locale":    saved.Locale,
+		})
+	}
 	return nil
+}
+
+func (s *Service) SaveAppearance(prefs Appearance) error {
+	return s.updateAppearance("保存窗口外观", func(cur Appearance) Appearance {
+		if strings.TrimSpace(prefs.Locale) == "" {
+			prefs.Locale = cur.Locale
+		}
+		if prefs.RenderTier == "" {
+			prefs.RenderTier = cur.RenderTier
+		}
+		return prefs
+	})
 }
 
 // SyncLocaleFromAppearance loads persisted locale into internal/i18n.
@@ -165,17 +231,15 @@ func (s *Service) GetLocale() map[string]string {
 
 // SetLocale updates only the locale preference in appearance.json and notifies all windows/menus.
 func (s *Service) SetLocale(pref string) error {
-	next := s.appearance()
-	next.Locale = i18n.NormalizePref(pref)
-	return s.SaveAppearance(next)
+	norm := i18n.NormalizePref(pref)
+	return s.updateAppearance("切换界面语言", func(cur Appearance) Appearance {
+		cur.Locale = norm
+		return cur
+	})
 }
 
-func (s *Service) notifyLocaleChanged() {
+func (s *Service) runLocaleSideEffects() {
 	s.refreshLocalizedSurfaces()
-	s.emitAlways("locale:changed", map[string]any{
-		"pref":      i18n.CurrentPref(),
-		"effective": i18n.CurrentLocale(),
-	})
 	s.mu.RLock()
 	cb := s.onLocaleChange
 	s.mu.RUnlock()
@@ -193,7 +257,15 @@ func (s *Service) writeAppearance(prefs Appearance) error {
 	if !validAppearance(prefs) {
 		return safety.NewInvalidError("外观参数超出支持范围")
 	}
-	return safety.WriteJSONAtomic(s.appearancePath(), prefs)
+	prefs.EffectiveRenderTier = ""
+	if err := safety.WriteJSONAtomic(s.appearancePath(), prefs); err != nil {
+		return err
+	}
+	s.appearanceMu.Lock()
+	s.appearanceCache = prefs
+	s.appearanceLoaded = true
+	s.appearanceMu.Unlock()
+	return nil
 }
 
 type wallpaperBackup struct {
@@ -251,7 +323,7 @@ func wallpaperDimensions(raw []byte, mime string) (width, height int) {
 	return 0, 0
 }
 
-func (s *Service) SetWallpaper(encoded string) (string, error) {
+func (s *Service) SetWallpaper(encoded string) (dataURL string, err error) {
 	if len(encoded) > base64.StdEncoding.EncodedLen(16<<20) {
 		return "", safety.NewInvalidError("背景图片不能超过 16 MiB")
 	}
@@ -280,10 +352,10 @@ func (s *Service) SetWallpaper(encoded string) (string, error) {
 		return "", nil
 	}
 	backup := wallpaperBackup{Path: target, Before: before, Existed: err == nil}
-	ctx, span := s.engine.Telemetry.StartFlow(context.Background(), "设置窗口背景")
-	defer span.End()
+	ctx, span := s.startFlow(context.Background(), "设置窗口背景")
+	defer func() { telemetry.EndSpan(span, err) }()
 	tok := safety.ConfirmToken{Confirmed: true}
-	_, err = safety.RunJournaled(ctx, s.engine.DataDir, "设置窗口背景", span.SpanContext().TraceID().String(), tok, []safety.TxStep{{
+	_, jErr := safety.RunJournaled(ctx, s.engine.DataDir, "设置窗口背景", telemetry.TraceIDFromContext(ctx), tok, []safety.TxStep{{
 		Kind: "wallpaper_replace", Target: target, Summary: "更新本机背景", Payload: backup,
 		Apply: func(context.Context) error {
 			if len(raw) == 0 {
@@ -293,7 +365,8 @@ func (s *Service) SetWallpaper(encoded string) (string, error) {
 		},
 		Rollback: func(context.Context) error { return restoreWallpaper(backup) },
 	}})
-	if err != nil {
+	if jErr != nil {
+		err = jErr
 		return "", err
 	}
 	if mime == "" {
@@ -319,26 +392,44 @@ func (s *Service) applyAppearance(prefs Appearance) {
 	s.applyStrips(prefs)
 }
 
+func (s *Service) mainWindowGeometryPath() string {
+	return filepath.Join(s.engine.DataDir, "state", "window-main.json")
+}
+
+func (s *Service) saveMainWindowGeometry(win *application.WebviewWindow) {
+	if win == nil || !win.IsVisible() || win.IsMaximised() || win.IsFullscreen() || win.IsMinimised() {
+		return
+	}
+	if s.isShellAnimating() {
+		return
+	}
+	x, y := win.Position()
+	width, height := win.Size()
+	if width <= 0 || height <= 0 {
+		return
+	}
+	geom := s.normalizeMainWindowGeometryForSave(x, y, width, height)
+	_ = safety.WriteJSONAtomic(s.mainWindowGeometryPath(), geom)
+}
+
 func (s *Service) SetUpWindowAppearance(main *application.WebviewWindow) {
 	for name, win := range map[string]*application.WebviewWindow{"main": main} {
 		if win == nil {
 			continue
 		}
+		s.attachWindowAppearance(win)
 		path := filepath.Join(s.engine.DataDir, "state", "window-"+name+".json")
 		save := func(*application.WindowEvent) {
-			if !win.IsVisible() || win.IsMaximised() || win.IsMinimised() {
+			if name == "main" {
+				s.saveMainWindowGeometry(win)
 				return
 			}
-			if name == "main" && s.isRightPaneAnimating() {
+			if !win.IsVisible() || win.IsMaximised() || win.IsFullscreen() || win.IsMinimised() {
 				return
 			}
 			x, y := win.Position()
 			width, height := win.Size()
-			geom := windowGeometry{X: x, Y: y, Width: width, Height: height}
-			if name == "main" {
-				geom = s.normalizeMainWindowGeometryForSave(x, y, width, height)
-			}
-			_ = safety.WriteJSONAtomic(path, geom)
+			_ = safety.WriteJSONAtomic(path, windowGeometry{X: x, Y: y, Width: width, Height: height})
 		}
 		var saveMu sync.Mutex
 		var saveTimer *time.Timer
@@ -354,9 +445,9 @@ func (s *Service) SetUpWindowAppearance(main *application.WebviewWindow) {
 		win.OnWindowEvent(events.Common.WindowDidResize, scheduleSave)
 		if name == "main" {
 			syncMaxState := func(*application.WindowEvent) {
-				maximised := win.IsMaximised()
+				maximised := win.IsMaximised() || win.IsFullscreen()
 				if maximised {
-					s.resetRightPaneAccordionState()
+					s.resetShellAccordionState()
 					win.SetMinSize(mainWindowMinWidth, mainWindowMinHeight)
 				}
 				s.emitAlways("main-window:maximised", map[string]any{"maximised": maximised})
@@ -364,6 +455,8 @@ func (s *Service) SetUpWindowAppearance(main *application.WebviewWindow) {
 			win.OnWindowEvent(events.Common.WindowMaximise, syncMaxState)
 			win.OnWindowEvent(events.Common.WindowUnMaximise, syncMaxState)
 			win.OnWindowEvent(events.Common.WindowRestore, syncMaxState)
+			win.OnWindowEvent(events.Common.WindowFullscreen, syncMaxState)
+			win.OnWindowEvent(events.Common.WindowUnFullscreen, syncMaxState)
 		}
 		var restored atomic.Bool
 		win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
@@ -397,9 +490,10 @@ func (s *Service) SetUpWindowAppearance(main *application.WebviewWindow) {
 
 // SetStripPlace puts the monitor strip on the taskbar (0), floating (1) or nowhere (2).
 func (s *Service) SetStripPlace(place int) {
-	next := s.appearance()
-	next.Taskbar, next.StatusBar = place == 0, place == 1
-	_ = s.SaveAppearance(next)
+	_ = s.updateAppearance("切换监视条位置", func(cur Appearance) Appearance {
+		cur.Taskbar, cur.StatusBar = place == 0, place == 1
+		return cur
+	})
 }
 
 type persistedTheme struct {
@@ -407,8 +501,8 @@ type persistedTheme struct {
 }
 
 var (
-	windowLightBG = application.NewRGB(245, 245, 243)
-	windowDarkBG  = application.NewRGB(20, 20, 18)
+	windowLightBG = application.NewRGB(244, 245, 247)
+	windowDarkBG  = application.NewRGB(20, 22, 26)
 )
 
 func windowBackgroundForTheme(dark bool) application.RGBA {
@@ -469,16 +563,100 @@ func (s *Service) SetWindowTheme(theme string) {
 	s.mu.Lock()
 	s.themeDark = dark
 	s.themeLoaded = true
-	app := s.app
 	s.mu.Unlock()
 
 	_ = safety.WriteJSONAtomic(s.themePath(), persistedTheme{Theme: theme})
 
+	s.syncNativeAppearance("theme:changed")
+}
+
+func validRenderTier(tier string) bool {
+	return tier == "auto" || tier == "high" || tier == "low"
+}
+
+func resolveRenderTier(tier string, onSaver bool) string {
+	if tier == "low" || (tier != "high" && onSaver) {
+		return "low"
+	}
+	return "high"
+}
+
+var powerStateFn = powerState
+
+func (s *Service) effectiveRenderTier() string {
+	tier := s.appearance().RenderTier
+	return resolveRenderTier(tier, (tier == "" || tier == "auto") && powerStateFn().Saver)
+}
+
+func (s *Service) checkPowerRenderTier() bool {
+	tier := s.effectiveRenderTier()
+	s.appearanceMu.Lock()
+	prev := s.lastEffectiveRenderTier
+	if prev == "" {
+		s.lastEffectiveRenderTier = tier
+		s.appearanceMu.Unlock()
+		return false
+	}
+	if prev == tier {
+		s.appearanceMu.Unlock()
+		return false
+	}
+	s.lastEffectiveRenderTier = tier
+	s.appearanceMu.Unlock()
+	s.syncWindowRenderTier()
+	return true
+}
+
+func (s *Service) SetWindowRenderTier(tier string) error {
+	if !validRenderTier(tier) {
+		return safety.NewInvalidError("渲染档必须为 auto、high 或 low")
+	}
+	return s.updateAppearance("切换窗口渲染档", func(cur Appearance) Appearance {
+		cur.RenderTier = tier
+		return cur
+	})
+}
+
+func (s *Service) applyNativeAppearance(win *application.WebviewWindow, dark bool, tier string) {
+	win.SetBackgroundColour(windowBackgroundForTheme(dark))
+	ApplyWindowAppearance(win, dark, tier)
+}
+
+func (s *Service) attachWindowAppearance(win *application.WebviewWindow) {
+	apply := func() {
+		tier := s.effectiveRenderTier()
+		s.appearanceMu.Lock()
+		prev := s.lastEffectiveRenderTier
+		changed := prev != "" && prev != tier
+		s.lastEffectiveRenderTier = tier
+		s.appearanceMu.Unlock()
+		s.applyNativeAppearance(win, s.InitialDarkTheme(), tier)
+		if changed {
+			s.syncWindowRenderTier()
+			return
+		}
+		s.emitAlways("appearance:render_tier", map[string]string{"render_tier": s.appearance().RenderTier, "effective": tier})
+	}
+	win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) { apply() })
+	apply()
+}
+
+func (s *Service) syncWindowRenderTier() {
+	s.syncNativeAppearance("appearance:render_tier")
+}
+
+func (s *Service) syncNativeAppearance(event string) {
+	s.mu.RLock()
+	app := s.app
+	s.mu.RUnlock()
 	if app == nil || s.IsQuitting() {
 		return
 	}
-	bg := windowBackgroundForTheme(dark)
 	application.InvokeSync(func() {
+		dark, tier := s.InitialDarkTheme(), s.effectiveRenderTier()
+		s.appearanceMu.Lock()
+		s.lastEffectiveRenderTier = tier
+		s.appearanceMu.Unlock()
 		s.mu.RLock()
 		mainWin := s.window
 		popWin := s.popover
@@ -500,9 +678,16 @@ func (s *Service) SetWindowTheme(theme string) {
 		regMu.Unlock()
 
 		for _, win := range targets {
-			win.SetBackgroundColour(bg)
-			applyWindowDWM(win, dark)
+			s.applyNativeAppearance(win, dark, tier)
+		}
+		if event == "appearance:render_tier" {
+			s.emitAlways(event, map[string]string{"render_tier": s.appearance().RenderTier, "effective": tier})
+		} else {
+			theme := "light"
+			if dark {
+				theme = "dark"
+			}
+			s.emitAlways(event, map[string]string{"theme": theme})
 		}
 	})
-	s.emitAlways("theme:changed", map[string]any{"theme": theme})
 }

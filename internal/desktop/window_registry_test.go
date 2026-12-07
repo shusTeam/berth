@@ -2,8 +2,12 @@ package desktop
 
 import (
 	"net/url"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"berth/internal/core"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -38,21 +42,21 @@ func TestProjectWindowURLBuilders(t *testing.T) {
 		t.Fatalf("unexpected query: %v", q)
 	}
 
-	gitRaw := buildGitWorkbenchWindowURL("berth", `C:\develop\berth`, "main", "Berth")
+	gitRaw := buildGitWorkbenchWindowURL("berth", `C:\workspace\berth`, "main", "Berth")
 	gitParsed, err := url.ParseRequestURI(gitRaw)
 	if err != nil {
 		t.Fatalf("parse git url: %v", err)
 	}
-	if gitParsed.Query().Get("view") != "git-workbench" || gitParsed.Query().Get("dir") != `C:\develop\berth` {
+	if gitParsed.Query().Get("view") != "git-workbench" || gitParsed.Query().Get("dir") != `C:\workspace\berth` {
 		t.Fatalf("unexpected git query: %v", gitParsed.Query())
 	}
 
-	dbRaw := buildProjectDBWindowURL("berth", `C:\develop\berth`, "Berth")
+	dbRaw := buildProjectDBWindowURL("berth", `C:\workspace\berth`, "Berth")
 	dbParsed, err := url.ParseRequestURI(dbRaw)
 	if err != nil {
 		t.Fatalf("parse db url: %v", err)
 	}
-	if dbParsed.Query().Get("view") != "project-db" || dbParsed.Query().Get("dir") != `C:\develop\berth` {
+	if dbParsed.Query().Get("view") != "project-db" || dbParsed.Query().Get("dir") != `C:\workspace\berth` {
 		t.Fatalf("unexpected db query: %v", dbParsed.Query())
 	}
 }
@@ -72,121 +76,6 @@ func TestResolveMainWindowMinWidth(t *testing.T) {
 	}
 }
 
-func TestPlanRightPaneAccordionOpenAndClose(t *testing.T) {
-	work := application.Rect{X: 0, Y: 0, Width: 1920, Height: 1080}
-
-	t.Run("compact user window expands outward by paneWidth and collapses symmetrically", func(t *testing.T) {
-		work3K := application.Rect{X: 0, Y: 0, Width: 3072, Height: 1680}
-		cur := application.Rect{X: 555, Y: 341, Width: 699, Height: 1012}
-		plan := planRightPaneAccordionOpen(cur, work3K, 521)
-		if !plan.Changed || plan.DeltaW != 521 || plan.ShiftX != 0 {
-			t.Fatalf("unexpected compact accordion open plan: %+v", plan)
-		}
-		if plan.Target != (application.Rect{X: 555, Y: 341, Width: 1220, Height: 1012}) {
-			t.Fatalf("unexpected open target: %+v", plan.Target)
-		}
-
-		anchor := windowGeometry{X: cur.X, Y: cur.Y, Width: cur.Width, Height: cur.Height}
-		closedTarget, closedChanged := planRightPaneAccordionClose(plan.Target, work3K, anchor, plan.DeltaW, plan.ShiftX)
-		if !closedChanged || closedTarget != cur {
-			t.Fatalf("expected symmetric close back to %+v, got changed=%v target=%+v", cur, closedChanged, closedTarget)
-		}
-	})
-
-	t.Run("wide window also expands outward and collapses cleanly back", func(t *testing.T) {
-		cur := application.Rect{X: 100, Y: 80, Width: 1200, Height: 821}
-		plan := planRightPaneAccordionOpen(cur, work, 521)
-		if !plan.Changed || plan.DeltaW != 521 || plan.ShiftX != 0 {
-			t.Fatalf("unexpected wide open plan: %+v", plan)
-		}
-		if plan.Target != (application.Rect{X: 100, Y: 80, Width: 1721, Height: 821}) {
-			t.Fatalf("unexpected wide target: %+v", plan.Target)
-		}
-
-		anchor := windowGeometry{X: cur.X, Y: cur.Y, Width: cur.Width, Height: cur.Height}
-		closedTarget, closedChanged := planRightPaneAccordionClose(plan.Target, work, anchor, plan.DeltaW, plan.ShiftX)
-		if !closedChanged || closedTarget != cur {
-			t.Fatalf("expected wide window close back to %+v, got changed=%v target=%+v", cur, closedChanged, closedTarget)
-		}
-	})
-
-	t.Run("near screen right edge shifts left on open and shifts right symmetrically on close", func(t *testing.T) {
-		cur := application.Rect{X: 1200, Y: 80, Width: 699, Height: 821}
-		plan := planRightPaneAccordionOpen(cur, work, 521)
-		if !plan.Changed || plan.DeltaW != 521 || plan.ShiftX != 500 {
-			t.Fatalf("unexpected near-right plan: %+v", plan)
-		}
-		// 1920 - 1220 = 700, ShiftX = 1200 - 700 = 500
-		if plan.Target != (application.Rect{X: 700, Y: 80, Width: 1220, Height: 821}) {
-			t.Fatalf("unexpected shifted target: %+v", plan.Target)
-		}
-
-		anchor := windowGeometry{X: cur.X, Y: cur.Y, Width: cur.Width, Height: cur.Height}
-		closedTarget, closedChanged := planRightPaneAccordionClose(plan.Target, work, anchor, plan.DeltaW, plan.ShiftX)
-		if !closedChanged || closedTarget != cur {
-			t.Fatalf("expected close to restore X=1200 Width=699, got changed=%v target=%+v", closedChanged, closedTarget)
-		}
-	})
-
-	t.Run("manual window resize while open preserves user delta on close", func(t *testing.T) {
-		cur := application.Rect{X: 555, Y: 341, Width: 699, Height: 1012}
-		plan := planRightPaneAccordionOpen(cur, work, 521)
-		anchor := windowGeometry{X: cur.X, Y: cur.Y, Width: cur.Width, Height: cur.Height}
-		userResized := application.Rect{X: 555, Y: 341, Width: 1320, Height: 1012} // +100px wider
-		closedTarget, closedChanged := planRightPaneAccordionClose(userResized, work, anchor, plan.DeltaW, plan.ShiftX)
-		if !closedChanged || closedTarget.Width != 799 || closedTarget.X != 555 {
-			t.Fatalf("expected user +100px delta preserved -> Width=799, got changed=%v target=%+v", closedChanged, closedTarget)
-		}
-	})
-
-	t.Run("clamps deltaW to available screen work area and closes accurately", func(t *testing.T) {
-		smallWork := application.Rect{X: 0, Y: 0, Width: 1120, Height: 720}
-		cur := application.Rect{X: 50, Y: 40, Width: 821, Height: 650}
-		plan := planRightPaneAccordionOpen(cur, smallWork, 521)
-		if !plan.Changed || plan.DeltaW != 299 || plan.ShiftX != 50 {
-			t.Fatalf("unexpected clamped plan: %+v", plan)
-		}
-		if plan.Target != (application.Rect{X: 0, Y: 40, Width: 1120, Height: 650}) {
-			t.Fatalf("expected clamped work width target, got %+v", plan.Target)
-		}
-
-		anchor := windowGeometry{X: cur.X, Y: cur.Y, Width: cur.Width, Height: cur.Height}
-		closedTarget, closedChanged := planRightPaneAccordionClose(plan.Target, smallWork, anchor, plan.DeltaW, plan.ShiftX)
-		if !closedChanged || closedTarget != cur {
-			t.Fatalf("expected clamped close back to %+v, got changed=%v target=%+v", cur, closedChanged, closedTarget)
-		}
-	})
-
-	t.Run("paneWidth defaults for <=0 and clamps below 381", func(t *testing.T) {
-		cur := application.Rect{X: 100, Y: 80, Width: 821, Height: 821}
-		planDefault := planRightPaneAccordionOpen(cur, work, 0)
-		if !planDefault.Changed || planDefault.DeltaW != 521 || planDefault.Target.Width != 1342 {
-			t.Fatalf("expected default +521 -> 1342, got %+v", planDefault)
-		}
-
-		planMin := planRightPaneAccordionOpen(cur, work, 200)
-		if !planMin.Changed || planMin.DeltaW != 381 || planMin.Target.Width != 1202 {
-			t.Fatalf("expected min +381 -> 1202, got %+v", planMin)
-		}
-	})
-}
-
-func TestNormalizeMainWindowGeometryForSave(t *testing.T) {
-	svc := &Service{}
-	plain := svc.normalizeMainWindowGeometryForSave(555, 341, 699, 1012)
-	if plain != (windowGeometry{X: 555, Y: 341, Width: 699, Height: 1012}) {
-		t.Fatalf("expected unexpanded geometry unchanged, got %+v", plain)
-	}
-
-	svc.rightPaneExpanded = true
-	svc.rightPaneDeltaW = 521
-	svc.rightPaneShiftX = 200
-	base := svc.normalizeMainWindowGeometryForSave(355, 341, 1220, 1012)
-	if base != (windowGeometry{X: 555, Y: 341, Width: 699, Height: 1012}) {
-		t.Fatalf("expected normalized base geometry {555, 341, 699, 1012}, got %+v", base)
-	}
-}
-
 func TestInterpolateRect(t *testing.T) {
 	from := application.Rect{X: 555, Y: 341, Width: 699, Height: 1012}
 	to := application.Rect{X: 555, Y: 341, Width: 1220, Height: 1012}
@@ -200,16 +89,6 @@ func TestInterpolateRect(t *testing.T) {
 	mid := interpolateRect(from, to, 0.5)
 	if mid.Width <= from.Width || mid.Width >= to.Width {
 		t.Fatalf("expected monotonic mid width between %d and %d, got %d", from.Width, to.Width, mid.Width)
-	}
-}
-
-func TestSyncMainWindowRightPaneHeadless(t *testing.T) {
-	svc := &Service{}
-	if err := svc.SyncMainWindowRightPane(true, 521); err != nil {
-		t.Fatalf("expected nil error in headless open, got %v", err)
-	}
-	if err := svc.SyncMainWindowRightPane(false, 0); err != nil {
-		t.Fatalf("expected nil error in headless close, got %v", err)
 	}
 }
 
@@ -253,11 +132,239 @@ func TestConsumePendingDockBack(t *testing.T) {
 			Title:      "HK-1",
 		},
 	}
-	first := svc.ConsumePendingDockBack()
+	first := svc.ConsumePendingDockBackForWindow("main")
 	if first == nil || first.EntityID != "hk-1" || first.Tab != "docker" {
 		t.Fatalf("expected pending dock-back payload on first consume, got %+v", first)
 	}
-	if second := svc.ConsumePendingDockBack(); second != nil {
+	if second := svc.ConsumePendingDockBackForWindow("main"); second != nil {
 		t.Fatalf("expected pendingDockBack to be cleared after consume, got %+v", second)
+	}
+}
+
+func TestMainWindowUnloadGraceCancelAndToolWindowGuard(t *testing.T) {
+	eng, err := core.NewEngine(core.EngineOptions{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new engine: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	svc := NewService(eng)
+	svc.lazy.unloadDelay = 35 * time.Millisecond
+
+	var unloaded atomic.Int32
+	svc.lazy.unloadHook = func() bool {
+		unloaded.Add(1)
+		return true
+	}
+
+	// 1. 窗口隐身后在宽限期内重新显示，应取消卸载
+	svc.SetSamplingDemand(false, "overview", false)
+	svc.scheduleMainUnload()
+	time.Sleep(10 * time.Millisecond)
+	svc.cancelMainUnload()
+	svc.SetSamplingDemand(true, "overview", false)
+	time.Sleep(55 * time.Millisecond)
+	if unloaded.Load() != 0 {
+		t.Fatalf("expected cancelled unload not to fire, got %d", unloaded.Load())
+	}
+
+	// 2. 存在未关闭的独立工具窗时，即使主窗隐藏也暂缓卸载
+	regMu.Lock()
+	toolWindows["test-guard"] = &toolWindow{key: "test-guard", session: "guard-1"}
+	regMu.Unlock()
+	defer func() {
+		regMu.Lock()
+		delete(toolWindows, "test-guard")
+		regMu.Unlock()
+	}()
+
+	svc.SetSamplingDemand(false, "overview", false)
+	svc.scheduleMainUnload()
+	time.Sleep(55 * time.Millisecond)
+	if unloaded.Load() != 0 {
+		t.Fatalf("expected unload deferred while tool window open, got %d", unloaded.Load())
+	}
+
+	// 3. 工具窗清空且主窗仍隐藏时，宽限期到达后触发卸载
+	regMu.Lock()
+	delete(toolWindows, "test-guard")
+	regMu.Unlock()
+	svc.scheduleMainUnload()
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) && unloaded.Load() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if unloaded.Load() != 1 {
+		t.Fatalf("expected unload to fire once after grace period, got %d", unloaded.Load())
+	}
+}
+
+func TestMainWindowDoomedTracking(t *testing.T) {
+	svc := &Service{}
+	win1 := &application.WebviewWindow{}
+	win2 := &application.WebviewWindow{}
+
+	svc.markMainWindowDoomed(win1)
+
+	// New replacement window instance must not match doomed win1.
+	if svc.consumeMainWindowDoomed(win2) {
+		t.Fatal("expected replacement window not to be marked doomed")
+	}
+
+	// Doomed flag survives asynchronous handoff until the matching WindowClosing hook consumes it once.
+	if !svc.consumeMainWindowDoomed(win1) {
+		t.Fatal("expected doomed win1 to be consumed on async close hook")
+	}
+	if svc.consumeMainWindowDoomed(win1) {
+		t.Fatal("expected doomed win1 to be removed after first consume")
+	}
+}
+
+func TestMultiWindowSamplingDemandUnion(t *testing.T) {
+	eng, err := core.NewEngine(core.EngineOptions{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	svc := NewService(eng)
+	svc.SetSamplingDemand(true, "overview", false)
+	svc.SetWindowSamplingDemand("tool/1", true, "hosts", false)
+
+	dem := eng.Sampler.Demand()
+	if !dem.WindowVisible || !dem.HasWorkspace("overview") || !dem.HasWorkspace("hosts") {
+		t.Fatalf("expected union demand visible with overview+hosts, got %+v", dem)
+	}
+
+	svc.WindowMinimise()
+	dem = eng.Sampler.Demand()
+	if !dem.WindowVisible || dem.HasWorkspace("overview") || !dem.HasWorkspace("hosts") {
+		t.Fatalf("expected open tool window to keep hosts visible after main minimise, got %+v", dem)
+	}
+
+	svc.clearWindowSamplingDemand("tool/1")
+	dem = eng.Sampler.Demand()
+	if dem.WindowVisible {
+		t.Fatalf("expected WindowVisible false once all windows hidden/closed, got %+v", dem)
+	}
+
+	svc.SetSamplingDemand(true, "machine", true)
+	dem = eng.Sampler.Demand()
+	if !dem.ProcessPaused || !dem.HasWorkspace("machine") {
+		t.Fatalf("expected single paused machine window to pause runtime sampling, got %+v", dem)
+	}
+
+	svc.SetWindowSamplingDemand("tool/2", true, "machine", false)
+	dem = eng.Sampler.Demand()
+	if dem.ProcessPaused {
+		t.Fatalf("expected unpaused second machine window to clear ProcessPaused, got %+v", dem)
+	}
+}
+
+func TestWindowScopedHeaderSummaryAndDockBackIsolation(t *testing.T) {
+	eng, err := core.NewEngine(core.EngineOptions{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	svc := NewService(eng)
+	svc.ShowMainWindowTarget("storage")
+	svc.mu.Lock()
+	svc.pendingDockBack = &DockBackPayload{
+		Workspace:  "projects",
+		EntityType: "project",
+		EntityID:   "p-1",
+		Tab:        "git",
+		Title:      "P1",
+	}
+	svc.mu.Unlock()
+
+	toolHeader, err := svc.GetHeaderSummaryForWindow("tool/1")
+	if err != nil {
+		t.Fatalf("GetHeaderSummaryForWindow(tool/1): %v", err)
+	}
+	if toolHeader.PendingNav != "" {
+		t.Fatalf("expected secondary window header summary not to consume pendingNav, got %q", toolHeader.PendingNav)
+	}
+	if dock := svc.ConsumePendingDockBackForWindow("tool/1"); dock != nil {
+		t.Fatalf("expected secondary window not to consume pendingDockBack, got %+v", dock)
+	}
+
+	mainHeader, err := svc.GetHeaderSummaryForWindow("main")
+	if err != nil {
+		t.Fatalf("GetHeaderSummaryForWindow(main): %v", err)
+	}
+	if mainHeader.PendingNav != "storage" {
+		t.Fatalf("expected main window to receive pendingNav storage, got %q", mainHeader.PendingNav)
+	}
+	secondMain, err := svc.GetHeaderSummaryForWindow("main")
+	if err != nil || secondMain.PendingNav != "" {
+		t.Fatalf("expected pendingNav to be cleared after main consume, got %q (err=%v)", secondMain.PendingNav, err)
+	}
+
+	dock := svc.ConsumePendingDockBackForWindow("main")
+	if dock == nil || dock.EntityID != "p-1" || dock.Tab != "git" {
+		t.Fatalf("expected main window to consume pendingDockBack, got %+v", dock)
+	}
+	if svc.ConsumePendingDockBackForWindow("main") != nil {
+		t.Fatalf("expected pendingDockBack to be cleared after main consume")
+	}
+}
+
+func TestSamplingDemandSynchronizationConcurrentAndStartupPreservation(t *testing.T) {
+	eng, err := core.NewEngine(core.EngineOptions{DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("NewEngine: %v", err)
+	}
+	defer func() { _ = eng.Close() }()
+
+	svc := NewService(eng)
+
+	// Before any window demand is registered, popover/status-bar toggles must preserve startup WindowVisible/ActiveWorkspace.
+	initial := eng.Sampler.Demand()
+	svc.setStatusBarVisible(true)
+	svc.setPopoverVisible(true)
+	dem := eng.Sampler.Demand()
+	if dem.WindowVisible != initial.WindowVisible || dem.ActiveWorkspace != initial.ActiveWorkspace || !dem.StatusBarVisible || !dem.PopoverVisible {
+		t.Fatalf("expected startup demand preserved alongside status/popover flags, initial=%+v got=%+v", initial, dem)
+	}
+
+	// Concurrent window, popover, and status bar updates must never race or overwrite each other's final state.
+	const workers = 12
+	const iters = 60
+	var wg sync.WaitGroup
+	wg.Add(3)
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters; i++ {
+			svc.SetSamplingDemand(i%2 == 0, "hosts", false)
+			svc.SetWindowSamplingDemand("tool/race", i%3 == 0, "overview", false)
+		}
+		svc.SetSamplingDemand(true, "projects", false)
+		svc.clearWindowSamplingDemand("tool/race")
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters; i++ {
+			svc.setPopoverVisible(i%2 == 1)
+		}
+		svc.setPopoverVisible(true)
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < iters*workers/4; i++ {
+			svc.setStatusBarVisible(i%2 == 0)
+		}
+		svc.setStatusBarVisible(true)
+	}()
+
+	wg.Wait()
+	final := eng.Sampler.Demand()
+	if !final.WindowVisible || final.ActiveWorkspace != "projects" || !final.PopoverVisible || !final.StatusBarVisible {
+		t.Fatalf("expected atomic convergence across window/popover/statusbar, got %+v", final)
 	}
 }

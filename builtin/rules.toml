@@ -1,5 +1,74 @@
 schema = 1
 
+[process_categories]
+devtool_prefixes = [
+  "code", "cursor", "zed", "windsurf", "kiro", "goland", "idea", "pycharm", "webstorm", "clion",
+  "rustrover", "rider", "datagrip", "fleet", "devenv", "pwsh", "windowsterminal", "wezterm", "alacritty", "kitty",
+  "iterm", "warp", "gopls", "tsserver", "esbuild", "vite", "webpack", "turbopack", "rust-analyzer", "rustc",
+  "cargo", "node", "deno", "bun", "pnpm", "npm", "yarn", "python", "uv", "go",
+  "javac", "java", "gradle", "mvn", "dotnet", "claude", "codex", "gemini", "git", "gh",
+  "ssh", "kubectl", "terraform", "cmake", "ninja", "clangd", "pyright", "ruff", "eslint", "biome",
+  "wails", "berth", "air", "dlv",
+]
+devtool_exact = ["wt"]
+devtool_version_prefixes = ["go1.", "python3"]
+
+[[agent_presets]]
+id = "agents"
+label = "通用 Agent 技能目录 (~/.agents/skills)"
+skill_rel_dir = ".agents/skills/berth"
+
+[[agent_presets]]
+id = "claude-code"
+label = "Claude Code"
+executable = "claude*"
+bins = ["claude","claude.cmd","claude.exe"]
+args = ["-p","{{prompt}}"]
+summary = "Anthropic 官方终端编码 Agent，支持无头 -p 执行识别与收编"
+prompt_template = "请对目录 {{dir}} 运行 berth inspect project \"{{dir}}\"，核对启动脚本、端口与容器线索后执行 berth project import \"{{dir}}\" --confirmed（如有固定预览入口请同步执行 berth gate adopt），不往项目仓库内写任何 Berth 文件。"
+skill_rel_dir = ".claude/skills/berth"
+skill_id = "claude"
+skill_label = "Claude Code (~/.claude/skills)"
+
+[[agent_presets]]
+id = "codex-cli"
+label = "Codex CLI"
+executable = "codex*"
+bins = ["codex","codex.cmd","codex.exe"]
+args = ["exec","{{prompt}}"]
+summary = "OpenAI Codex 终端 Agent，通过 codex exec 执行目录识别导入"
+prompt_template = "请对目录 {{dir}} 运行 berth inspect project \"{{dir}}\"，核对启动脚本、端口与容器线索后执行 berth project import \"{{dir}}\" --confirmed（如有固定预览入口请同步执行 berth gate adopt），不往项目仓库内写任何 Berth 文件。"
+skill_rel_dir = ".codex/skills/berth"
+skill_id = "codex"
+skill_label = "Codex (~/.codex/skills)"
+
+[[agent_presets]]
+id = "devin-cli"
+label = "Devin CLI"
+executable = "devin*"
+bins = ["devin","devin.exe"]
+args = ["-p","{{prompt}}"]
+summary = "Cognition Devin 命令行工程 Agent"
+prompt_template = "请对目录 {{dir}} 运行 berth inspect project \"{{dir}}\"，核对启动脚本、端口与容器线索后执行 berth project import \"{{dir}}\" --confirmed（如有固定预览入口请同步执行 berth gate adopt），不往项目仓库内写任何 Berth 文件。"
+
+[[agent_presets]]
+id = "gemini-cli"
+label = "Gemini CLI"
+executable = "gemini*"
+bins = ["gemini","gemini.cmd","gemini.exe"]
+args = ["-p","{{prompt}}"]
+summary = "Google Gemini 命令行开发助手"
+prompt_template = "请对目录 {{dir}} 运行 berth inspect project \"{{dir}}\"，核对启动脚本、端口与容器线索后执行 berth project import \"{{dir}}\" --confirmed（如有固定预览入口请同步执行 berth gate adopt），不往项目仓库内写任何 Berth 文件。"
+
+[[agent_presets]]
+id = "opencode"
+label = "OpenCode"
+executable = "opencode*"
+bins = ["opencode","opencode.cmd","opencode.exe"]
+args = ["run","{{prompt}}"]
+summary = "开源终端多模型 Agent (opencode run)"
+prompt_template = "请对目录 {{dir}} 运行 berth inspect project \"{{dir}}\"，核对启动脚本、端口与容器线索后执行 berth project import \"{{dir}}\" --confirmed（如有固定预览入口请同步执行 berth gate adopt），不往项目仓库内写任何 Berth 文件。"
+
 [workspace]
 scan_roots_windows = ["C:\\develop"]
 scan_roots_darwin = ["~/develop", "~/ghq"]
@@ -299,7 +368,7 @@ id = "mac-terminal"
 label = "系统终端"
 kind = "terminal"
 platforms = ["darwin"]
-args_template = ["{dir}"]
+args_template = ["-a", "Terminal", "{dir}"]
 [openers.candidates]
 darwin = ["open"]
 
