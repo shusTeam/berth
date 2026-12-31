@@ -1,0 +1,12 @@
+Copyright (c) shusTeam. All rights reserved.
+
+Berth is proprietary and confidential software.
+
+Except as expressly authorized in writing by shusTeam, you may not:
+1. copy, reproduce, modify, adapt, translate, or create derivative works of this software;
+2. distribute, sublicense, rent, lease, sell, publish, or otherwise transfer this software or any portion of it;
+3. reverse engineer, decompile, disassemble, or otherwise attempt to derive the source code of this software, except to the extent expressly permitted by applicable law.
+
+未经 shusTeam 明确书面许可，不得复制、修改、改编、再分发、转授权、出售或反向工程本软件及其任何部分。
+
+Third-party open-source components bundled with or referenced by Berth remain licensed under their respective licenses as listed in THIRD_PARTY_NOTICES.md and the licenses/ directory.

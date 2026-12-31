@@ -1,0 +1,96 @@
+name: Release DMG Smoke (arm64)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to verify (e.g. v0.1.0-rc.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-macos-arm64:
+    if: github.repository == 'shusTeam/berth'
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Resolve release tag
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          TAG="${INPUT_TAG:-$EVENT_TAG}"
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag: $TAG" >&2
+            exit 2
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download universal DMG and SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/berth-smoke"
+          gh release download "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "Berth-${VERSION}-darwin-universal.dmg" \
+            --pattern "SHA256SUMS.txt" \
+            --dir "$RUNNER_TEMP/berth-smoke"
+
+      - name: Verify SHA256 checksum
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          cd "$RUNNER_TEMP/berth-smoke"
+          DMG="Berth-${VERSION}-darwin-universal.dmg"
+          EXPECTED="$(awk -v f="$DMG" '$2 == f || $2 == "*"f {print $1}' SHA256SUMS.txt)"
+          if [ -z "$EXPECTED" ]; then
+            echo "Missing checksum entry for $DMG" >&2
+            exit 1
+          fi
+          ACTUAL="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "Checksum mismatch: expected=$EXPECTED actual=$ACTUAL" >&2
+            exit 1
+          fi
+
+      - name: Mount DMG, verify codesign and universal Mach-O slices, and smoke CLI/daemon
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          DMG="$RUNNER_TEMP/berth-smoke/Berth-${VERSION}-darwin-universal.dmg"
+          MOUNT_DIR="$RUNNER_TEMP/berth-dmg-mount"
+          DATA_DIR="$RUNNER_TEMP/berth-smoke-data"
+          mkdir -p "$MOUNT_DIR" "$DATA_DIR"
+          cleanup() {
+            if [ -d "$MOUNT_DIR" ]; then
+              hdiutil detach "$MOUNT_DIR" -quiet || true
+            fi
+          }
+          trap cleanup EXIT
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          APP="$MOUNT_DIR/Berth.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          for rel in "Berth" "berthd" "cli/berth"; do
+            ARCHS="$(lipo -archs "$APP/Contents/MacOS/$rel")"
+            echo "$rel: $ARCHS"
+            echo "$ARCHS" | grep -qw arm64
+            echo "$ARCHS" | grep -qw x86_64
+          done
+          test -f "$APP/Contents/Resources/LICENSE"
+          test -f "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
+          test -d "$APP/Contents/Resources/licenses"
+          BERTH_DATA_DIR="$DATA_DIR" "$APP/Contents/MacOS/cli/berth" version
+          BERTH_DATA_DIR="$DATA_DIR" "$APP/Contents/MacOS/cli/berth" daemon start
+          BERTH_DATA_DIR="$DATA_DIR" "$APP/Contents/MacOS/cli/berth" daemon status
+          BERTH_DATA_DIR="$DATA_DIR" "$APP/Contents/MacOS/cli/berth" daemon stop
