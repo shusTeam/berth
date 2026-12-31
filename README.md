@@ -20,6 +20,8 @@
 
 ---
 
+> **⚠️ 快速 RC 迭代说明**：Berth 当前处于**快速 RC（Release Candidate）演进阶段**，版本更新频繁且**经常会有破坏式更新**（包括但不限于配置文件、本地状态、安装目录布局、CLI 参数与插件契约的不向后兼容变更）。升级时若遇到旧版状态不兼容，请以最新版文档或重新安装为准。
+>
 > 本仓库仅作为 **Berth** 官方分发仓库，提供正式安装包、更新归档、校验清单与第三方许可声明，不包含源代码。
 
 <p align="center">
@@ -90,6 +92,8 @@ Berth 为闭源专有软件，`Copyright (c) shusTeam. All rights reserved.`，�
 <summary><strong>English Quick Start</strong></summary>
 
 Berth is a local-first desktop workbench and node daemon for unified local environment governance, SSH/SFTP server management, peer device networking, and Ed25519-signed native extensions. This repository hosts official release installers, signed update manifests, and compliance notices only (no source code).
+
+> **Fast RC Notice**: Berth is currently in a rapid Release Candidate phase with **frequent breaking changes** across configuration formats, local state, install layout, CLI flags, and extension contracts.
 
 - **Website**: [https://shusber.fun](https://shusber.fun)
 - **Downloads**: [GitHub Releases](https://github.com/shusTeam/berth/releases)
